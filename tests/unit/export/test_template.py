@@ -20,6 +20,8 @@ def _make_template(path) -> None:
     section.page_height = Cm(29.7)
     section.top_margin = Cm(3.5)  # 与内置的 2.54 不同，用来验证是否继承
     doc.styles["Heading 1"].font.size = Pt(20)
+    doc.sections[0].header.paragraphs[0].text = "公司标识"
+    doc.sections[0].footer.paragraphs[0].text = "模板页脚"
     doc.add_paragraph("模板正文占位，不应出现在成品里")
     doc.save(str(path))
 
@@ -82,3 +84,9 @@ def test_export_keeps_template_styles_and_drops_text(template_id, tmp_path) -> N
     # Word 里以 twip 存边距，读回会有几十 EMU 的取整误差
     assert abs(doc.sections[0].top_margin - Cm(3.5)) < Cm(0.01)
     assert abs(doc.sections[1].top_margin - Cm(3.5)) < Cm(0.01)
+
+    # 页眉沿用模板的公司标识；封面不留页码，正文页脚换成 PAGE 域
+    assert "公司标识" in doc.sections[1].header.paragraphs[0].text
+    assert "模板页脚" not in doc.sections[0].footer.paragraphs[0].text
+    assert "PAGE" in doc.sections[1].footer._element.xml
+    assert "PAGE" not in doc.sections[0].footer._element.xml

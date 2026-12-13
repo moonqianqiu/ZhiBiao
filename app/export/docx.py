@@ -333,9 +333,29 @@ def _toc(doc: Document, entries: list[tuple[int, str, int]] | None = None) -> No
     end_run._r.append(end)
 
 
+def _page_number_paragraph(para) -> None:
+    para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _run(para, "第 ", BODY_FONT, Pt(9))
+    _add_field(para, "PAGE", BODY_FONT, Pt(9))
+    _run(para, " 页  共 ", BODY_FONT, Pt(9))
+    _add_field(para, "NUMPAGES", BODY_FONT, Pt(9))
+    _run(para, " 页", BODY_FONT, Pt(9))
+
+
+def _clear_part(part) -> None:
+    """清掉页眉页脚里的内容，只留一个空段落（Word 要求至少一段）。"""
+    paras = part.paragraphs
+    for extra in paras[1:]:
+        extra._element.getparent().remove(extra._element)
+    first = paras[0]
+    for run in list(first.runs):
+        run._element.getparent().remove(run._element)
+
+
 def _header_footer(section, meta: dict[str, str]) -> None:
     header = section.header
     header.is_linked_to_previous = False
+    _clear_part(header)
     para = header.paragraphs[0]
     para.alignment = WD_ALIGN_PARAGRAPH.CENTER
     name = meta.get("project_name") or ""
@@ -352,13 +372,17 @@ def _header_footer(section, meta: dict[str, str]) -> None:
 
     footer = section.footer
     footer.is_linked_to_previous = False
-    para = footer.paragraphs[0]
-    para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _run(para, "第 ", BODY_FONT, Pt(9))
-    _add_field(para, "PAGE", BODY_FONT, Pt(9))
-    _run(para, " 页  共 ", BODY_FONT, Pt(9))
-    _add_field(para, "NUMPAGES", BODY_FONT, Pt(9))
-    _run(para, " 页", BODY_FONT, Pt(9))
+    _clear_part(footer)
+    _page_number_paragraph(footer.paragraphs[0])
+
+
+def _template_header_footer(section, meta: dict[str, str]) -> None:
+    """模板模式：页眉沿用模板（公司标识、logo），页脚统一换成页码。"""
+    section.header.is_linked_to_previous = True
+    footer = section.footer
+    footer.is_linked_to_previous = False
+    _clear_part(footer)
+    _page_number_paragraph(footer.paragraphs[0])
 
 
 def _page_setup(section) -> None:
@@ -560,10 +584,13 @@ def export_docx(
         _default_styles(doc)
     from_template = template is not None
 
-    # 第 1 节：封面（无页眉页脚）
+    # 第 1 节：封面（无页脚页码；模板模式下页眉沿用模板）
     cover = doc.sections[0]
     if not from_template:
         _page_setup(cover)
+    else:
+        cover.footer.is_linked_to_previous = False
+        _clear_part(cover.footer)
     _cover(doc, meta)
 
     # 第 2 节：目录 + 正文 + 附录，页码从 1 起
@@ -571,7 +598,10 @@ def export_docx(
     if not from_template:
         _page_setup(body_section)
     _restart_numbering(body_section)
-    _header_footer(body_section, meta)
+    if from_template:
+        _template_header_footer(body_section, meta)
+    else:
+        _header_footer(body_section, meta)
 
     pending: list[tuple[str, int]] = []
     sections = gen.get("sections", [])

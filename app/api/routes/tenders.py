@@ -612,8 +612,9 @@ async def upload_template(
 ) -> TenderOut:
     """公司模板：只继承样式（字体字号、纸张、页边距），正文仍由智标生成。"""
     tender = _get_tender(session, tender_id)
-    name = (file.filename or "").lower()
-    if not name.endswith(".docx"):
+    name = (file.filename or "").strip()
+    # 浏览器偶尔会把中文文件名编码成无扩展名的乱码，这时靠内容校验兜底
+    if "." in name and not name.lower().endswith(".docx"):
         raise HTTPException(status_code=400, detail="只支持 .docx 模板（.doc 请先用 Word 另存为 .docx）")
     data = await file.read()
     try:
