@@ -66,3 +66,17 @@ def test_r19_no_number_at_all() -> None:
     result = r19_page_number.rule.evaluate(ctx)[0]
     assert result.state is State.MUST_FIX
     assert "页码都没找到" in result.message
+
+
+def test_r19_stale_after_content_change_is_unverifiable() -> None:
+    ctx = _ctx(
+        export_check={
+            "stale": True,
+            "previous_at": "2026-12-13",
+            "stale_reason": "正文在导出后发生了变更",
+        }
+    )
+    result = r19_page_number.rule.evaluate(ctx)[0]
+    assert result.state is State.UNVERIFIABLE
+    assert "重新导出" in (result.reason or "")
+    assert "2026-12-13" in (result.reason or "")

@@ -20,6 +20,15 @@ class PageNumberRule:
 
     def evaluate(self, ctx: CheckContext) -> list[RuleResult]:
         check = ctx.export_check
+        if check and check.get("stale"):
+            why = check.get("stale_reason") or "正文在导出后发生了变更"
+            return [
+                unknown(
+                    self.id,
+                    f"{why}：上次的页码核对不再代表这份稿子；重新导出并勾选「核对页码」"
+                    f"（上次核对 {check.get('previous_at') or '未知日期'}）",
+                )
+            ]
         if not check or not check.get("at"):
             return [unknown(self.id, "尚未做过导出核对：页码在导出阶段写入，文本层无法核对")]
 

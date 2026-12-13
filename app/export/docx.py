@@ -18,6 +18,7 @@ from pathlib import Path
 
 from docx import Document
 from docx.enum.section import WD_SECTION
+from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.enum.table import WD_ALIGN_VERTICAL
@@ -500,14 +501,7 @@ def plan_headings(sections: list[dict]) -> list[tuple[int, str, dict]]:
     return plan
 
 
-def export_docx(
-    gen: dict,
-    meta: dict[str, str],
-    out_path: str | Path,
-    toc_pages: list[int] | None = None,
-) -> Path:
-    doc = Document()
-
+def _default_styles(doc: Document) -> None:
     normal = doc.styles["Normal"]
     _set_font(normal, BODY_FONT, BODY_SIZE)
 
@@ -531,14 +525,51 @@ def export_docx(
     h2.paragraph_format.first_line_indent = Pt(0)
     h2.paragraph_format.keep_with_next = True
 
+
+def _ensure_styles(doc: Document) -> None:
+    """模板模式：字体字号交给模板，只保证 add_heading 需要的样式存在。"""
+    for name in ("Normal", "Heading 1", "Heading 2"):
+        try:
+            doc.styles[name]
+        except KeyError:
+            doc.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+
+
+def _blank_from_template(path: Path) -> Document:
+    """打开模板，清掉正文，只留样式定义和最后一个 sectPr（纸张、页边距）。"""
+    doc = Document(str(path))
+    body = doc.element.body
+    for child in list(body):
+        if child.tag != qn("w:sectPr"):
+            body.remove(child)
+    return doc
+
+
+def export_docx(
+    gen: dict,
+    meta: dict[str, str],
+    out_path: str | Path,
+    toc_pages: list[int] | None = None,
+    template: Path | None = None,
+) -> Path:
+    if template is not None:
+        doc = _blank_from_template(Path(template))
+        _ensure_styles(doc)
+    else:
+        doc = Document()
+        _default_styles(doc)
+    from_template = template is not None
+
     # 第 1 节：封面（无页眉页脚）
     cover = doc.sections[0]
-    _page_setup(cover)
+    if not from_template:
+        _page_setup(cover)
     _cover(doc, meta)
 
     # 第 2 节：目录 + 正文 + 附录，页码从 1 起
     body_section = doc.add_section(WD_SECTION.NEW_PAGE)
-    _page_setup(body_section)
+    if not from_template:
+        _page_setup(body_section)
     _restart_numbering(body_section)
     _header_footer(body_section, meta)
 

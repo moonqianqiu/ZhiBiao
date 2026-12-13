@@ -39,6 +39,7 @@ from app.api.schemas import (
     UploadOut,
 )
 from app.config import get_settings
+from app.export.template_store import delete_template, has_template, save_template
 from app.core import repo
 from app.extraction.runner import MODULES
 from app.core.db import get_session
@@ -101,6 +102,7 @@ def _tender_out(session: Session, tender: Tender) -> TenderOut:
         can_export=bool((tender.meta or {}).get("can_export")),
         job=JobOut.model_validate(job) if job else None,
         last_export=(tender.meta or {}).get("last_export"),
+        has_template=has_template(tender.id),
     )
 
 
@@ -600,6 +602,36 @@ def export_job(
     job = jobs.enqueue(session, tender_id, "export", {"toc": toc, "verify": verify})
     session.commit()
     return JobOut.model_validate(job)
+
+
+@router.post("/{tender_id}/export/template", response_model=TenderOut)
+async def upload_template(
+    tender_id: UUID,
+    file: UploadFile = File(...),
+    session: Session = Depends(get_session),
+) -> TenderOut:
+    """公司模板：只继承样式（字体字号、纸张、页边距），正文仍由智标生成。"""
+    tender = _get_tender(session, tender_id)
+    name = (file.filename or "").lower()
+    if not name.endswith(".docx"):
+        raise HTTPException(status_code=400, detail="只支持 .docx 模板（.doc 请先用 Word 另存为 .docx）")
+    data = await file.read()
+    try:
+        save_template(tender_id, data)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    pipeline.mark_export_evidence_stale(tender_id, "公司模板已更换，分页可能变化")
+    session.refresh(tender)
+    return _tender_out(session, tender)
+
+
+@router.delete("/{tender_id}/export/template", response_model=TenderOut)
+def remove_template(tender_id: UUID, session: Session = Depends(get_session)) -> TenderOut:
+    tender = _get_tender(session, tender_id)
+    if delete_template(tender_id):
+        pipeline.mark_export_evidence_stale(tender_id, "公司模板已移除，分页可能变化")
+    session.refresh(tender)
+    return _tender_out(session, tender)
 
 
 @router.get("/{tender_id}/export/download")

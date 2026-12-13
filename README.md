@@ -28,7 +28,7 @@
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx、LibreOffice headless 校验 |
 | 前端 | React 19 + Vite + TypeScript（六页面，无 UI 库） |
-| 测试 | pytest，162 条离线单测（任务队列、计量、版本用真实 PG，其余不打网络） |
+| 测试 | pytest，167 条离线单测（任务队列、计量、版本用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
 
 ## 3. 目录结构
@@ -47,7 +47,7 @@ app/
   generation/        四分支、逐章调度、后处理、blocks
   rules/             base / registry / catalog（r01–r24）
   checks/            runner、build_context、report
-  export/            docx 版式、LibreOffice 目录页码
+  export/            docx 版式、公司模板（只继承样式）、LibreOffice 目录页码
 frontend/            Vite + React 六页面（上传 / 台账 / 大纲编辑 / 检查 / 投标人资料 / 素材库）
 tests/               单测（parsing / extraction / rules / outline / generation / export / checks / services）
 eval/                离线评测脚本与报告（run_eval.py、reports/）
@@ -82,6 +82,8 @@ deploy/local/        pg.ps1、preview_docx.ps1
 | T22 | 导出改为后台任务（`kind=export`），页面显示进度、完成后给成品下载，核对页码后自动刷新检查 | 完成 |
 | T23 | 排队中的任务可取消（`POST /api/jobs/{id}/cancel`），运行中如实返回 running 不假装中断 | 完成 |
 | T24 | R23 改为强信号判定（区县级地名 + 项目/工程，业绩白名单），S1/S2 转 pass，剩 1 条无法核验 | 完成 |
+| T25 | 正文变更后导出页码证据标 stale，R19 不再对旧成品说“通过” | 完成 |
+| T26 | 公司模板：上传 .docx 只继承样式与页边距，换模板后页码证据同步失效 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -112,7 +114,7 @@ uv run python -m app.cli serve --port 8000
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`。
+- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`。
 
 ## 7. 已知限制
 
@@ -127,5 +129,7 @@ uv run python -m app.cli serve --port 8000
 - 章节保存用 `version` 乐观锁，冲突返回 409；历史保留最近 20 版，整体重跑会清空历史。
 - 待填清单按占位符 token 扫描，`【…】` 整体算一个 token；同段同 token 合并计数。支持逐条填入和「填入已知项」批量回填；同段同 token 会一次替换全部。
 - 24 条规则里 R10–R12 依赖业绩/人员素材库与技术参数对照表；R05 依赖台账抽到项目编号；R23 只认“区/县/镇 + 项目/工程”这类强信号，并把业绩素材库里的项目名当白名单；这些场景缺数据时返回 `unverifiable` 并给原因。R10/R11 在「素材库」维护，R12 在检查页「技术参数对照」录入，R19 在导出时勾选「核对页码」。
-- R21/R24 按“多个章节”聚合成一条，避免检查页被几十条占位符刷屏；具体位置在待填清单里逐条处理。
+- 导出可选用公司模板：只继承字体字号、纸张与页边距，模板正文不进成品；换模板会标记页码证据失效。R21/R24 按“多个章节”聚合成一条，避免检查页被几十条占位符刷屏；具体位置在待填清单里逐条处理。
+
+
 

@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     data_dir: Path = PROJECT_ROOT / "data"
     upload_dir: Path = PROJECT_ROOT / "data" / "uploads"
     export_dir: Path = PROJECT_ROOT / "data" / "exports"
+    template_dir: Path = PROJECT_ROOT / "data" / "templates"
 
     # 解析阈值
     toc_line_ratio: float = 0.3  # 目录页：带页码点的行占比
@@ -103,7 +104,7 @@ class Settings(BaseSettings):
     libreoffice_bin: str = "soffice"
 
     def ensure_dirs(self) -> None:
-        for p in (self.data_dir, self.upload_dir, self.export_dir):
+        for p in (self.data_dir, self.upload_dir, self.export_dir, self.template_dir):
             p.mkdir(parents=True, exist_ok=True)
 
 

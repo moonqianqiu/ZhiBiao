@@ -43,6 +43,7 @@ class TenderOut(BaseModel):
     can_export: bool = False
     job: JobOut | None = None
     last_export: dict | None = None
+    has_template: bool = False
 
 
 class UploadOut(BaseModel):

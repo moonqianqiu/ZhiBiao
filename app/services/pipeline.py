@@ -315,13 +315,26 @@ def load_gen(tender_id: UUID) -> dict:
 
 
 def _refresh_checks(
-    session, tender_id: UUID, extract_json: dict, outline_json: dict, gen: dict
+    session,
+    tender_id: UUID,
+    extract_json: dict,
+    outline_json: dict,
+    gen: dict,
+    content_changed: bool = False,
 ):
     tender = session.get(Tender, tender_id)
     quote = (tender.meta or {}).get("quote") if tender is not None else None
     materials = _materials(session)
     tech_params = _tech_params(tender)
     export_check = (tender.meta or {}).get("export_check") if tender is not None else None
+    if content_changed and isinstance(export_check, dict) and export_check.get("at"):
+        # 正文改过，上一次导出的页码证据就不代表现在这份稿子了；
+        # 不删记录，标成 stale，R19 据此回到“需重新核对”。
+        export_check = {
+            "stale": True,
+            "previous_at": export_check.get("at"),
+            "stale_reason": "正文在导出后发生了变更",
+        }
     report = run_checks(
         build_context(
             extract_json,
@@ -343,12 +356,15 @@ def _refresh_checks(
     repo.store_issues(session, tender_id, report.model_dump(mode="json"), section_map)
 
     if tender is not None:
-        tender.meta = {
+        meta = {
             **(tender.meta or {}),
             "can_export": report.can_export,
             "issue_stats": report.stats,
             "llm": usage_summary(session, tender_id),
         }
+        if content_changed and isinstance(export_check, dict) and export_check.get("stale"):
+            meta["export_check"] = export_check
+        tender.meta = meta
     return report
 
 
@@ -447,7 +463,7 @@ def update_section(
 
         gen = _gen_from_session(session, tender_id)
         _save(tender_id, "gen", gen)
-        _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+        _refresh_checks(session, tender_id, extract_json, outline_json, gen, content_changed=True)
 
         return {
             "id": row.id,
@@ -694,7 +710,7 @@ def apply_fills(tender_id: UUID, items: list[dict]) -> dict:
             session.flush()
             gen = _gen_from_session(session, tender_id)
             _save(tender_id, "gen", gen)
-            _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+            _refresh_checks(session, tender_id, extract_json, outline_json, gen, content_changed=True)
 
     return {"sections": len(changed_sections), "replaced": replaced, "seqs": changed_sections}
 
@@ -846,7 +862,7 @@ def restore_revision(tender_id: UUID, section_id: int, revision_id: int) -> dict
 
         gen = _gen_from_session(session, tender_id)
         _save(tender_id, "gen", gen)
-        _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+        _refresh_checks(session, tender_id, extract_json, outline_json, gen, content_changed=True)
 
         return {
             "id": row.id,
@@ -922,7 +938,7 @@ def regenerate_section(tender_id: UUID, section_id: int, cfg: Settings) -> dict:
 
         gen = _gen_from_session(session, tender_id)
         _save(tender_id, "gen", gen)
-        _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+        _refresh_checks(session, tender_id, extract_json, outline_json, gen, content_changed=True)
 
     return {
         "id": section_id,
@@ -958,8 +974,10 @@ def export_tender(
     tender_id: UUID, out_path: Path, with_toc: bool = False, verify: bool = False
 ) -> Path:
     from app.export import export_docx
+    from app.export.template_store import has_template, template_path
 
     gen, meta = build_export_payload(tender_id)
+    tpl = template_path(tender_id) if has_template(tender_id) else None
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     toc_pages = None
@@ -968,11 +986,11 @@ def export_tender(
 
         with tempfile.TemporaryDirectory(prefix="zhibiao_toc_") as tmp:
             draft = Path(tmp) / (out_path.stem + "_draft.docx")
-            export_docx(gen, meta, draft, None)
+            export_docx(gen, meta, draft, None, template=tpl)
             pdf = convert_to_pdf(draft, tmp)
             toc_pages = locate_toc_pages(pdf, gen)
 
-    final = export_docx(gen, meta, out_path, toc_pages)
+    final = export_docx(gen, meta, out_path, toc_pages, template=tpl)
 
     if verify:
         _record_export_check(tender_id, final)
@@ -1027,3 +1045,28 @@ def _record_export_check(tender_id: UUID, docx_path: Path) -> dict:
         with SessionLocal() as session, session.begin():
             _refresh_checks(session, tender_id, extract_json, outline_json, gen)
     return result
+
+
+def mark_export_evidence_stale(tender_id: UUID, reason: str) -> bool:
+    """页边距、模板这类会改变分页的改动发生后，旧页码证据不再代表当前成品。"""
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        info = (tender.meta or {}).get("export_check") or {}
+        if not info.get("at") and not info.get("stale"):
+            return False
+        # 已经 stale 也要更新原因：先后改过正文和模板时，页面应当说的是最近一次原因
+        previous = info.get("previous_at") or info.get("at")
+        tender.meta = {
+            **(tender.meta or {}),
+            "export_check": {"stale": True, "previous_at": previous, "stale_reason": reason},
+        }
+
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    if extract_json and outline_json:
+        gen = load_gen(tender_id)
+        with SessionLocal() as session, session.begin():
+            _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+    return True

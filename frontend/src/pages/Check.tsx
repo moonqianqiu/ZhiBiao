@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type Issue, type IssueReport, type Placeholder, type TechParamItem } from "../api";
 import TenderHeader from "../components/TenderHeader";
@@ -29,6 +29,8 @@ export default function Check() {
   const [tech, setTech] = useState<TechParamItem[]>([]);
   const [savingTech, setSavingTech] = useState(false);
   const [exportJobId, setExportJobId] = useState<string | null>(null);
+  const [uploadingTemplate, setUploadingTemplate] = useState(false);
+  const templateInput = useRef<HTMLInputElement | null>(null);
 
   const exportJob = useJob(exportJobId, (job) => {
     setExportJobId(null);
@@ -67,6 +69,38 @@ export default function Check() {
       await api.cancelJob(exportJobId);
     } catch (e) {
       setError((e as Error).message);
+    }
+  }
+
+  async function uploadTemplate(files: FileList | null) {
+    if (!id || !files || files.length === 0) return;
+    setError(null);
+    setNote(null);
+    setUploadingTemplate(true);
+    try {
+      await api.uploadTemplate(id, files[0]);
+      setNote("模板已保存；之后每次导出都会沿用它的样式。");
+      await reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUploadingTemplate(false);
+      if (templateInput.current) templateInput.current.value = "";
+    }
+  }
+
+  async function removeTemplate() {
+    if (!id) return;
+    setError(null);
+    setUploadingTemplate(true);
+    try {
+      await api.deleteTemplate(id);
+      setNote("已移除公司模板，导出回到内置版式。");
+      await reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUploadingTemplate(false);
     }
   }
 
@@ -536,6 +570,33 @@ export default function Check() {
             ) : null}
           </div>
         </header>
+
+        <div className="export-actions" style={{ justifyContent: "flex-start" }}>
+          <span className="muted small">
+            {tender?.has_template
+              ? "当前按公司模板导出：沿用它的字体字号、纸张与页边距，正文仍由智标生成。"
+              : "默认使用内置版式；可上传公司模板，只继承样式，不复刻模板里的图文排版。"}
+          </span>
+          <input
+            ref={templateInput}
+            type="file"
+            accept=".docx"
+            hidden
+            onChange={(e) => void uploadTemplate(e.target.files)}
+          />
+          <button
+            className="ghost small"
+            disabled={uploadingTemplate}
+            onClick={() => templateInput.current?.click()}
+          >
+            {uploadingTemplate ? "处理中…" : tender?.has_template ? "更换模板" : "上传公司模板"}
+          </button>
+          {tender?.has_template ? (
+            <button className="ghost small" disabled={uploadingTemplate} onClick={() => void removeTemplate()}>
+              移除
+            </button>
+          ) : null}
+        </div>
 
         {filtered.length === 0 ? (
           <p className="empty">这个分组下没有条目。</p>

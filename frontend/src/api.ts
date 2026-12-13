@@ -37,6 +37,7 @@ export interface Tender {
     verify?: boolean;
     size?: number;
   } | null;
+  has_template?: boolean;
 }
 
 export interface Fact {
@@ -343,6 +344,15 @@ export const api = {
       { method: "POST" },
     ).then((r) => json<Job>(r)),
   exportDownloadUrl: (id: string) => `${BASE}/tenders/${id}/export/download`,
+  uploadTemplate: (id: string, file: File) => {
+    const data = new FormData();
+    data.append("file", file);
+    return fetch(`${BASE}/tenders/${id}/export/template`, { method: "POST", body: data }).then((r) =>
+      json<Tender>(r),
+    );
+  },
+  deleteTemplate: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/export/template`, { method: "DELETE" }).then((r) => json<Tender>(r)),
   cancelJob: (jobId: string) =>
     fetch(`${BASE}/jobs/${jobId}/cancel`, { method: "POST" }).then((r) =>
       json<{ status: string; cancelled: boolean }>(r),

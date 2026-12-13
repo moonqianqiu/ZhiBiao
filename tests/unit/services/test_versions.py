@@ -36,7 +36,7 @@ def section(monkeypatch):
 
     monkeypatch.setattr(pipeline, "read_artifact", lambda *_: {"ok": True})
     monkeypatch.setattr(pipeline, "_save", lambda *_: None)
-    monkeypatch.setattr(pipeline, "_refresh_checks", lambda *_: None)
+    monkeypatch.setattr(pipeline, "_refresh_checks", lambda *_a, **_k: None)
 
     yield ids
 
