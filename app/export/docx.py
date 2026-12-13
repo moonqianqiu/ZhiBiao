@@ -344,7 +344,9 @@ def _page_number_paragraph(para) -> None:
 
 def _clear_part(part) -> None:
     """清掉页眉页脚里的内容，只留一个空段落（Word 要求至少一段）。"""
-    paras = part.paragraphs
+    paras = list(part.paragraphs)
+    if not paras:
+        paras = [part.add_paragraph()]
     for extra in paras[1:]:
         extra._element.getparent().remove(extra._element)
     first = paras[0]
