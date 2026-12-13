@@ -1,0 +1,54 @@
+"""R23：只有“地名/机构 + 项目/工程”的实体，且不在本项目/业绩白名单里才提示。"""
+
+from __future__ import annotations
+
+from app.rules.catalog.r23_other_project import OtherProjectNameRule
+from app.rules.context import CheckContext, FactView, PerformanceView, SectionView
+
+
+def ctx(body: str, project: str | None = "某县某镇龙潭沟供水工程", perf: list[str] | None = None) -> CheckContext:
+    facts = {}
+    if project:
+        facts["project_name"] = FactView(key="project_name", value=project)
+    return CheckContext(
+        facts=facts,
+        sections=[SectionView(id=1, title="施工方案", body=body)],
+        performances=[PerformanceView(name=n) for n in (perf or [])],
+    )
+
+
+rule = OtherProjectNameRule()
+
+
+def test_other_project_is_flagged() -> None:
+    body = "本项目位于某县某镇，施工参照某市某区新华路道路工程的做法。"
+    out = rule.evaluate(ctx(body))
+    assert out
+    assert "新华路道路工程" in out[0].message
+
+
+def test_own_project_name_is_fine() -> None:
+    body = "为确保某县某镇龙潭沟供水工程安全实施，我方按图施工。"
+    assert rule.evaluate(ctx(body)) == []
+
+
+def test_performance_name_is_whitelisted() -> None:
+    body = "我方曾完成某园区职工会员普惠服务项目，金额 126 万元。"
+    out = rule.evaluate(ctx(body, perf=["某园区职工会员普惠服务项目"]))
+    assert out == []
+
+
+def test_regulation_phrase_is_ignored() -> None:
+    body = "严格执行北京市建设工程施工现场管理有关规定和北京市有关工程建设标准。"
+    assert rule.evaluate(ctx(body)) == []
+
+
+def test_same_project_repeated_once() -> None:
+    body = "某县某镇龙潭沟供水工程；本工程位于某县某镇龙潭沟供水工程范围内。" * 3
+    assert rule.evaluate(ctx(body)) == []
+
+
+def test_missing_project_name_is_unknown() -> None:
+    out = rule.evaluate(ctx("正文随便写", project=None))
+    assert out[0].state == "unverifiable"
+    assert "项目名称" in (out[0].reason or "")

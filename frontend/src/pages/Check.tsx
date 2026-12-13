@@ -32,6 +32,10 @@ export default function Check() {
 
   const exportJob = useJob(exportJobId, (job) => {
     setExportJobId(null);
+    if (job.status === "cancelled") {
+      setNote("已取消排队，可以重新导出。");
+      return;
+    }
     if (job.status === "failed") {
       setError(`导出失败：${job.error || "未知错误"}`);
       return;
@@ -52,6 +56,15 @@ export default function Check() {
     try {
       const job = await api.exportJob(id, toc, verify);
       setExportJobId(job.id);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function cancelExport() {
+    if (!exportJobId) return;
+    try {
+      await api.cancelJob(exportJobId);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -507,6 +520,11 @@ export default function Check() {
             >
               {exporting ? `导出中 ${exportJob?.progress ?? 0}%` : "导出 docx"}
             </button>
+            {exporting && exportJob?.status === "pending" ? (
+              <button className="button ghost small" onClick={cancelExport}>
+                取消排队
+              </button>
+            ) : null}
             {tender?.last_export && !exporting ? (
               <a
                 className="button ghost"

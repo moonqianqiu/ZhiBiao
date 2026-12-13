@@ -13,11 +13,12 @@ from sqlalchemy.orm import Session
 from app.api.schemas import JobOut
 from app.core.db import SessionLocal, get_session
 from app.core.models import Job
+from app.services import jobs
 from fastapi import Depends
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
-TERMINAL = ("done", "failed")
+TERMINAL = ("done", "failed", "cancelled")
 
 
 def _payload(job: Job) -> dict:
@@ -39,6 +40,16 @@ def get_job(job_id: UUID, session: Session = Depends(get_session)) -> JobOut:
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
     return JobOut.model_validate(job)
+
+
+@router.post("/{job_id}/cancel")
+def cancel_job(job_id: UUID, session: Session = Depends(get_session)) -> dict:
+    """取消排队中的任务；已经在跑的任务不假装中断，返回 running。"""
+    status = jobs.cancel_pending(session, job_id)
+    if status == "missing":
+        raise HTTPException(status_code=404, detail="任务不存在")
+    session.commit()
+    return {"status": status, "cancelled": status == "cancelled"}
 
 
 @router.get("/{job_id}/events")

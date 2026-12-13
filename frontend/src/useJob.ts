@@ -16,7 +16,7 @@ export function useJob(jobId: string | null, onDone?: (job: Job) => void) {
     const apply = (next: Job) => {
       if (stopped) return;
       setJob(next);
-      if (next.status === "done" || next.status === "failed") {
+      if (next.status === "done" || next.status === "failed" || next.status === "cancelled") {
         stopped = true;
         window.clearTimeout(timer);
         source?.close();

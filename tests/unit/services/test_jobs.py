@@ -127,3 +127,38 @@ def test_enqueue_keeps_payload(tender_id) -> None:
         row = session.get(Job, job_id)
     assert row.kind == "section"
     assert row.payload == {"section_id": 7, "seq": 3}
+
+
+def test_cancel_pending_job_is_not_claimed(tender_id) -> None:
+    with SessionLocal() as session, session.begin():
+        job = jobs.enqueue(session, tender_id, "export")
+        job_id = job.id
+
+    with SessionLocal() as session, session.begin():
+        assert jobs.cancel_pending(session, job_id) == "cancelled"
+
+    with SessionLocal() as session:
+        assert session.get(Job, job_id).status == "cancelled"
+
+    with SessionLocal() as session, session.begin():
+        claimed = jobs.claim_next(session, "worker-a")
+    assert claimed is None or claimed.id != job_id
+
+
+def test_cancel_running_job_stays_running(tender_id) -> None:
+    with SessionLocal() as session, session.begin():
+        job = jobs.enqueue(session, tender_id, "export")
+        job_id = job.id
+    with SessionLocal() as session, session.begin():
+        jobs.claim_next(session, "worker-a")
+
+    with SessionLocal() as session, session.begin():
+        assert jobs.cancel_pending(session, job_id) == "running"
+
+    with SessionLocal() as session:
+        assert session.get(Job, job_id).status == "running"
+
+
+def test_cancel_missing_job(tender_id) -> None:
+    with SessionLocal() as session:
+        assert jobs.cancel_pending(session, uuid4()) == "missing"

@@ -343,4 +343,8 @@ export const api = {
       { method: "POST" },
     ).then((r) => json<Job>(r)),
   exportDownloadUrl: (id: string) => `${BASE}/tenders/${id}/export/download`,
+  cancelJob: (jobId: string) =>
+    fetch(`${BASE}/jobs/${jobId}/cancel`, { method: "POST" }).then((r) =>
+      json<{ status: string; cancelled: boolean }>(r),
+    ),
 };

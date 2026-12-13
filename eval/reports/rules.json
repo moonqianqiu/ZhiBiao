@@ -4,9 +4,9 @@
   "baseline": {
     "rules": 24,
     "checks": 24,
-    "pass": 15,
+    "pass": 16,
     "must_fix": 2,
-    "unverifiable": 7,
+    "unverifiable": 6,
     "blocker": 0
   },
   "baseline_must_fix": [

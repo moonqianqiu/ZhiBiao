@@ -1,7 +1,7 @@
 # 规则评测 · 2026-12-13
 
 - 样本：S1 `122fe1e3-2002-4b31-bc8d-f3cc00658faa`
-- 基线：{'rules': 24, 'checks': 24, 'pass': 15, 'must_fix': 2, 'unverifiable': 7, 'blocker': 0}
+- 基线：{'rules': 24, 'checks': 24, 'pass': 16, 'must_fix': 2, 'unverifiable': 6, 'blocker': 0}
 - 基线 must_fix：R21、R24
 - 召回：**10/10**
 - 出现额外规则命中的用例：0

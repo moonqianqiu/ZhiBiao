@@ -70,6 +70,22 @@ def finish(session: Session, job_id: UUID, status: str, error: str | None = None
     session.execute(update(Job).where(Job.id == job_id).values(**values))
 
 
+def cancel_pending(session: Session, job_id: UUID) -> str:
+    """取消还没被领取的任务，返回任务当前状态。
+
+    只动 pending：running 的线程没法从外部安全中断，如实返回 running，
+    不假装已经停下（否则页面会以为停了，worker 跑完又把它写成 done）。
+    """
+    job = session.get(Job, job_id)
+    if job is None:
+        return "missing"
+    if job.status == "pending":
+        job.status = "cancelled"
+        job.progress = 0
+        session.flush()
+    return job.status
+
+
 def reclaim_stale(session: Session, stale_seconds: int = STALE_SECONDS) -> int:
     """把心跳超时的 running 任务放回队列；重试到上限的直接判失败。"""
     cutoff = _now() - timedelta(seconds=stale_seconds)
