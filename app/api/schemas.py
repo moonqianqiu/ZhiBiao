@@ -42,6 +42,7 @@ class TenderOut(BaseModel):
     counts: TenderCounts
     can_export: bool = False
     job: JobOut | None = None
+    last_export: dict | None = None
 
 
 class UploadOut(BaseModel):

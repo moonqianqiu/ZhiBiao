@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, type Issue, type IssueReport, type Placeholder, type TechParamItem } from "../api";
 import TenderHeader from "../components/TenderHeader";
 import { STATE_TEXT } from "../format";
+import { useJob } from "../useJob";
 import { useTender } from "../useTender";
 
 type Filter = "all" | "must_fix" | "unverifiable" | "pass";
@@ -27,6 +28,34 @@ export default function Check() {
   const [savingQuote, setSavingQuote] = useState(false);
   const [tech, setTech] = useState<TechParamItem[]>([]);
   const [savingTech, setSavingTech] = useState(false);
+  const [exportJobId, setExportJobId] = useState<string | null>(null);
+
+  const exportJob = useJob(exportJobId, (job) => {
+    setExportJobId(null);
+    if (job.status === "failed") {
+      setError(`导出失败：${job.error || "未知错误"}`);
+      return;
+    }
+    setNote(
+      verify
+        ? "导出完成，可下载成品；页码核对结果已重新读取，R19 状态同步更新。"
+        : "导出完成，可下载成品。",
+    );
+    refreshAfterFill();
+  });
+  const exporting = !!exportJobId;
+
+  async function startExport() {
+    if (!id || exporting) return;
+    setError(null);
+    setNote(null);
+    try {
+      const job = await api.exportJob(id, toc, verify);
+      setExportJobId(job.id);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
 
   useEffect(() => {
     if (!id) return;
@@ -470,15 +499,23 @@ export default function Check() {
               <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />
               核对页码（慢，需 LibreOffice）
             </label>
-            <a
+            <button
               className={`button ${canExport ? "primary" : "disabled"}`}
-              href={id && canExport ? api.exportUrl(id, toc, verify) : undefined}
-              onClick={(e) => {
-                if (!canExport) e.preventDefault();
-              }}
+              disabled={!canExport || exporting}
+              onClick={startExport}
+              title={canExport ? "导出在后台跑，完成后再点『下载成品』" : "有 blocker，先修完再导出"}
             >
-              下载 docx
-            </a>
+              {exporting ? `导出中 ${exportJob?.progress ?? 0}%` : "导出 docx"}
+            </button>
+            {tender?.last_export && !exporting ? (
+              <a
+                className="button ghost"
+                href={id ? api.exportDownloadUrl(id) : undefined}
+                title={`最近一次导出：${tender.last_export.at || ""}`}
+              >
+                下载成品
+              </a>
+            ) : null}
           </div>
         </header>
 

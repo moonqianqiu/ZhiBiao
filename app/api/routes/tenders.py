@@ -100,6 +100,7 @@ def _tender_out(session: Session, tender: Tender) -> TenderOut:
         counts=_counts(session, tender.id),
         can_export=bool((tender.meta or {}).get("can_export")),
         job=JobOut.model_validate(job) if job else None,
+        last_export=(tender.meta or {}).get("last_export"),
     )
 
 
@@ -578,6 +579,47 @@ def regenerate_section(
     )
     session.commit()
     return JobOut.model_validate(job)
+
+
+@router.post("/{tender_id}/export/jobs", response_model=JobOut, status_code=202)
+def export_job(
+    tender_id: UUID,
+    toc: bool = Query(False, description="是否先渲染一遍写入目录页码（需要 LibreOffice）"),
+    verify: bool = Query(False, description="导出后渲染成品并核对页码（需要 LibreOffice，较慢）"),
+    session: Session = Depends(get_session),
+) -> JobOut:
+    """把导出丢进任务队列：页面不用干等一次 20 秒以上的请求。"""
+    _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再导出")
+    job = jobs.enqueue(session, tender_id, "export", {"toc": toc, "verify": verify})
+    session.commit()
+    return JobOut.model_validate(job)
+
+
+@router.get("/{tender_id}/export/download")
+def export_download(
+    tender_id: UUID,
+    session: Session = Depends(get_session),
+) -> FileResponse:
+    """下载最近一次导出的成品；只认导出任务写下的登记，不接页面传文件名。"""
+    tender = _get_tender(session, tender_id)
+    cfg = get_settings()
+    info = (tender.meta or {}).get("last_export") or {}
+    name = str(info.get("file") or "")
+    path = cfg.export_dir / name if name else None
+    if path is None or not path.exists() or path.resolve().parent != cfg.export_dir.resolve():
+        raise HTTPException(status_code=404, detail="还没有导出成品，先点「导出 docx」")
+    return FileResponse(
+        path,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=str(info.get("filename") or path.name),
+    )
 
 
 @router.get("/{tender_id}/export")

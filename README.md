@@ -28,7 +28,7 @@
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx、LibreOffice headless 校验 |
 | 前端 | React 19 + Vite + TypeScript（六页面，无 UI 库） |
-| 测试 | pytest，149 条离线单测（任务队列、计量、版本用真实 PG，其余不打网络） |
+| 测试 | pytest，153 条离线单测（任务队列、计量、版本用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
 
 ## 3. 目录结构
@@ -79,6 +79,7 @@ deploy/local/        pg.ps1、preview_docx.ps1
 | T19 | 报价录入：R15 限价 / R16 分项合计从无法核验变为可判定 | 完成 |
 | T20 | 业绩/人员素材库、技术参数对照：R10–R12 接入结构化数据 | 完成 |
 | T21 | 导出后渲染 PDF 扫页脚页码：R19 由“永远无法核验”变为可判定；S2 补录报价 | 完成 |
+| T22 | 导出改为后台任务（`kind=export`），页面显示进度、完成后给成品下载，核对页码后自动刷新检查 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -109,7 +110,7 @@ uv run python -m app.cli serve --port 8000
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 20 pass / 2 must_fix / 2 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`。
+- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`。
 
 ## 7. 已知限制
 
@@ -119,7 +120,7 @@ uv run python -m app.cli serve --port 8000
 - `must_fix` 不等于 blocker：只有 blocker 拦导出，页面会提示还有多少条建议先修。
 - 一次只处理一个招标文件；单章与抽取模块都可以单独重跑。
 - `runs` 记录 token 与耗时，但没有费用字段，多模型价格表未接。
-- 单章重跑已改为任务队列 + SSE；同一招标文件同时只允许一个任务，任务没有取消接口。
+- 单章重跑、抽取分段、导出都走任务队列 + SSE；同一招标文件同时只允许一个任务，任务没有取消接口。
 - 章节编辑支持增删段落、调整顺序、表格加减行列和改标题；不能插入/删除整章，也不能合并单元格。
 - 章节保存用 `version` 乐观锁，冲突返回 409；历史保留最近 20 版，整体重跑会清空历史。
 - 待填清单按占位符 token 扫描，`【…】` 整体算一个 token；同段同 token 合并计数。支持逐条填入和「填入已知项」批量回填；同段同 token 会一次替换全部。

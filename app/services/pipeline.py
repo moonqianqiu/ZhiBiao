@@ -979,6 +979,31 @@ def export_tender(
     return final
 
 
+def record_export(
+    tender_id: UUID, out_path: Path, with_toc: bool = False, verify: bool = False
+) -> dict:
+    """登记最近一次导出的成品，供页面在任务完成后直接下载。
+
+    导出改成后台任务后，成品落盘与任务完成是两个时刻：下载端点只认这份登记，
+    不按文件名猜，避免路径穿越，也避免页面拿到半成品。
+    """
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        stem = Path(tender.filename).stem or "投标文件"
+        info = {
+            "at": date.today().isoformat(),
+            "file": out_path.name,
+            "filename": f"{stem}_投标文件.docx",
+            "toc": with_toc,
+            "verify": verify,
+            "size": out_path.stat().st_size if out_path.exists() else 0,
+        }
+        tender.meta = {**(tender.meta or {}), "last_export": info}
+    return info
+
+
 def _record_export_check(tender_id: UUID, docx_path: Path) -> dict:
     """把成品 docx 渲染成 PDF，扫页脚页码，结果写进 tender.meta 并重算检查。"""
     from app.export.soffice import convert_to_pdf, scan_footer_pages

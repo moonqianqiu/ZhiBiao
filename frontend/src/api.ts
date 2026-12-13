@@ -29,6 +29,14 @@ export interface Tender {
   counts: TenderCounts;
   can_export: boolean;
   job: Job | null;
+  last_export?: {
+    at?: string;
+    file?: string;
+    filename?: string;
+    toc?: boolean;
+    verify?: boolean;
+    size?: number;
+  } | null;
 }
 
 export interface Fact {
@@ -329,4 +337,10 @@ export const api = {
     }).then((r) => json<BidderProfile>(r)),
   exportUrl: (id: string, toc = false, verify = false) =>
     `${BASE}/tenders/${id}/export?toc=${toc ? "true" : "false"}&verify=${verify ? "true" : "false"}`,
+  exportJob: (id: string, toc = false, verify = false) =>
+    fetch(
+      `${BASE}/tenders/${id}/export/jobs?toc=${toc ? "true" : "false"}&verify=${verify ? "true" : "false"}`,
+      { method: "POST" },
+    ).then((r) => json<Job>(r)),
+  exportDownloadUrl: (id: string) => `${BASE}/tenders/${id}/export/download`,
 };

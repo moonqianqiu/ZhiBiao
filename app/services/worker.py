@@ -73,6 +73,16 @@ class Worker:
                     raise RuntimeError("extract 任务缺少 module")
                 pipeline.rerun_extract(tender_id, module, cfg, report)
                 report(95, "重算检查")
+            elif kind == "export":
+                with_toc = bool(payload.get("toc"))
+                do_verify = bool(payload.get("verify"))
+                report(5, "导出 docx")
+                out = cfg.export_dir / f"{tender_id}.docx"
+                pipeline.export_tender(
+                    tender_id, out, with_toc=with_toc, verify=do_verify
+                )
+                pipeline.record_export(tender_id, out, with_toc, do_verify)
+                report(95, "登记成品")
             else:
                 raise RuntimeError(f"未知任务类型：{kind}")
         except Exception as exc:  # noqa: BLE001 - worker 必须兜住所有异常
