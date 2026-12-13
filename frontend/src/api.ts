@@ -1,0 +1,332 @@
+export interface Job {
+  id: string;
+  tender_id: string | null;
+  kind: string;
+  payload?: Record<string, number | string>;
+  status: "pending" | "running" | "done" | "failed" | string;
+  progress: number;
+  attempt: number;
+  error: string | null;
+}
+
+export interface TenderCounts {
+  pages: number;
+  facts: number;
+  scores: number;
+  rejects: number;
+  sections: number;
+  issues: number;
+  must_fix: number;
+  words: number;
+}
+
+export interface Tender {
+  id: string;
+  filename: string;
+  page_count: number;
+  status: string;
+  created_at: string | null;
+  counts: TenderCounts;
+  can_export: boolean;
+  job: Job | null;
+}
+
+export interface Fact {
+  fact_key: string;
+  value: string;
+  unit: string | null;
+  page: number | null;
+  state: string;
+}
+
+export interface Score {
+  seq: number;
+  factor: string;
+  standard: string;
+  max_score: number | null;
+  page: number | null;
+}
+
+export interface Reject {
+  id: number;
+  clause: string;
+  stage: "opening" | "evaluation" | string;
+  page: number | null;
+  source_quote: string | null;
+}
+
+export type Block =
+  | { type: "text"; text: string }
+  | { type: "table"; rows: string[][] };
+
+export interface Section {
+  id: number;
+  seq: number;
+  title: string;
+  strategy: string;
+  target_words: number;
+  word_count: number;
+  body: string;
+  blocks: Block[];
+  version: number;
+}
+
+export interface Revision {
+  id: number;
+  version: number;
+  source: string;
+  word_count: number;
+  created_at: string | null;
+  blocks: Block[];
+}
+
+export interface Placeholder {
+  section_id: number;
+  seq: number;
+  title: string;
+  pattern: string;
+  location: string;
+  snippet: string;
+  count: number;
+  block_index: number;
+  row: number | null;
+  col: number | null;
+  version: number;
+}
+
+export interface Quote {
+  total: string;
+  items: string[];
+  stats?: Record<string, number>;
+}
+
+export interface PerformanceItem {
+  name: string;
+  amount: string;
+  completed_at: string;
+  proof: string;
+}
+
+export interface PersonItem {
+  name: string;
+  role: string;
+  cert_no: string;
+  cert_expiry: string;
+}
+
+export interface Materials {
+  performances: PerformanceItem[];
+  personnel: PersonItem[];
+  rechecked?: number;
+  stats?: Record<string, number>;
+}
+
+export interface TechParamItem {
+  item: string;
+  required: string;
+  offered: string;
+  deviation: string;
+}
+
+export interface TechParams {
+  items: TechParamItem[];
+  stats?: Record<string, number>;
+}
+
+export interface BidderProfile {
+  company_name: string;
+  credit_code: string;
+  legal_rep: string;
+  address: string;
+  bank_name: string;
+  bank_account: string;
+  phone: string;
+  email: string;
+  extra: Record<string, string>;
+  updated_at?: string | null;
+}
+
+export interface FillSuggestion extends Placeholder {
+  block_index: number;
+  row: number | null;
+  col: number | null;
+  field: string;
+  field_label: string;
+  keyword: string;
+  value: string;
+  confidence: string;
+  note: string;
+}
+
+export interface FillResult {
+  items: FillSuggestion[];
+  applied: number;
+  sections: number;
+}
+
+export interface Issue {
+  id: number;
+  rule_id: string;
+  state: "pass" | "must_fix" | "unverifiable" | string;
+  severity: string;
+  page: number | null;
+  message: string;
+  suggestion: string | null;
+  reason: string | null;
+  section_id: number | null;
+}
+
+export interface IssueReport {
+  stats: {
+    total: number;
+    pass_: number;
+    must_fix: number;
+    unverifiable: number;
+    can_export: boolean;
+  };
+  items: Issue[];
+}
+
+export interface RunSummary {
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  ms: number;
+}
+
+export interface Runs {
+  summary: RunSummary;
+  items: Array<{
+    id: number;
+    stage: string;
+    model: string | null;
+    prompt_tokens: number;
+    completion_tokens: number;
+    ms: number;
+    error: string | null;
+  }>;
+}
+
+export interface RegenerateResult {
+  id: number;
+  seq: number;
+  title: string;
+  strategy: string;
+  word_count: number;
+  status: string;
+  warnings: string[];
+}
+
+const BASE = "/api";
+
+async function json<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || `请求失败（${res.status}）`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  list: () => fetch(`${BASE}/tenders`).then((r) => json<Tender[]>(r)),
+  get: (id: string) => fetch(`${BASE}/tenders/${id}`).then((r) => json<Tender>(r)),
+  facts: (id: string) => fetch(`${BASE}/tenders/${id}/facts`).then((r) => json<Fact[]>(r)),
+  scores: (id: string) => fetch(`${BASE}/tenders/${id}/scores`).then((r) => json<Score[]>(r)),
+  rejects: (id: string) => fetch(`${BASE}/tenders/${id}/rejects`).then((r) => json<Reject[]>(r)),
+  sections: (id: string) => fetch(`${BASE}/tenders/${id}/sections`).then((r) => json<Section[]>(r)),
+  issues: (id: string) => fetch(`${BASE}/tenders/${id}/issues`).then((r) => json<IssueReport>(r)),
+  runs: (id: string) => fetch(`${BASE}/tenders/${id}/runs`).then((r) => json<Runs>(r)),
+  regenerate: (id: string, sectionId: number) =>
+    fetch(`${BASE}/tenders/${id}/sections/${sectionId}/regenerate`, { method: "POST" }).then((r) =>
+      json<Job>(r),
+    ),
+  updateSection: (id: string, sectionId: number, blocks: Block[], version: number, title?: string) =>
+    fetch(`${BASE}/tenders/${id}/sections/${sectionId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ blocks, version, title }),
+    }).then((r) => json<Section>(r)),
+  revisions: (id: string, sectionId: number) =>
+    fetch(`${BASE}/tenders/${id}/sections/${sectionId}/revisions`).then((r) =>
+      json<Revision[]>(r),
+    ),
+  restoreRevision: (id: string, sectionId: number, revisionId: number) =>
+    fetch(`${BASE}/tenders/${id}/sections/${sectionId}/revisions/${revisionId}/restore`, {
+      method: "POST",
+    }).then((r) => json<Section>(r)),
+  placeholders: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/placeholders`).then((r) =>
+      json<{ total: number; items: Placeholder[] }>(r),
+    ),
+  fillPlaceholder: (
+    id: string,
+    payload: {
+      section_id: number;
+      version: number;
+      block_index: number;
+      pattern: string;
+      value: string;
+      row?: number | null;
+      col?: number | null;
+    },
+  ) =>
+    fetch(`${BASE}/tenders/${id}/placeholders/fill`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<Section>(r)),
+  quote: (id: string) => fetch(`${BASE}/tenders/${id}/quote`).then((r) => json<Quote>(r)),
+  saveQuote: (id: string, total: string, items: string[]) =>
+    fetch(`${BASE}/tenders/${id}/quote`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ total, items }),
+    }).then((r) => json<Quote>(r)),
+  rerun: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/rerun`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "full" }),
+    }).then((r) => json<Job>(r)),
+  rerunExtract: (id: string, module: string) =>
+    fetch(`${BASE}/tenders/${id}/extract/${module}`, { method: "POST" }).then((r) =>
+      json<Job>(r),
+    ),
+  upload: (file: File) => {
+    const data = new FormData();
+    data.append("file", file);
+    return fetch(`${BASE}/tenders`, { method: "POST", body: data }).then((r) =>
+      json<{ tender: Tender; job: Job }>(r),
+    );
+  },
+  autofill: (id: string, dryRun: boolean, highOnly = true) =>
+    fetch(`${BASE}/tenders/${id}/autofill`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dry_run: dryRun, high_only: highOnly }),
+    }).then((r) => json<FillResult>(r)),
+  bidder: () => fetch(`${BASE}/bidder`).then((r) => json<BidderProfile>(r)),
+  materials: () => fetch(`${BASE}/bidder/materials`).then((r) => json<Materials>(r)),
+  saveMaterials: (m: Materials) =>
+    fetch(`${BASE}/bidder/materials`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ performances: m.performances, personnel: m.personnel }),
+    }).then((r) => json<Materials>(r)),
+  techParams: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/tech-params`).then((r) => json<TechParams>(r)),
+  saveTechParams: (id: string, items: TechParamItem[]) =>
+    fetch(`${BASE}/tenders/${id}/tech-params`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+    }).then((r) => json<TechParams>(r)),
+  saveBidder: (profile: BidderProfile) =>
+    fetch(`${BASE}/bidder`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(profile),
+    }).then((r) => json<BidderProfile>(r)),
+  exportUrl: (id: string, toc = false, verify = false) =>
+    `${BASE}/tenders/${id}/export?toc=${toc ? "true" : "false"}&verify=${verify ? "true" : "false"}`,
+};

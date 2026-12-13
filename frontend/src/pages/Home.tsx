@@ -1,0 +1,180 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { api, type Tender } from "../api";
+import { STATUS_TEXT, STATUS_TONE, fmtTime } from "../format";
+import { useJob } from "../useJob";
+
+export default function Home() {
+  const [tenders, setTenders] = useState<Tender[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const job = useJob(jobId, () => {
+    setJobId(null);
+    void load();
+  });
+
+  async function load() {
+    try {
+      setTenders(await api.list());
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function upload(file?: File | null) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      setError("只支持 PDF 招标文件");
+      return;
+    }
+    setError(null);
+    setUploading(true);
+    try {
+      const { tender, job } = await api.upload(file);
+      setJobId(job.id);
+      setTenders((prev) => [tender, ...prev.filter((t) => t.id !== tender.id)]);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  return (
+    <div className="page">
+      <section className="hero">
+        <div>
+          <p className="eyebrow">招标文件 → 标书草稿</p>
+          <h1>把招标文件交给智标</h1>
+          <p className="lede">
+            上传 PDF，自动读出项目台账、评分项和否决条款，按模板写出整本标书，再逐条自查能不能交。
+          </p>
+        </div>
+        <div
+          className={`dropzone ${dragging ? "dragging" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            void upload(e.dataTransfer.files?.[0]);
+          }}
+          onClick={() => inputRef.current?.click()}
+        >
+          <input
+            ref={inputRef}
+            type="file"
+            accept="application/pdf"
+            hidden
+            onChange={(e) => void upload(e.target.files?.[0])}
+          />
+          <span className="drop-icon">PDF</span>
+          <strong>{uploading ? "正在上传…" : "拖入招标文件，或点击选择"}</strong>
+          <small>单个 PDF，120MB 以内；v0.1 不支持纯扫描件</small>
+        </div>
+      </section>
+
+      {error && <div className="alert bad">{error}</div>}
+
+      {job && (
+        <div className="alert info job-banner">
+          <div className="job-line">
+            <span>正在处理</span>
+            <span className="mono">{job.progress}%</span>
+          </div>
+          <div className="progress">
+            <div className="bar" style={{ width: `${job.progress}%` }} />
+          </div>
+          <small>
+            {job.status === "pending" && "已入队，等待 worker 领取…"}
+            {job.status === "running" && "解析、抽取、写作、检查依次进行，进度每章刷新。"}
+            {job.status === "failed" && `失败：${job.error ?? "未知原因"}`}
+          </small>
+        </div>
+      )}
+
+      <section className="panel">
+        <header className="panel-head">
+          <h2>项目列表</h2>
+          <button className="ghost" onClick={() => void load()}>
+            刷新
+          </button>
+        </header>
+
+        {tenders.length === 0 ? (
+          <p className="empty">还没有项目，先上传一份招标 PDF。</p>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>招标文件</th>
+                <th>状态</th>
+                <th className="num">页数</th>
+                <th className="num">章节</th>
+                <th className="num">问题</th>
+                <th>创建</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {tenders.map((t) => (
+                <tr key={t.id}>
+                  <td>
+                    <Link to={`/tenders/${t.id}/facts`} className="file">
+                      {t.filename}
+                    </Link>
+                  </td>
+                  <td>
+                    <span className={`badge ${STATUS_TONE[t.status] ?? "muted"}`}>
+                      {STATUS_TEXT[t.status] ?? t.status}
+                    </span>
+                  </td>
+                  <td className="num">{t.counts.pages || "—"}</td>
+                  <td className="num">{t.counts.sections || "—"}</td>
+                  <td className="num">
+                    {t.counts.issues ? (
+                      <>
+                        {t.counts.issues}
+                        {t.counts.must_fix > 0 && <em className="warn"> · {t.counts.must_fix} 修</em>}
+                      </>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td className="muted">{fmtTime(t.created_at)}</td>
+                  <td className="actions">
+                    {t.counts.sections > 0 && (
+                      <>
+                        <Link to={`/tenders/${t.id}/facts`}>台账</Link>
+                        <Link to={`/tenders/${t.id}/outline`}>大纲</Link>
+                        <Link to={`/tenders/${t.id}/check`}>检查</Link>
+                      </>
+                    )}
+                    {t.job && (t.job.status === "running" || t.job.status === "pending") && (
+                      <button
+                        className="link"
+                        onClick={() => setJobId(t.job!.id)}
+                      >
+                        进度
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </div>
+  );
+}

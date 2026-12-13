@@ -1,0 +1,127 @@
+# 智标（ZhiBiao）
+
+招投标文档智能处理平台：**招标文件解读 → 标书生成 → 合规检查 → docx 输出**。
+
+核心主张只有一条：**每条结论都能回到原文第几页、引哪条规则**。检查结果分 `pass / must_fix / unverifiable` 三态，判不准就写"无法判定"，不猜测、不美化。
+
+## 1. 产品链路
+
+```
+上传招标 PDF
+  → ① parse     章节树 + 每页文本 + 表格坐标
+  → ② extract   六模块抽取 → 台账 / 评分项 / 否决条款 / 格式清单（带页码与原文）
+  → ③ outline   否决条款定骨架 + 评分项映射章节
+  → ④ generate  逐章四分支写作（照录 / 模板 / 占位 / 模型）
+  → ④' edit     页面补占位、改段落与表格，保存即重算检查
+  → ⑤ check     24 条规则三态检查，有 blocker 不许导出
+  → ⑥ export    docx（封面、目录页码、页眉页脚、表格还原）
+```
+
+本期**不做**：扫描件 OCR、多 Agent 协商、向量库检索、条款知识图谱、多租户 RBAC、暗标脱敏、围串标识别、移动端。
+
+## 2. 技术栈
+
+| 层 | 选型 |
+|---|---|
+| 后端 | Python 3.14（uv）、FastAPI、Pydantic v2、SQLAlchemy 2.0 |
+| 数据 | PostgreSQL 17.5 便携版（JSONB），端口 5433，库 `zhibiao` |
+| 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
+| 生成 / 导出 | openai SDK 指向兼容网关、python-docx、LibreOffice headless 校验 |
+| 前端 | React 19 + Vite + TypeScript（六页面，无 UI 库） |
+| 测试 | pytest，149 条离线单测（任务队列、计量、版本用真实 PG，其余不打网络） |
+| 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
+
+## 3. 目录结构
+
+```
+app/
+  main.py            FastAPI 实例、静态页托管
+  cli.py             parse / extract / outline / gen / load / check / export / serve / worker
+  config.py          pydantic-settings，路径锚定项目根
+  core/              db、models（12 张表）、repo（落库）
+  api/               routes/tenders、routes/jobs、routes/bidder、schemas
+  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/回填）、worker、usage、placeholders、fill
+  parsing/           pdf、tables、clean、sections、blocks
+  extraction/        六模块路由、提示词、校验
+  outline/           否决条款骨架 + 评分项映射
+  generation/        四分支、逐章调度、后处理、blocks
+  rules/             base / registry / catalog（r01–r24）
+  checks/            runner、build_context、report
+  export/            docx 版式、LibreOffice 目录页码
+frontend/            Vite + React 六页面（上传 / 台账 / 大纲编辑 / 检查 / 投标人资料 / 素材库）
+tests/               单测（parsing / extraction / rules / outline / generation / export / checks / services）
+eval/                离线评测脚本与报告（run_eval.py、reports/）
+demo/                两份成品 docx、预览 PDF/PNG、界面截图
+samples/             2 份真实招标文件
+docs/                范围、模块设计、决策记录、阶段验收
+deploy/local/        pg.ps1、preview_docx.ps1
+```
+
+## 4. 进展
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| T01–T02 | 环境、PDF 解析、章节切分、表格 | 完成 |
+| T03–T04 | 六模块抽取、24 条规则框架 | 完成 |
+| T05–T06 | 大纲、逐章生成与后处理 | 完成 |
+| T07 | blocks 结构、docx 导出、版式打磨 | 完成 |
+| T08 | 全链路落库（pages / 台账 / sections / issues） | 完成 |
+| T09 | 任务队列（原子领取、心跳、SSE）+ React 四页面 | 完成 |
+| T10 | Alembic 基线、`runs` 调用计量、单章重跑 | 完成 |
+| T11 | 章节手工编辑（段落 + 表格单元格）、待填清单 | 完成 |
+| T12 | 章节版本历史（最近 20 版）、`version` 乐观锁 | 完成 |
+| T13 | 投标人资料库、待填清单半自动回填 | 完成 |
+| T14 | 段落增删/排序、表格加减行列、章节标题编辑 | 完成 |
+| T15 | 单章重跑异步化（`kind=section` + SSE） | 完成 |
+| T16 | 抽取模块分段重跑（`kind=extract`，按 basic/scoring/reject 合并台账） | 完成 |
+| T17 | 待填清单逐条填入（行内编辑 + `version` 乐观锁 + `source=fill` 快照） | 完成 |
+| T18 | 补齐 R02–R23 共 18 条规则、离线评测 10/10、S1 页眉清洗 | 完成 |
+| T19 | 报价录入：R15 限价 / R16 分项合计从无法核验变为可判定 | 完成 |
+| T20 | 业绩/人员素材库、技术参数对照：R10–R12 接入结构化数据 | 完成 |
+| T21 | 导出后渲染 PDF 扫页脚页码：R19 由“永远无法核验”变为可判定；S2 补录报价 | 完成 |
+
+验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
+
+## 5. 快速开始
+
+```powershell
+# 依赖（uv 会自动使用 .python-version 里的 3.14）
+uv sync
+
+# 数据库：复用同级 services 下的便携版 PostgreSQL，独立集群 + 5433 端口
+pwsh deploy/local/pg.ps1 init
+pwsh deploy/local/pg.ps1 start
+pwsh deploy/local/pg.ps1 createdb
+Copy-Item .env.example .env   # 填 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
+
+uv run python -m app.cli migrate   # Alembic 升级到最新（空库也能建全表）
+
+# 前端：构建后由 API 直接托管
+cd frontend; npm install; npm run build; cd ..
+
+# 起 API + 内置 worker，浏览器打开 http://127.0.0.1:8000
+uv run python -m app.cli serve --port 8000
+```
+
+开发前端时用 `npm run dev`（5173，`/api` 反代到 8000）。
+
+## 6. 验收与评测
+
+- 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 20 pass / 2 must_fix / 2 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。
+- 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
+- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`。
+
+## 7. 已知限制
+
+- 扫描件不做 OCR，无文本层直接拒绝并提示人工。
+- 目录页码靠 LibreOffice 渲染回填，误差 ±1 页；页脚 `NUMPAGES` 在 LO 里显示 N+1，Word 重算正确。
+- 迁移已接 Alembic（基线 `05c1389a0982`）；`initdb --drop` 只用于本地重置，改表一律新增 revision。
+- `must_fix` 不等于 blocker：只有 blocker 拦导出，页面会提示还有多少条建议先修。
+- 一次只处理一个招标文件；单章与抽取模块都可以单独重跑。
+- `runs` 记录 token 与耗时，但没有费用字段，多模型价格表未接。
+- 单章重跑已改为任务队列 + SSE；同一招标文件同时只允许一个任务，任务没有取消接口。
+- 章节编辑支持增删段落、调整顺序、表格加减行列和改标题；不能插入/删除整章，也不能合并单元格。
+- 章节保存用 `version` 乐观锁，冲突返回 409；历史保留最近 20 版，整体重跑会清空历史。
+- 待填清单按占位符 token 扫描，`【…】` 整体算一个 token；同段同 token 合并计数。支持逐条填入和「填入已知项」批量回填；同段同 token 会一次替换全部。
+- 24 条规则里 R10–R12 依赖业绩/人员素材库与技术参数对照表，R23 需要项目别名表，R05 依赖台账抽到项目编号；这些场景缺数据时返回 `unverifiable` 并给原因。R10/R11 在「素材库」维护，R12 在检查页「技术参数对照」录入，R19 在导出时勾选「核对页码」。
+- R21/R24 按“多个章节”聚合成一条，避免检查页被几十条占位符刷屏；具体位置在待填清单里逐条处理。

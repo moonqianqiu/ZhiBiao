@@ -1,0 +1,100 @@
+{
+  "tender": "122fe1e3-2002-4b31-bc8d-f3cc00658faa",
+  "date": "2026-12-13",
+  "baseline": {
+    "rules": 24,
+    "checks": 24,
+    "pass": 15,
+    "must_fix": 2,
+    "unverifiable": 7,
+    "blocker": 0
+  },
+  "baseline_must_fix": [
+    "R21",
+    "R24"
+  ],
+  "cases": [
+    {
+      "id": "D01",
+      "rule": "R01",
+      "desc": "在必备章节清单里加一个不存在的章节",
+      "hit": true,
+      "extra_rules": [],
+      "evidence": "缺少必备章节「不存在的必备章节XYZ」"
+    },
+    {
+      "id": "D02",
+      "rule": "R02",
+      "desc": "把一章模型正文压到 10 字",
+      "hit": true,
+      "extra_rules": [],
+      "evidence": "章节「投标文件编制与形式响应」正文 4 字，低于目标 900 字的 40%"
+    },
+    {
+      "id": "D03",
+      "rule": "R04",
+      "desc": "正文写另一个项目名称",
+      "hit": true,
+      "extra_rules": [],
+      "evidence": "正文项目名称「另一个完全不同的项目」与台账「2026-2027 年经开区职工会员普惠活动」不一致"
+    },
+    {
+      "id": "D04",
+      "rule": "R05",
+      "desc": "正文写错误项目编号",
+      "hit": true,
+      "extra_rules": [],
+      "evidence": "正文项目编号「WRONG-999」与台账「HC 招【2026】690/01」不一致"
+    },
+    {
+      "id": "D05",
+      "rule": "R06",
+      "desc": "两章投标人名称写成两家公司",
+      "hit": true,
+      "extra_rules": [],
+      "evidence": "投标人名称「乙公司」与「甲公司」不一致"
+    },
+    {
+      "id": "D06",
+      "rule": "R07",
+      "desc": "大写十万、小写十二万",
+      "hit": true,
+      "extra_rules": [],
+      "evidence": "金额大小写不一致：大写 100,000.00 元，小写 120,000.00 元"
+    },
+    {
+      "id": "D07",
+      "rule": "R08",
+      "desc": "两处工期写成 100 天和 200 天",
+      "hit": true,
+      "extra_rules": [],
+      "evidence": "工期出现多个值：100日历天、200日历天"
+    },
+    {
+      "id": "D08",
+      "rule": "R09",
+      "desc": "台账要求特级资质，正文没有任何资质响应",
+      "hit": true,
+      "extra_rules": [],
+      "evidence": "正文未响应资质要求「特级资质ABC」"
+    },
+    {
+      "id": "D09",
+      "rule": "R14",
+      "desc": "全文删掉“承诺”",
+      "hit": true,
+      "extra_rules": [],
+      "evidence": "全文未出现任何承诺表述"
+    },
+    {
+      "id": "D10",
+      "rule": "R24",
+      "desc": "正文追加【待填写】",
+      "hit": true,
+      "extra_rules": [],
+      "evidence": "15 个章节残留占位符（首个 【待填写】）：「投标文件（资格证明文件）封面」、「营业执照等证明文件」、「投标人资格声明书」、「中小企业证明文件」 等 15 章"
+    }
+  ],
+  "recall": "10/10",
+  "extra_rule_cases": 0
+}

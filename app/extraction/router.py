@@ -1,0 +1,46 @@
+"""按章节标题把页面路由到六个抽取模块。
+
+路由允许重叠：否决条款既在"投标人须知"，也在"评标办法"里。
+"""
+
+from __future__ import annotations
+
+from app.parsing.dto import ParsedTender
+
+KEYWORDS: dict[str, tuple[str, ...]] = {
+    "basic": ("前附表", "招标公告", "投标邀请", "招标条件", "项目概况"),
+    "qualification": ("资格",),
+    "scoring": ("评标", "评审因素", "评分"),
+    "submission": ("投标人须知", "投标文件的组成", "投标文件编制"),
+    "reject": ("否决", "废标", "无效", "评标", "须知"),
+    "format": ("投标文件格式", "格式"),
+}
+
+MAX_PAGES_PER_MODULE = 60
+BASIC_FRONT_PAGES = 10
+
+
+def route(parsed: ParsedTender) -> dict[str, list[int]]:
+    routes: dict[str, list[int]] = {name: [] for name in KEYWORDS}
+    for sec in parsed.sections:
+        title = sec.title
+        pages = range(sec.start_page, sec.end_page + 1)
+        for name, words in KEYWORDS.items():
+            if name == "format" and "合同" in title:
+                continue  # "合同条款及格式"不是投标文件格式章
+            if any(w in title for w in words):
+                routes[name].extend(pages)
+        # 前附表一般就在"投标人须知"开头几页：基本信息、资格条件都在这里
+        if "须知" in title:
+            front = range(sec.start_page, min(sec.start_page + BASIC_FRONT_PAGES, sec.end_page + 1))
+            routes["basic"].extend(front)
+            routes["qualification"].extend(front)
+
+    # basic 至少要覆盖封面后的前几页，避免标题里没关键词时抽不到项目名
+    routes["basic"].extend(range(1, min(4, parsed.page_count + 1)))
+
+    for name, pages in routes.items():
+        routes[name] = sorted(set(p for p in pages if 1 <= p <= parsed.page_count))[
+            :MAX_PAGES_PER_MODULE
+        ]
+    return routes

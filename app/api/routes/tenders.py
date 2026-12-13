@@ -1,0 +1,606 @@
+"""招标文件相关端点：上传、列表、台账、章节、检查、导出。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api.schemas import (
+    FactOut,
+    FillIn,
+    FillOut,
+    IssueOut,
+    IssuesOut,
+    IssueStats,
+    JobOut,
+    PlaceholderFillIn,
+    PlaceholderOut,
+    PlaceholdersOut,
+    QuoteIn,
+    QuoteOut,
+    TechParamsIn,
+    TechParamsOut,
+    RejectOut,
+    RerunIn,
+    RevisionOut,
+    RunOut,
+    RunsOut,
+    RunSummary,
+    ScoreOut,
+    SectionOut,
+    SectionUpdateIn,
+    TenderCounts,
+    TenderOut,
+    UploadOut,
+)
+from app.config import get_settings
+from app.core import repo
+from app.extraction.runner import MODULES
+from app.core.db import get_session
+from app.core.models import (
+    BidderProfile,
+    Issue,
+    Job,
+    Page,
+    RejectItem,
+    Run,
+    ScoreItem,
+    Section,
+    Tender,
+    TenderFact,
+)
+from app.services import fill, jobs, pipeline, usage
+from app.services.placeholders import find_placeholders
+
+router = APIRouter(prefix="/tenders", tags=["tenders"])
+
+MAX_UPLOAD_BYTES = 120 * 1024 * 1024
+
+
+def _count(session: Session, model, tender_id: UUID, *where) -> int:
+    stmt = select(func.count()).select_from(model).where(model.tender_id == tender_id, *where)
+    return int(session.scalar(stmt) or 0)
+
+
+def _counts(session: Session, tender_id: UUID) -> TenderCounts:
+    words = session.scalar(
+        select(func.coalesce(func.sum(Section.word_count), 0)).where(Section.tender_id == tender_id)
+    )
+    return TenderCounts(
+        pages=_count(session, Page, tender_id),
+        facts=_count(session, TenderFact, tender_id),
+        scores=_count(session, ScoreItem, tender_id),
+        rejects=_count(session, RejectItem, tender_id),
+        sections=_count(session, Section, tender_id),
+        issues=_count(session, Issue, tender_id),
+        must_fix=_count(session, Issue, tender_id, Issue.state == "must_fix"),
+        words=int(words or 0),
+    )
+
+
+def _latest_job(session: Session, tender_id: UUID) -> Job | None:
+    return session.scalar(
+        select(Job).where(Job.tender_id == tender_id).order_by(Job.created_at.desc()).limit(1)
+    )
+
+
+def _tender_out(session: Session, tender: Tender) -> TenderOut:
+    job = _latest_job(session, tender.id)
+    return TenderOut(
+        id=tender.id,
+        filename=tender.filename,
+        page_count=tender.page_count,
+        status=tender.status,
+        created_at=tender.created_at,
+        counts=_counts(session, tender.id),
+        can_export=bool((tender.meta or {}).get("can_export")),
+        job=JobOut.model_validate(job) if job else None,
+    )
+
+
+def _get_tender(session: Session, tender_id: UUID) -> Tender:
+    tender = session.get(Tender, tender_id)
+    if tender is None:
+        raise HTTPException(status_code=404, detail="招标文件不存在")
+    return tender
+
+
+@router.post("", response_model=UploadOut)
+async def upload_tender(
+    file: UploadFile = File(...),
+    session: Session = Depends(get_session),
+) -> UploadOut:
+    filename = file.filename or "未命名.pdf"
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="只支持 PDF")
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="文件为空")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="文件超过 120MB")
+
+    cfg = get_settings()
+    cfg.ensure_dirs()
+
+    # 同名文件视为同一项目：复用 tender，清掉旧产物后重新排队
+    tender = session.scalar(select(Tender).where(Tender.filename == filename))
+    if tender is not None:
+        active = session.scalar(
+            select(Job).where(
+                Job.tender_id == tender.id,
+                Job.status.in_(("pending", "running")),
+            )
+        )
+        if active is not None:
+            raise HTTPException(status_code=409, detail="这份文件正在处理中，请等当前任务结束")
+
+        path = cfg.upload_dir / f"{tender.id}.pdf"
+        path.write_bytes(data)
+        repo.reset_pipeline(session, tender.id)
+        tender.page_count = 0
+        tender.status = "uploaded"
+        meta = {k: v for k, v in (tender.meta or {}).items() if k not in ("can_export", "issue_stats", "error")}
+        tender.meta = {**meta, "pdf_path": str(path), "size": len(data)}
+    else:
+        tender = Tender(
+            id=uuid4(),
+            filename=filename,
+            status="uploaded",
+            meta={},
+        )
+        path = cfg.upload_dir / f"{tender.id}.pdf"
+        path.write_bytes(data)
+        tender.meta = {"pdf_path": str(path), "size": len(data)}
+        session.add(tender)
+
+    session.flush()
+    job = jobs.enqueue(session, tender.id, "full")
+    session.commit()
+
+    return UploadOut(tender=_tender_out(session, tender), job=JobOut.model_validate(job))
+
+
+@router.get("", response_model=list[TenderOut])
+def list_tenders(session: Session = Depends(get_session)) -> list[TenderOut]:
+    tenders = session.scalars(select(Tender).order_by(Tender.created_at.desc())).all()
+    return [_tender_out(session, t) for t in tenders]
+
+
+@router.post("/{tender_id}/extract/{module}", response_model=JobOut, status_code=202)
+def rerun_extract_module(
+    tender_id: UUID, module: str, session: Session = Depends(get_session)
+) -> JobOut:
+    _get_tender(session, tender_id)
+    if module not in MODULES:
+        raise HTTPException(status_code=400, detail=f"未知抽取模块：{module}")
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id,
+            Job.status.in_(("pending", "running")),
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再重跑本段")
+
+    job = jobs.enqueue(session, tender_id, "extract", {"module": module})
+    session.commit()
+    return JobOut.model_validate(job)
+
+
+@router.get("/{tender_id}", response_model=TenderOut)
+def get_tender(tender_id: UUID, session: Session = Depends(get_session)) -> TenderOut:
+    return _tender_out(session, _get_tender(session, tender_id))
+
+
+@router.post("/{tender_id}/rerun", response_model=JobOut)
+def rerun(
+    tender_id: UUID, body: RerunIn, session: Session = Depends(get_session)
+) -> JobOut:
+    tender = _get_tender(session, tender_id)
+    if body.kind != "full":
+        raise HTTPException(status_code=400, detail="v0.1 只支持整体重跑")
+    if not Path((tender.meta or {}).get("pdf_path", "")).exists():
+        raise HTTPException(status_code=409, detail="原始 PDF 已丢失，请重新上传")
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender.id,
+            Job.status.in_(("pending", "running")),
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="已有任务在跑，等它结束再重跑")
+    job = jobs.enqueue(session, tender.id, "full")
+    session.commit()
+    return JobOut.model_validate(job)
+
+
+@router.get("/{tender_id}/facts", response_model=list[FactOut])
+def list_facts(tender_id: UUID, session: Session = Depends(get_session)) -> list[FactOut]:
+    _get_tender(session, tender_id)
+    rows = session.scalars(
+        select(TenderFact).where(TenderFact.tender_id == tender_id).order_by(TenderFact.id)
+    ).all()
+    return [FactOut.model_validate(r) for r in rows]
+
+
+@router.get("/{tender_id}/scores", response_model=list[ScoreOut])
+def list_scores(tender_id: UUID, session: Session = Depends(get_session)) -> list[ScoreOut]:
+    _get_tender(session, tender_id)
+    rows = session.scalars(
+        select(ScoreItem).where(ScoreItem.tender_id == tender_id).order_by(ScoreItem.seq)
+    ).all()
+    return [ScoreOut.model_validate(r) for r in rows]
+
+
+@router.get("/{tender_id}/rejects", response_model=list[RejectOut])
+def list_rejects(tender_id: UUID, session: Session = Depends(get_session)) -> list[RejectOut]:
+    _get_tender(session, tender_id)
+    rows = session.scalars(
+        select(RejectItem).where(RejectItem.tender_id == tender_id).order_by(RejectItem.id)
+    ).all()
+    return [RejectOut.model_validate(r) for r in rows]
+
+
+@router.get("/{tender_id}/sections", response_model=list[SectionOut])
+def list_sections(tender_id: UUID, session: Session = Depends(get_session)) -> list[SectionOut]:
+    _get_tender(session, tender_id)
+    rows = session.scalars(
+        select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)
+    ).all()
+    return [SectionOut.model_validate(r) for r in rows]
+
+
+@router.get("/{tender_id}/issues", response_model=IssuesOut)
+def list_issues(tender_id: UUID, session: Session = Depends(get_session)) -> IssuesOut:
+    tender = _get_tender(session, tender_id)
+    rows = session.scalars(
+        select(Issue).where(Issue.tender_id == tender_id).order_by(Issue.rule_id, Issue.id)
+    ).all()
+    items = [IssueOut.model_validate(r) for r in rows]
+    stats = IssueStats(
+        total=len(items),
+        pass_=sum(1 for i in items if i.state == "pass"),
+        must_fix=sum(1 for i in items if i.state == "must_fix"),
+        unverifiable=sum(1 for i in items if i.state == "unverifiable"),
+        can_export=bool((tender.meta or {}).get("can_export")),
+    )
+    return IssuesOut(stats=stats, items=items)
+
+
+@router.get("/{tender_id}/runs", response_model=RunsOut)
+def list_runs(tender_id: UUID, session: Session = Depends(get_session)) -> RunsOut:
+    _get_tender(session, tender_id)
+    rows = session.scalars(
+        select(Run).where(Run.tender_id == tender_id).order_by(Run.id.desc()).limit(200)
+    ).all()
+    return RunsOut(
+        summary=RunSummary(**usage.summary(session, tender_id)),
+        items=[RunOut.model_validate(r) for r in rows],
+    )
+
+
+@router.patch("/{tender_id}/sections/{section_id}", response_model=SectionOut)
+def update_section(
+    tender_id: UUID,
+    section_id: int,
+    body: SectionUpdateIn,
+    session: Session = Depends(get_session),
+) -> SectionOut:
+    _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再编辑章节")
+
+    try:
+        pipeline.update_section(
+            tender_id,
+            section_id,
+            [b.model_dump(exclude_none=True) for b in body.blocks],
+            body.version,
+            body.title,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    session.expire_all()
+    row = session.get(Section, section_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    return SectionOut.model_validate(row)
+
+
+@router.get("/{tender_id}/sections/{section_id}/revisions", response_model=list[RevisionOut])
+def list_section_revisions(
+    tender_id: UUID, section_id: int, session: Session = Depends(get_session)
+) -> list[RevisionOut]:
+    _get_tender(session, tender_id)
+    try:
+        items = pipeline.list_revisions(tender_id, section_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return [RevisionOut(**item) for item in items]
+
+
+@router.post(
+    "/{tender_id}/sections/{section_id}/revisions/{revision_id}/restore",
+    response_model=SectionOut,
+)
+def restore_section_revision(
+    tender_id: UUID,
+    section_id: int,
+    revision_id: int,
+    session: Session = Depends(get_session),
+) -> SectionOut:
+    _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再恢复版本")
+
+    try:
+        pipeline.restore_revision(tender_id, section_id, revision_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    session.expire_all()
+    row = session.get(Section, section_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    return SectionOut.model_validate(row)
+
+
+@router.get("/{tender_id}/placeholders", response_model=PlaceholdersOut)
+def list_placeholders(
+    tender_id: UUID, session: Session = Depends(get_session)
+) -> PlaceholdersOut:
+    _get_tender(session, tender_id)
+    rows = session.scalars(
+        select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)
+    ).all()
+    items = find_placeholders(rows, get_settings().placeholder_patterns)
+    return PlaceholdersOut(
+        total=sum(p.count for p in items),
+        items=[
+            PlaceholderOut(
+                section_id=p.section_id,
+                seq=p.seq,
+                title=p.title,
+                pattern=p.pattern,
+                location=p.location,
+                snippet=p.snippet,
+                count=p.count,
+                block_index=p.block_index if p.block_index is not None else 0,
+                row=p.row,
+                col=p.col,
+                version=p.version,
+            )
+            for p in items
+        ],
+    )
+
+
+@router.get("/{tender_id}/quote", response_model=QuoteOut)
+def get_quote(tender_id: UUID, session: Session = Depends(get_session)) -> QuoteOut:
+    tender = _get_tender(session, tender_id)
+    quote = (tender.meta or {}).get("quote") or {}
+    return QuoteOut(
+        total=str(quote.get("total") or ""),
+        items=[str(x) for x in quote.get("items") or []],
+        stats=(tender.meta or {}).get("issue_stats") or {},
+    )
+
+
+@router.put("/{tender_id}/quote", response_model=QuoteOut)
+def save_quote(
+    tender_id: UUID,
+    body: QuoteIn,
+    session: Session = Depends(get_session),
+) -> QuoteOut:
+    _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再改报价")
+
+    try:
+        result = pipeline.set_quote(tender_id, body.total, body.items)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return QuoteOut(**result)
+
+
+@router.get("/{tender_id}/tech-params", response_model=TechParamsOut)
+def get_tech_params(tender_id: UUID, session: Session = Depends(get_session)) -> TechParamsOut:
+    tender = _get_tender(session, tender_id)
+    return TechParamsOut(
+        items=(tender.meta or {}).get("tech_params") or [],
+        stats=(tender.meta or {}).get("issue_stats") or {},
+    )
+
+
+@router.put("/{tender_id}/tech-params", response_model=TechParamsOut)
+def save_tech_params(
+    tender_id: UUID,
+    body: TechParamsIn,
+    session: Session = Depends(get_session),
+) -> TechParamsOut:
+    _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再改技术参数")
+
+    try:
+        result = pipeline.set_tech_params(
+            tender_id, [x.model_dump() for x in body.items]
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return TechParamsOut(**result)
+
+
+@router.post("/{tender_id}/placeholders/fill", response_model=SectionOut)
+def fill_one_placeholder(
+    tender_id: UUID,
+    body: PlaceholderFillIn,
+    session: Session = Depends(get_session),
+) -> SectionOut:
+    _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再填入")
+
+    try:
+        pipeline.fill_placeholder(
+            tender_id,
+            body.section_id,
+            body.version,
+            body.block_index,
+            body.pattern,
+            body.value,
+            row=body.row,
+            col=body.col,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    session.expire_all()
+    row = session.get(Section, body.section_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    return SectionOut.model_validate(row)
+
+
+@router.post("/{tender_id}/autofill", response_model=FillOut)
+def autofill(
+    tender_id: UUID,
+    body: FillIn,
+    session: Session = Depends(get_session),
+) -> FillOut:
+    _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再回填")
+
+    profile_row = session.get(BidderProfile, 1)
+    profile = (
+        {
+            key: getattr(profile_row, key) or ""
+            for key in (
+                "company_name",
+                "credit_code",
+                "legal_rep",
+                "address",
+                "bank_name",
+                "bank_account",
+                "phone",
+                "email",
+            )
+        }
+        if profile_row is not None
+        else {}
+    )
+    facts = {
+        f.fact_key: f.value
+        for f in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id))
+    }
+    rows = session.scalars(
+        select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)
+    ).all()
+    placeholders = find_placeholders(rows, get_settings().placeholder_patterns)
+    suggestions = fill.suggest(placeholders, profile, facts)
+    if body.high_only:
+        suggestions = [s for s in suggestions if s["confidence"] == "high"]
+
+    if body.dry_run:
+        return FillOut(items=suggestions)
+
+    result = pipeline.apply_fills(tender_id, suggestions)
+    return FillOut(
+        items=[],
+        applied=result["replaced"],
+        sections=result["sections"],
+    )
+
+
+@router.post(
+    "/{tender_id}/sections/{section_id}/regenerate",
+    response_model=JobOut,
+    status_code=202,
+)
+def regenerate_section(
+    tender_id: UUID,
+    section_id: int,
+    session: Session = Depends(get_session),
+) -> JobOut:
+    _get_tender(session, tender_id)
+    row = session.get(Section, section_id)
+    if row is None or row.tender_id != tender_id:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id,
+            Job.status.in_(("pending", "running")),
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再重跑本章")
+
+    job = jobs.enqueue(
+        session, tender_id, "section", {"section_id": section_id, "seq": row.seq}
+    )
+    session.commit()
+    return JobOut.model_validate(job)
+
+
+@router.get("/{tender_id}/export")
+def export_docx(
+    tender_id: UUID,
+    toc: bool = Query(False, description="是否先渲染一遍写入目录页码（需要 LibreOffice）"),
+    verify: bool = Query(False, description="导出后渲染成品并核对页码（需要 LibreOffice，较慢）"),
+    session: Session = Depends(get_session),
+) -> FileResponse:
+    tender = _get_tender(session, tender_id)
+    cfg = get_settings()
+    cfg.ensure_dirs()
+
+    stem = Path(tender.filename).stem or "投标文件"
+    out = cfg.export_dir / f"{tender_id}.docx"
+    try:
+        pipeline.export_tender(tender_id, out, with_toc=toc, verify=verify)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    download_name = f"{stem}_投标文件.docx"
+    return FileResponse(
+        out,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=download_name,
+    )

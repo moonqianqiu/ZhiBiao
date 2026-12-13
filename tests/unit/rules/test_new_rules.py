@@ -1,0 +1,165 @@
+"""R02–R23 新增规则的确定性用例。
+
+只测规则本身，不碰数据库与网络；拿不准的场景必须落在 unverifiable。
+"""
+
+from __future__ import annotations
+
+from app.rules.base import State
+from app.rules.catalog import (
+    r02_empty_section,
+    r04_project_name,
+    r05_project_code,
+    r06_bidder_name,
+    r07_amount_case,
+    r08_duration,
+    r09_qualification,
+    r10_performance,
+    r11_personnel,
+    r12_technical_deviation,
+    r13_substantive,
+    r14_commitment,
+    r17_opening_sheet,
+    r18_toc_title,
+    r19_page_number,
+    r20_section_number,
+    r21_signature,
+    r23_other_project,
+)
+from app.rules.context import CheckContext, FactView, ScoreItemView, SectionView
+
+
+def _ctx(**kwargs) -> CheckContext:
+    return CheckContext(**kwargs)
+
+
+def test_r02_short_llm_section() -> None:
+    ctx = _ctx(sections=[SectionView(id=1, title="技术方案", body="太短", target_words=1000)])
+    assert r02_empty_section.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r04_project_name_mismatch() -> None:
+    ctx = _ctx(
+        facts={"project_name": FactView(key="project_name", value="甲项目")},
+        sections=[SectionView(id=1, title="投标函", body="项目名称：乙项目")],
+    )
+    assert r04_project_name.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r05_project_code_missing() -> None:
+    ctx = _ctx(
+        facts={"project_code": FactView(key="project_code", value="AB-001")},
+        sections=[SectionView(id=1, title="投标函", body="本项目招标文件内容。")],
+    )
+    assert r05_project_code.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r06_two_bidder_names() -> None:
+    ctx = _ctx(
+        sections=[
+            SectionView(id=1, title="投标函", body="投标人名称：甲公司"),
+            SectionView(id=2, title="报价表", body="投标人名称：乙公司"),
+        ]
+    )
+    assert r06_bidder_name.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r07_amount_case_mismatch() -> None:
+    ctx = _ctx(
+        sections=[
+            SectionView(
+                id=1,
+                title="投标函",
+                body="人民币（大写）壹拾万元整（小写）¥120000.00 元",
+            )
+        ]
+    )
+    assert r07_amount_case.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r08_duration_mismatch() -> None:
+    ctx = _ctx(
+        sections=[
+            SectionView(id=1, title="投标函", body="工期 180 日历天。"),
+            SectionView(id=2, title="工期计划", body="计划工期 200 日历天。"),
+        ]
+    )
+    assert r08_duration.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r09_no_qualification_response() -> None:
+    ctx = _ctx(
+        facts={"qualification_summary": FactView(key="qualification_summary", value="建筑工程施工总承包三级")},
+        sections=[SectionView(id=1, title="技术方案", body="施工部署如下。")],
+    )
+    assert r09_qualification.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r10_no_performance_section() -> None:
+    ctx = _ctx(score_items=[ScoreItemView(id=1, factor="业绩", standard="近三年不少于3个类似业绩")])
+    assert r10_performance.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r11_no_personnel_section() -> None:
+    ctx = _ctx(score_items=[ScoreItemView(id=1, factor="项目经理", standard="具备建造师证书")])
+    assert r11_personnel.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r12_always_unverifiable() -> None:
+    ctx = _ctx(sections=[SectionView(id=1, title="技术参数响应", body="均满足。")])
+    assert r12_technical_deviation.rule.evaluate(ctx)[0].state is State.UNVERIFIABLE
+
+
+def test_r13_missing_substantive_statement() -> None:
+    ctx = _ctx(
+        reject_items=[{"clause": "未按要求密封"}],
+        sections=[SectionView(id=1, title="投标函", body="我方报价如下。")],
+    )
+    assert r13_substantive.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r14_no_commitment() -> None:
+    ctx = _ctx(sections=[SectionView(id=1, title="投标函", body="我方报价如下。")])
+    assert r14_commitment.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r17_missing_opening_sheet() -> None:
+    ctx = _ctx(
+        required_sections=["开标一览表"],
+        sections=[SectionView(id=1, title="投标函", body="我方报价如下。")],
+    )
+    assert r17_opening_sheet.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r18_duplicate_titles() -> None:
+    ctx = _ctx(
+        sections=[
+            SectionView(id=1, title="技术方案", body="甲"),
+            SectionView(id=2, title="技术方案", body="乙"),
+        ]
+    )
+    assert r18_toc_title.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r19_always_unverifiable() -> None:
+    assert r19_page_number.rule.evaluate(_ctx())[0].state is State.UNVERIFIABLE
+
+
+def test_r20_number_gap_when_all_numbered() -> None:
+    ctx = _ctx(
+        sections=[
+            SectionView(id=1, title="一、投标函", body="甲"),
+            SectionView(id=2, title="二、授权委托书", body="乙"),
+            SectionView(id=3, title="四、报价表", body="丙"),
+        ]
+    )
+    assert r20_section_number.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r21_signature_placeholder() -> None:
+    ctx = _ctx(sections=[SectionView(id=1, title="封面", body="投标人（盖章）：【待填写：单位名称及公章】")])
+    assert r21_signature.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r23_always_unverifiable() -> None:
+    assert r23_other_project.rule.evaluate(_ctx())[0].state is State.UNVERIFIABLE

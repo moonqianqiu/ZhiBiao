@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+from app.config import get_settings
+from app.generation.postprocess import postprocess
+
+
+def run(body: str, target: int = 100, **kw):
+    return postprocess(body, target, get_settings(), **kw)
+
+
+def test_truncates_at_sentence_boundary() -> None:
+    body = "第一句话说明总体安排。" * 40
+    out, warnings, status = run(body, target=50)
+    assert len(out) <= 50 * 1.8
+    assert out.endswith("。")
+    assert any("超长截断" in w for w in warnings)
+
+
+def test_removes_chapter_numbering() -> None:
+    out, warnings, _ = run("第三章 施工组织设计\n我方按招标文件要求组织施工。", target=100)
+    assert "第三章" not in out
+    assert any("编号" in w for w in warnings)
+
+
+def test_normalizes_placeholders() -> None:
+    out, warnings, _ = run("报价为 ______ 元，工期 XXX 天。", target=100)
+    assert "______" not in out
+    assert out.count("【待填写】") == 2
+    assert any("占位符" in w for w in warnings)
+
+
+def test_banned_word_marks_failed() -> None:
+    _, warnings, status = run("如不满足将导致废标。", target=100)
+    assert status == "failed"
+    assert any("禁用词" in w for w in warnings)
+
+
+def test_too_short_marks_short() -> None:
+    _, warnings, status = run("本方案可行。", target=1000)
+    assert status == "short"
+    assert any("字数不足" in w for w in warnings)
+
+
+def test_clean_body_passes() -> None:
+    body = "我方将按照招标文件要求配置人员与设备，确保按期完成全部工作内容。" * 5
+    out, warnings, status = run(body, target=100)
+    assert status == "ok"
+    assert warnings == []
+
+
+def test_quoted_mode_skips_length_and_banned() -> None:
+    body = "投标人不具备资质的，投标无效。"
+    out, warnings, status = run(body, target=1000, check_length=False, check_banned=False)
+    assert status == "ok"
+    assert warnings == []
+    assert "投标无效" in out

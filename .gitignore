@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 环境与密钥
+.env
+.env.local
+
+# 运行时数据
+data/
+uploads/
+*.db
+*.sqlite3
+logs/
+*.log
+
+# 本地绿色服务（目录链接指向已下载的二进制，绝不入库）
+/services/
+/services
+
+# 本机工具（LibreOffice 免安装版、7-Zip 等，几百 MB，不入库）
+/tools/
+
+# 导出产物
+out/
+dist/
+build/
+*.docx
+!app/docx/template.docx
+!demo/samples/*.docx
+
+# 前端
+node_modules/
+frontend/dist/
+.vite/
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

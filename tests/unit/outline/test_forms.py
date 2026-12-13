@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from app.outline.forms import FormItem, derive_required_forms, is_container, strategy_for_form
+
+
+def test_keeps_forms_and_numbered_items() -> None:
+    entries = [
+        FormItem(title="投标文件组成与顺序", page=180),
+        FormItem(title="投标文件份数", page=181),
+        FormItem(title="实质性格式要求", page=182),
+        FormItem(title="投标文件（资格证明文件）封面", page=183),
+        FormItem(title="1-1 营业执照等证明文件", page=184),
+        FormItem(title="2-2 其它落实政府采购政策的资格要求（如有）", page=186),
+        FormItem(title="授权委托书", page=188),
+        FormItem(title="开标一览表", page=189),
+    ]
+    picked = [f.title for f in derive_required_forms(entries)]
+    assert picked == [
+        "投标文件（资格证明文件）封面",
+        "1-1 营业执照等证明文件",
+        "授权委托书",
+        "开标一览表",
+    ]
+
+
+def test_dedupes_same_title_and_keeps_page() -> None:
+    picked = derive_required_forms(
+        [FormItem(title="投标函", page=183), FormItem(title="投标函 ", page=200)]
+    )
+    assert len(picked) == 1
+    assert picked[0].page == 183
+
+
+def test_dedupes_with_serial_prefix() -> None:
+    picked = derive_required_forms(
+        [
+            FormItem(title="2-1 中小企业证明文件（如有）", page=47),
+            FormItem(title="中小企业证明文件（如有）", page=52),
+        ]
+    )
+    assert len(picked) == 1  # 同一条表，只是清单里重复列了一次
+    assert picked[0].page == 47
+
+
+def test_empty_input_returns_empty() -> None:
+    assert derive_required_forms([]) == []
+
+
+def test_chinese_serial_prefix_dedupes() -> None:
+    picked = derive_required_forms(
+        [FormItem(title="一、投标函及投标函附录", page=183), FormItem(title="投标函及投标函附录", page=200)]
+    )
+    assert len(picked) == 1
+
+
+def test_container_detected_for_parent_heading() -> None:
+    titles = ["一、投标函及投标函附录", "（一）投标函", "（二）投标函附录"]
+    assert is_container(titles[0], titles)
+    assert not is_container(titles[1], titles)
+
+
+def test_quoted_vs_template_strategy() -> None:
+    assert strategy_for_form("（一）投标函") == "quoted"
+    assert strategy_for_form("授权委托书") == "quoted"
+    assert strategy_for_form("开标一览表") == "template"
+    assert strategy_for_form("投标文件（资格证明文件）封面") == "template"

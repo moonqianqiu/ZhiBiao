@@ -1,0 +1,149 @@
+"""worker：循环领取任务、跑流水线、写心跳。
+
+单进程足够本地用；多开几个进程也安全，领取用 `FOR UPDATE SKIP LOCKED`。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import threading
+import time
+from pathlib import Path
+from uuid import UUID
+
+from app.config import get_settings
+from app.core.db import SessionLocal
+from app.core.models import Job, Tender
+from app.services import jobs, pipeline
+
+log = logging.getLogger("zhibiao.worker")
+
+
+def default_worker_id() -> str:
+    return f"{socket.gethostname()}-{os.getpid()}"
+
+
+class Worker:
+    def __init__(self, worker_id: str | None = None, poll_interval: float = 1.0) -> None:
+        self.worker_id = worker_id or default_worker_id()
+        self.poll_interval = poll_interval
+
+    # ---- 单个任务 ---------------------------------------------------------
+    def run_job(self, job_id: UUID) -> None:
+        cfg = get_settings()
+        with SessionLocal() as session:
+            job = session.get(Job, job_id)
+            if job is None:
+                return
+            tender_id = job.tender_id
+            kind = job.kind
+            payload = job.payload or {}
+            tender = session.get(Tender, tender_id) if tender_id else None
+            pdf_path = Path((tender.meta or {}).get("pdf_path", "")) if tender else Path()
+
+        if tender_id is None:
+            self._finish(job_id, None, "failed", "任务缺少 tender_id")
+            return
+
+        if kind == "full" and not pdf_path.exists():
+            self._finish(job_id, tender_id, "failed", "招标文件不存在或上传文件已丢失")
+            return
+
+        def report(pct: int, msg: str) -> None:
+            log.info("[%s] %s%% %s", str(job_id)[:8], pct, msg)
+            with SessionLocal() as session, session.begin():
+                jobs.heartbeat(session, job_id, pct)
+
+        started = time.time()
+        try:
+            if kind == "full":
+                pipeline.run_full(tender_id, pdf_path, cfg, report)
+            elif kind == "section":
+                section_id = int(payload.get("section_id") or 0)
+                if not section_id:
+                    raise RuntimeError("section 任务缺少 section_id")
+                report(10, f"重写第 {section_id} 章")
+                pipeline.regenerate_section(tender_id, section_id, cfg)
+                report(95, "重算检查")
+            elif kind == "extract":
+                module = str(payload.get("module") or "")
+                if not module:
+                    raise RuntimeError("extract 任务缺少 module")
+                pipeline.rerun_extract(tender_id, module, cfg, report)
+                report(95, "重算检查")
+            else:
+                raise RuntimeError(f"未知任务类型：{kind}")
+        except Exception as exc:  # noqa: BLE001 - worker 必须兜住所有异常
+            log.exception("任务失败 %s", job_id)
+            self._finish(
+                job_id, tender_id, "failed", f"{type(exc).__name__}: {exc}", touch_tender=kind == "full"
+            )
+            return
+
+        self._finish(
+            job_id,
+            tender_id,
+            "done",
+            None,
+            int((time.time() - started) * 1000),
+            touch_tender=kind == "full",
+        )
+        log.info("任务完成 %s（%.1fs）", job_id, time.time() - started)
+
+    def _finish(
+        self,
+        job_id: UUID,
+        tender_id: UUID | None,
+        status: str,
+        error: str | None,
+        elapsed_ms: int | None = None,
+        touch_tender: bool = True,
+    ) -> None:
+        with SessionLocal() as session, session.begin():
+            jobs.finish(session, job_id, status, error)
+            if tender_id is None or not touch_tender:
+                return
+            tender = session.get(Tender, tender_id)
+            if tender is None:
+                return
+            if status == "failed":
+                tender.status = "failed"
+                tender.meta = {**(tender.meta or {}), "error": (error or "")[:500], "failed_at": time.time()}
+            elif elapsed_ms is not None:
+                tender.meta = {**(tender.meta or {}), "run_ms": elapsed_ms}
+
+    # ---- 循环 -------------------------------------------------------------
+    def tick(self) -> bool:
+        """领一条跑一条；没任务返回 False。"""
+        with SessionLocal() as session, session.begin():
+            reclaimed = jobs.reclaim_stale(session)
+            if reclaimed:
+                log.warning("回收僵尸任务 %d 条", reclaimed)
+            job = jobs.claim_next(session, self.worker_id)
+            job_id = job.id if job else None
+            if job_id:
+                log.info("领取任务 %s（kind=%s attempt=%s）", job_id, job.kind, job.attempt)
+
+        if job_id is None:
+            return False
+        self.run_job(job_id)
+        return True
+
+    def run_forever(self, stop: threading.Event | None = None) -> None:
+        log.info("worker 启动：%s", self.worker_id)
+        while stop is None or not stop.is_set():
+            try:
+                if not self.tick():
+                    time.sleep(self.poll_interval)
+            except Exception:  # noqa: BLE001 - 循环不能因为一次异常退出
+                log.exception("worker 循环异常")
+                time.sleep(min(self.poll_interval * 5, 10))
+
+
+def start_background(stop: threading.Event | None = None) -> threading.Thread:
+    worker = Worker()
+    thread = threading.Thread(target=worker.run_forever, args=(stop,), name="zhibiao-worker", daemon=True)
+    thread.start()
+    return thread

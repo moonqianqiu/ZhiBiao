@@ -1,0 +1,236 @@
+import { useEffect, useState } from "react";
+import { useParams } from "react-router-dom";
+import { api, type Fact, type Reject, type Score } from "../api";
+import TenderHeader from "../components/TenderHeader";
+import { useJob } from "../useJob";
+import { useTender } from "../useTender";
+
+type Tab = "facts" | "scores" | "rejects";
+
+const MODULE_OF_TAB: Record<Tab, { module: string; label: string }> = {
+  facts: { module: "basic", label: "项目信息" },
+  scores: { module: "scoring", label: "评分" },
+  rejects: { module: "reject", label: "否决" },
+};
+
+const FACT_STATE: Record<string, string> = {
+  ok: "已核验",
+  unverifiable: "无法核验",
+  missing: "未找到",
+};
+
+export default function Facts() {
+  const { id } = useParams();
+  const { tender, reload } = useTender(id);
+  const [tab, setTab] = useState<Tab>("facts");
+  const [facts, setFacts] = useState<Fact[]>([]);
+  const [scores, setScores] = useState<Score[]>([]);
+  const [rejects, setRejects] = useState<Reject[]>([]);
+  const [keyword, setKeyword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const reloadData = () => {
+    if (!id) return Promise.resolve();
+    return Promise.all([api.facts(id), api.scores(id), api.rejects(id)])
+      .then(([f, s, r]) => {
+        setFacts(f);
+        setScores(s);
+        setRejects(r);
+      })
+      .catch((e) => setError((e as Error).message));
+  };
+
+  useEffect(() => {
+    if (!id) return;
+    setLoading(true);
+    void reloadData().finally(() => setLoading(false));
+  }, [id]);
+
+  const job = useJob(jobId, (done) => {
+    setJobId(null);
+    reloadData();
+    reload();
+    setNote(
+      done.status === "done"
+        ? `${MODULE_OF_TAB[tab].label}已重跑，台账与检查已更新。`
+        : `重跑失败：${done.error ?? "未知错误"}`,
+    );
+  });
+
+  async function rerunModule() {
+    if (!id) return;
+    const target = MODULE_OF_TAB[tab];
+    if (!confirm(`重跑「${target.label}」抽取会覆盖当前这一段台账，继续？`)) return;
+    setBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const next = await api.rerunExtract(id, target.module);
+      setJobId(next.id);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const kw = keyword.trim();
+  const hit = (text: string) => !kw || text.includes(kw);
+
+  return (
+    <div className="page">
+      <TenderHeader tender={tender} active="facts" />
+
+      {error && <div className="alert bad">{error}</div>}
+      {note && <div className="alert info">{note}</div>}
+
+      <div className="subbar">
+        <div className="segmented">
+          <button className={tab === "facts" ? "on" : ""} onClick={() => setTab("facts")}>
+            事实台账 <span>{facts.length}</span>
+          </button>
+          <button className={tab === "scores" ? "on" : ""} onClick={() => setTab("scores")}>
+            评分清单 <span>{scores.length}</span>
+          </button>
+          <button className={tab === "rejects" ? "on" : ""} onClick={() => setTab("rejects")}>
+            否决清单 <span>{rejects.length}</span>
+          </button>
+        </div>
+        <button
+          className="ghost"
+          disabled={busy || !!jobId}
+          onClick={() => void rerunModule()}
+          title="只重跑当前分段，合并回台账后重算检查"
+        >
+          {jobId ? `重跑${MODULE_OF_TAB[tab].label}中…` : `重跑${MODULE_OF_TAB[tab].label}`}
+        </button>
+        <input
+          className="search"
+          placeholder="筛选关键词"
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+        />
+      </div>
+
+      {job && (
+        <div className="alert info job-banner">
+          <div className="job-line">
+            <span>正在重跑{MODULE_OF_TAB[tab].label}</span>
+            <span className="mono">{job.progress}%</span>
+          </div>
+          <div className="progress">
+            <div className="bar" style={{ width: `${job.progress}%` }} />
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <p className="empty">加载中…</p>
+      ) : (
+        <section className="panel">
+          {tab === "facts" && (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th style={{ width: 190 }}>字段</th>
+                  <th>值</th>
+                  <th className="num" style={{ width: 70 }}>
+                    页码
+                  </th>
+                  <th style={{ width: 100 }}>状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                {facts
+                  .filter((f) => hit(f.fact_key) || hit(f.value))
+                  .map((f) => (
+                    <tr key={f.fact_key}>
+                      <td className="mono muted">{f.fact_key}</td>
+                      <td>
+                        {f.value}
+                        {f.unit && <span className="muted"> {f.unit}</span>}
+                      </td>
+                      <td className="num muted">{f.page ?? "—"}</td>
+                      <td>
+                        <span className={`badge ${f.state === "ok" ? "ok" : "warn"}`}>
+                          {FACT_STATE[f.state] ?? f.state}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          )}
+
+          {tab === "scores" && (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th className="num" style={{ width: 50 }}>
+                    #
+                  </th>
+                  <th style={{ width: 220 }}>评分因素</th>
+                  <th>评审标准</th>
+                  <th className="num" style={{ width: 70 }}>
+                    分值
+                  </th>
+                  <th className="num" style={{ width: 70 }}>
+                    页码
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {scores
+                  .filter((s) => hit(s.factor) || hit(s.standard))
+                  .map((s) => (
+                    <tr key={s.seq}>
+                      <td className="num muted">{s.seq}</td>
+                      <td>{s.factor}</td>
+                      <td className="pre">{s.standard}</td>
+                      <td className="num">{s.max_score ?? "—"}</td>
+                      <td className="num muted">{s.page ?? "—"}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          )}
+
+          {tab === "rejects" && (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th style={{ width: 96 }}>阶段</th>
+                  <th>否决条款</th>
+                  <th style={{ width: 320 }}>原文</th>
+                  <th className="num" style={{ width: 70 }}>
+                    页码
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rejects
+                  .filter((r) => hit(r.clause) || hit(r.source_quote ?? ""))
+                  .map((r) => (
+                    <tr key={r.id}>
+                      <td>
+                        <span className={`badge ${r.stage === "opening" ? "bad" : "warn"}`}>
+                          {r.stage === "opening" ? "开标判无效" : "评审否决"}
+                        </span>
+                      </td>
+                      <td>{r.clause}</td>
+                      <td className="muted pre quote">{r.source_quote || "—"}</td>
+                      <td className="num muted">{r.page ?? "—"}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,112 @@
+"""全局配置：所有阈值、路径、模型参数集中在此，代码里不出现裸数字。"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_env: str = "local"
+
+    # 数据库
+    database_url: str = "postgresql+psycopg://zhibiao@localhost:5433/zhibiao"
+
+    # LLM（OpenAI 兼容网关）
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_timeout_seconds: int = 120
+    llm_max_retries: int = 2
+    llm_temperature: float = 0.0
+    llm_max_tokens: int = 1600
+
+    # 本地路径
+    data_dir: Path = PROJECT_ROOT / "data"
+    upload_dir: Path = PROJECT_ROOT / "data" / "uploads"
+    export_dir: Path = PROJECT_ROOT / "data" / "exports"
+
+    # 解析阈值
+    toc_line_ratio: float = 0.3  # 目录页：带页码点的行占比
+    toc_min_lines: int = 5
+    repeated_line_ratio: float = 0.6  # 跨页重复行 → 页眉页脚
+    repeated_min_pages: int = 3
+    section_max_title_len: int = 60
+    font_heading_delta: float = 2.5  # 字号比正文中位数大多少算标题
+    min_sections_from_regex: int = 3
+
+    # 抽取
+    extract_window_chars: int = 3000  # 单次调用最多送多少字
+
+    # 生成与检查阈值
+    generation_concurrency: int = 2
+    price_tolerance: float = 1.02
+    min_body_ratio: float = 0.4
+    min_body_chars: int = 80
+    check_max_issues_per_rule: int = 20
+    price_sum_tolerance_ratio: float = 0.005
+    self_damage_patterns: tuple[str, ...] = (
+        "我公司无",
+        "我司无",
+        "本公司无",
+        "不具备",
+        "无法满足",
+        "不能提供",
+        "未参与",
+        "放弃",
+        "不满足",
+        "达不到",
+        "暂无",
+        "缺失",
+        "尚未取得",
+    )
+    placeholder_patterns: tuple[str, ...] = (
+        "【待填写】",
+        "【待补充】",
+        "待填写",
+        "待补充",
+        "TODO",
+        "XXX",
+        "xxx",
+        "×××",
+        "＿＿",
+        "____",
+        "{{",
+        "}}",
+        "（待定）",
+        "****",
+    )
+
+    # 大纲
+    outline_max_sections: int = 25
+    outline_min_sections: int = 15
+    outline_words_llm: int = 900
+    outline_words_template: int = 400
+    outline_words_quoted: int = 0
+    outline_words_placeholder: int = 120
+
+    # 生成
+    gen_max_tokens: int = 3000
+    gen_max_chars_ratio: float = 1.8  # 超过目标字数这个倍数就截断
+    gen_banned_words: tuple[str, ...] = ("废标", "无效投标", "取消投标资格", "放弃投标")
+
+    libreoffice_bin: str = "soffice"
+
+    def ensure_dirs(self) -> None:
+        for p in (self.data_dir, self.upload_dir, self.export_dir):
+            p.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,67 @@
+"""从招标文件"投标文件格式"章里挑出真正要成章的条目。
+
+格式章会混着"份数""装订""密封""xx 要求"这类规定，它们不是章节。
+只留两类：编号型（1-1、2-3-1）和表单型（xx 函/证明/声明/封面/一览表），
+并排除带"要求/份数/装订…"的规定性条目。
+"""
+
+from __future__ import annotations
+
+import re
+
+from pydantic import BaseModel
+
+_SERIAL_ITEM = re.compile(r"^\d+[-－]\d+")
+_SERIAL_PREFIX = re.compile(r"^[\(（]?\s*(?:[一二三四五六七八九十百]+|\d+(?:[-－.]\d+)*)\s*[)）.、:：]?\s*")
+_FORM_SUFFIXES = ("格式", "封面", "声明函", "声明书", "证明文件", "投标函", "授权委托书", "报价表", "一览表", "承诺函")
+_NOT_A_SECTION = ("要求", "份数", "装订", "密封", "递交", "语言", "计量单位", "说明", "合同条款", "合同格式")
+
+# 这些表单必须逐字照录招标文件原文（改一个字都可能被认定为不响应）。
+QUOTED_KEYWORDS = ("投标函", "声明函", "声明书", "承诺函", "授权委托书", "法定代表人身份证明")
+
+
+def _dedupe_key(title: str) -> str:
+    """去掉编号前缀再比：'2-1 中小企业证明文件' 与 '中小企业证明文件' 视为同一条。"""
+    return _SERIAL_PREFIX.sub("", title).replace(" ", "").replace("　", "")
+
+
+class FormItem(BaseModel):
+    title: str
+    page: int | None = None
+
+
+def derive_required_forms(entries: list[FormItem]) -> list[FormItem]:
+    picked: list[FormItem] = []
+    seen: set[str] = set()
+    for item in entries:
+        title = item.title.strip()
+        if not title or any(k in title for k in _NOT_A_SECTION):
+            continue
+        if not (_SERIAL_ITEM.match(title) or any(k in title for k in _FORM_SUFFIXES)):
+            continue
+        key = _dedupe_key(title)
+        if key in seen:
+            continue
+        seen.add(key)
+        picked.append(FormItem(title=title, page=item.page))
+    return picked
+
+
+def strategy_for_form(title: str) -> str:
+    """投标函/声明函这类必须照录；封面、一览表、报价表按模板填。"""
+    return "quoted" if any(k in title for k in QUOTED_KEYWORDS) else "template"
+
+
+def is_container(title: str, all_titles: list[str]) -> bool:
+    """格式章里的"总标题"：本身不填内容，正文由下属表单组成。
+
+    只认"X及Y"这种并列总标题，且 X、Y 各自都能在清单里找到对应表单：
+    「一、投标函及投标函附录」→「（一）投标函」+「（二）投标函附录」，是容器；
+    「（二）投标函附录」本身是具体表单，不是容器。
+    """
+    core = _dedupe_key(title)
+    parts = [p for p in re.split(r"[及和]", core) if len(p) >= 3]
+    if len(parts) < 2:
+        return False
+    others = [_dedupe_key(t) for t in all_titles if t != title]
+    return all(any(p in o for o in others) for p in parts)

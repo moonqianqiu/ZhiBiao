@@ -1,0 +1,1004 @@
+"""六阶段流水线：parse → extract → outline → generate → check（export 由 API 单独触发）。
+
+每个阶段结束立刻落库并写一份 JSON 产物到 `data/artifacts/<tender_id>/`，
+重跑时先用 `repo.reset_pipeline` 清空，避免半截数据。
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import tempfile
+import time
+from datetime import date
+from pathlib import Path
+from typing import Callable
+from uuid import UUID
+
+from sqlalchemy import delete, select
+
+from app.checks import run_checks
+from app.checks.build import build_context
+from app.config import PROJECT_ROOT, Settings
+from app.core import repo
+from app.core.db import SessionLocal
+from app.core.models import (
+    BidderProfile,
+    Extraction,
+    Issue,
+    Job,
+    RejectItem,
+    ScoreItem,
+    Section,
+    SectionRevision,
+    Tender,
+    TenderFact,
+)
+from app.extraction import extract_all
+from app.extraction.runner import MODULES
+from app.generation import write_all
+from app.generation.blocks import blocks_to_text
+from app.llm.client import LLMClient
+from app.outline import build_outline
+from app.outline.builder import ScoreItemBrief
+from app.outline.dto import OutlineSection
+from app.outline.forms import FormItem
+from app.parsing import parse_tender
+from app.parsing.dto import ParsedTender
+from app.rules._text import parse_money
+from app.rules.context import FactView
+from app.services.usage import UsageRecorder, summary as usage_summary
+
+Report = Callable[[int, str], None]
+
+STAGE_LABELS = {
+    "parse": "解析 PDF",
+    "extract": "抽取台账",
+    "outline": "生成大纲",
+    "generate": "逐章写作",
+    "check": "规则检查",
+}
+
+
+def artifacts_dir(tender_id: UUID) -> Path:
+    path = PROJECT_ROOT / "data" / "artifacts" / str(tender_id)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def read_artifact(tender_id: UUID, name: str) -> dict | None:
+    path = artifacts_dir(tender_id) / f"{name}.json"
+    if not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _materials(session) -> dict:
+    profile = session.get(BidderProfile, 1)
+    extra = (profile.extra or {}) if profile is not None else {}
+    perf = extra.get("performances")
+    people = extra.get("personnel")
+    return {
+        "performances": perf if isinstance(perf, list) else [],
+        "personnel": people if isinstance(people, list) else [],
+    }
+
+
+def _tech_params(tender: Tender | None) -> list[dict]:
+    if tender is None:
+        return []
+    return list((tender.meta or {}).get("tech_params") or [])
+
+
+def _save(tender_id: UUID, name: str, payload: dict) -> None:
+    path = artifacts_dir(tender_id) / f"{name}.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _facts(extraction: dict) -> dict[str, FactView]:
+    return {
+        f["fact_key"]: FactView(
+            key=f["fact_key"],
+            value=f.get("value") or "",
+            unit=f.get("unit"),
+            state=f.get("state") or "ok",
+            page=f.get("page"),
+        )
+        for f in extraction.get("facts", [])
+    }
+
+
+def _factor_of(extraction: dict) -> dict[int, str]:
+    return {
+        int(s.get("seq") or i + 1): s["factor"]
+        for i, s in enumerate(extraction.get("scores", []))
+    }
+
+
+def _noop(_pct: int, _msg: str) -> None:
+    pass
+
+
+def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _noop) -> None:
+    """跑完整五阶段（parse/extract/outline/generate/check），失败抛异常由 worker 记失败。"""
+    llm = LLMClient(cfg, on_usage=UsageRecorder(tender_id))
+    if not llm.available:
+        raise RuntimeError("LLM 未配置：请检查 .env 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL")
+
+    # ① parse --------------------------------------------------------------
+    report(3, "解析 PDF：读文本与章节树")
+    started = time.time()
+    parsed = parse_tender(pdf_path, cfg, with_tables=True)
+    parsed_json = json.loads(parsed.model_dump_json())
+    _save(tender_id, "parse", parsed_json)
+
+    with SessionLocal() as session, session.begin():
+        repo.reset_pipeline(session, tender_id)
+        pages, doc_sections = repo.store_parse(session, tender_id, parsed_json)
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        tender.page_count = parsed.page_count
+        tender.status = "parsed"
+        tender.meta = {**(tender.meta or {}), "parse_ms": int((time.time() - started) * 1000)}
+    report(20, f"解析完成：{pages} 页、{doc_sections} 章")
+
+    # ② extract ------------------------------------------------------------
+    llm.stage = "extract"
+    report(22, "抽取台账：项目信息 / 资格 / 评分 / 否决 / 格式")
+    extraction = extract_all(
+        parsed,
+        llm,
+        cfg,
+        progress=lambda m: report(24, f"抽取：{m}"),
+    )
+    extract_json = json.loads(extraction.model_dump_json())
+    _save(tender_id, "extract", extract_json)
+
+    with SessionLocal() as session, session.begin():
+        counts = repo.store_extraction(session, tender_id, extract_json)
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        tender.status = "extracted"
+    report(
+        45,
+        f"抽取完成：台账 {counts['facts']} / 评分 {counts['scores']} / 否决 {counts['rejects']} / 格式 {counts['formats']}",
+    )
+
+    # ③ outline ------------------------------------------------------------
+    report(48, "生成大纲：否决条款定骨架、评分项映射章节")
+    outline = build_outline(
+        [FormItem(title=f["title"], page=f.get("page")) for f in extract_json.get("formats", [])],
+        [
+            ScoreItemBrief(
+                id=int(s.get("seq") or i + 1),
+                factor=s["factor"],
+                standard=s.get("standard") or "",
+                max_score=float(s["max_score"]) if s.get("max_score") is not None else None,
+                page=s.get("page"),
+            )
+            for i, s in enumerate(extract_json.get("scores", []))
+        ],
+        facts=_facts(extract_json),
+        cfg=cfg,
+    )
+    outline_json = json.loads(outline.model_dump_json())
+    _save(tender_id, "outline", outline_json)
+    report(55, f"大纲完成：{len(outline.sections)} 章，评分映射率 {outline.mapping_rate():.0%}")
+
+    # ④ generate -----------------------------------------------------------
+    llm.stage = "generate"
+    report(57, "逐章写作：照录 / 模板 / 占位 / 模型四条分支")
+    sections = [OutlineSection.model_validate(s) for s in outline_json["sections"]]
+    factor_of = _factor_of(extract_json)
+    factors_by_section = {
+        s.seq: [factor_of[i] for i in s.score_item_ids if i in factor_of] for s in sections
+    }
+    pages_map = {p["page_no"]: p for p in parsed_json.get("pages", [])}
+    tables: dict[int, dict] = {}
+    for p in parsed_json.get("pages", []):
+        for t in p.get("tables", []):
+            tables[t["index"]] = t
+
+    total = max(len(sections), 1)
+    done = 0
+    started = time.time()
+
+    def on_section(d) -> None:
+        nonlocal done
+        done += 1
+        report(57 + int(28 * done / total), f"写作：{d.seq:02d} {d.title[:24]}（{d.word_count} 字）")
+
+    result = write_all(
+        sections,
+        _facts(extract_json),
+        llm=llm,
+        cfg=cfg,
+        factors_by_section=factors_by_section,
+        pages=pages_map,
+        tables=tables,
+        progress=on_section,
+    )
+    gen_json = json.loads(result.model_dump_json())
+    by_seq = {s.seq: s for s in sections}
+    for sec in gen_json["sections"]:
+        src = by_seq.get(sec["seq"])
+        if src:
+            sec["target_words"] = src.target_words
+            sec["score_item_ids"] = list(src.score_item_ids)
+    _save(tender_id, "gen", gen_json)
+
+    with SessionLocal() as session, session.begin():
+        chapter_rows = repo.store_generation(session, tender_id, gen_json)
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        tender.status = "generated"
+        tender.meta = {
+            **(tender.meta or {}),
+            "gen_ms": int((time.time() - started) * 1000),
+            "words": sum(int(s.get("word_count") or 0) for s in gen_json["sections"]),
+        }
+    report(88, f"写作完成：{chapter_rows} 章 / {sum(int(s.get('word_count') or 0) for s in gen_json['sections'])} 字")
+
+    # ⑤ check --------------------------------------------------------------
+    report(90, "规则检查：24 条三态")
+    with SessionLocal() as session:
+        materials = _materials(session)
+        tender_row = session.get(Tender, tender_id)
+        quote = (tender_row.meta or {}).get("quote") if tender_row is not None else None
+        tech_params = _tech_params(tender_row)
+        export_check = (tender_row.meta or {}).get("export_check") if tender_row is not None else None
+    check_ctx = build_context(
+        extract_json,
+        outline_json,
+        gen_json,
+        quote=quote,
+        materials=materials,
+        tech_params=tech_params,
+        export_check=export_check,
+    )
+    check_report = run_checks(check_ctx)
+
+    with SessionLocal() as session, session.begin():
+        db_ids = {
+            s.seq: s.id
+            for s in session.scalars(select(Section).where(Section.tender_id == tender_id))
+        }
+        id_to_seq = {s["id"]: s["seq"] for s in outline_json.get("sections", [])}
+        section_map = {oid: db_ids[seq] for oid, seq in id_to_seq.items() if seq in db_ids}
+        issue_rows = repo.store_issues(
+            session, tender_id, check_report.model_dump(mode="json"), section_map
+        )
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        tender.status = "ready"
+        tender.meta = {
+            **(tender.meta or {}),
+            "can_export": check_report.can_export,
+            "issue_stats": check_report.stats,
+            "llm": usage_summary(session, tender_id),
+        }
+
+    blockers = int(check_report.stats.get("must_fix", 0))
+    report(100, f"检查完成：{issue_rows} 条结果，{blockers} 条必须修" if blockers else f"检查完成：{issue_rows} 条结果")
+
+
+def _gen_from_session(session, tender_id: UUID) -> dict:
+    rows = session.scalars(
+        select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)
+    ).all()
+    if not rows:
+        raise RuntimeError("还没有生成章节，无法导出")
+    return {
+        "sections": [
+            {
+                "seq": s.seq,
+                "title": s.title,
+                "strategy": s.strategy,
+                "body": s.body,
+                "word_count": s.word_count,
+                "target_words": s.target_words,
+                "blocks": s.blocks or [],
+            }
+            for s in rows
+        ]
+    }
+
+
+def load_gen(tender_id: UUID) -> dict:
+    """把库里的章节还原成 generation 阶段的 JSON 结构。"""
+    with SessionLocal() as session:
+        return _gen_from_session(session, tender_id)
+
+
+def _refresh_checks(
+    session, tender_id: UUID, extract_json: dict, outline_json: dict, gen: dict
+):
+    tender = session.get(Tender, tender_id)
+    quote = (tender.meta or {}).get("quote") if tender is not None else None
+    materials = _materials(session)
+    tech_params = _tech_params(tender)
+    export_check = (tender.meta or {}).get("export_check") if tender is not None else None
+    report = run_checks(
+        build_context(
+            extract_json,
+            outline_json,
+            gen,
+            quote=quote,
+            materials=materials,
+            tech_params=tech_params,
+            export_check=export_check,
+        )
+    )
+    session.execute(delete(Issue).where(Issue.tender_id == tender_id))
+    db_ids = {
+        s.seq: s.id
+        for s in session.scalars(select(Section).where(Section.tender_id == tender_id))
+    }
+    id_to_seq = {s["id"]: s["seq"] for s in outline_json.get("sections", [])}
+    section_map = {oid: db_ids[seq] for oid, seq in id_to_seq.items() if seq in db_ids}
+    repo.store_issues(session, tender_id, report.model_dump(mode="json"), section_map)
+
+    if tender is not None:
+        tender.meta = {
+            **(tender.meta or {}),
+            "can_export": report.can_export,
+            "issue_stats": report.stats,
+            "llm": usage_summary(session, tender_id),
+        }
+    return report
+
+
+def _clean_blocks(blocks: list[dict]) -> list[dict]:
+    """只保留非空段落和非空表格行，表格补齐为矩形。"""
+    out: list[dict] = []
+    for block in blocks:
+        kind = block.get("type")
+        if kind == "text":
+            text = str(block.get("text") or "").strip()
+            if text:
+                out.append({"type": "text", "text": text})
+        elif kind == "table":
+            rows = [[str(cell or "") for cell in row] for row in block.get("rows") or []]
+            rows = [row for row in rows if any(cell.strip() for cell in row)]
+            if not rows:
+                continue
+            width = max(len(row) for row in rows)
+            if width > 20 or len(rows) > 100:
+                raise RuntimeError("表格过大（最多 100 行 × 20 列）")
+            out.append({"type": "table", "rows": [row + [""] * (width - len(row)) for row in rows]})
+        else:
+            raise RuntimeError(f"不支持的块类型：{kind}")
+    if len(out) > 300:
+        raise RuntimeError("章节内容过长（最多 300 块）")
+    return out
+
+
+MAX_REVISIONS = 20
+
+
+def _snapshot(session, row: Section, source: str) -> None:
+    """保存前留一份当前内容的快照，只保留最近 20 版。"""
+    session.add(
+        SectionRevision(
+            section_id=row.id,
+            tender_id=row.tender_id,
+            version=row.version,
+            source=source,
+            word_count=row.word_count,
+            blocks=row.blocks or [],
+        )
+    )
+    session.flush()
+    ids = session.scalars(
+        select(SectionRevision.id)
+        .where(SectionRevision.section_id == row.id)
+        .order_by(SectionRevision.id.desc())
+    ).all()
+    if len(ids) > MAX_REVISIONS:
+        session.execute(delete(SectionRevision).where(SectionRevision.id.in_(ids[MAX_REVISIONS:])))
+
+
+def update_section(
+    tender_id: UUID,
+    section_id: int,
+    blocks: list[dict],
+    expected_version: int | None = None,
+    title: str | None = None,
+    source: str = "manual",
+) -> dict:
+    """手工编辑一章（段落与表格单元格），保存后重算整份检查。"""
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    if not (extract_json and outline_json):
+        raise RuntimeError("缺少阶段产物（extract/outline），请整体重跑")
+
+    clean = _clean_blocks(blocks)
+    body = blocks_to_text(clean)
+    word_count = len(body)
+    new_title = (title or "").strip()
+    if len(new_title) > 200:
+        raise RuntimeError("章节标题过长（最多 200 字）")
+
+    with SessionLocal() as session, session.begin():
+        row = session.get(Section, section_id)
+        if row is None or row.tender_id != tender_id:
+            raise RuntimeError("章节不存在")
+        if expected_version is not None and row.version != expected_version:
+            raise RuntimeError(
+                f"这一章已被修改（当前 v{row.version}，你提交的是 v{expected_version}），请刷新后再保存"
+            )
+        _snapshot(session, row, source)
+        if new_title and new_title != row.title:
+            row.title = new_title
+            for item in outline_json.get("sections", []):
+                if item.get("seq") == row.seq:
+                    item["title"] = new_title
+            _save(tender_id, "outline", outline_json)
+        row.blocks = clean
+        row.body = body
+        row.word_count = word_count
+        row.blocking_issues = []
+        row.version += 1
+        session.flush()
+
+        gen = _gen_from_session(session, tender_id)
+        _save(tender_id, "gen", gen)
+        _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+
+        return {
+            "id": row.id,
+            "seq": row.seq,
+            "title": row.title,
+            "strategy": row.strategy,
+            "word_count": row.word_count,
+            "version": row.version,
+        }
+
+
+def fill_placeholder(
+    tender_id: UUID,
+    section_id: int,
+    version: int,
+    block_index: int,
+    pattern: str,
+    value: str,
+    row: int | None = None,
+    col: int | None = None,
+) -> dict:
+    """逐条填入：只改待填清单里指到的那一个位置，其余内容不动。"""
+    clean_value = value.strip()
+    if not clean_value:
+        raise RuntimeError("填入内容不能为空")
+    if len(clean_value) > 200:
+        raise RuntimeError("填入内容过长（最多 200 字）")
+
+    with SessionLocal() as session:
+        section = session.get(Section, section_id)
+        if section is None or section.tender_id != tender_id:
+            raise RuntimeError("章节不存在")
+        if section.version != version:
+            raise RuntimeError(
+                f"这一章已被修改（当前 v{section.version}，你提交的是 v{version}），请刷新后再填"
+            )
+        blocks = copy.deepcopy(section.blocks or [])
+
+    if block_index < 0 or block_index >= len(blocks):
+        raise RuntimeError("段落位置已变化，请刷新待填清单")
+    block = blocks[block_index]
+    if block.get("type") == "table":
+        rows = block.get("rows") or []
+        if row is None or col is None or row >= len(rows) or col >= len(rows[row]):
+            raise RuntimeError("表格位置已变化，请刷新待填清单")
+        current = str(rows[row][col] or "")
+    else:
+        current = str(block.get("text") or "")
+
+    if pattern not in current:
+        raise RuntimeError("这个占位符已不存在，请刷新待填清单")
+    if current.replace(pattern, clean_value) == current:
+        raise RuntimeError("填入内容与原占位符相同")
+
+    if block.get("type") == "table":
+        rows[row][col] = current.replace(pattern, clean_value)
+    else:
+        block["text"] = current.replace(pattern, clean_value)
+
+    return update_section(tender_id, section_id, blocks, expected_version=version, source="fill")
+
+
+def set_quote(tender_id: UUID, total: str, items: list[str]) -> dict:
+    """录入投标总价与分项报价，重算 R15/R16；数据存在 tender.meta.quote，不新增表。"""
+    clean_total = (total or "").strip()
+    clean_items = [str(x).strip() for x in (items or []) if str(x).strip()]
+    if len(clean_items) > 50:
+        raise RuntimeError("分项报价最多 50 条")
+    if clean_total and parse_money(clean_total) is None:
+        raise RuntimeError(f"总价无法解析为金额：{clean_total!r}")
+    for item in clean_items:
+        if parse_money(item) is None:
+            raise RuntimeError(f"分项报价无法解析出金额：{item!r}")
+
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    gen = read_artifact(tender_id, "gen")
+    if not (extract_json and outline_json and gen):
+        raise RuntimeError("缺少阶段产物（extract/outline/gen），请整体重跑")
+
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("项目不存在")
+        tender.meta = {**(tender.meta or {}), "quote": {"total": clean_total, "items": clean_items}}
+        report = _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+        return {"total": clean_total, "items": clean_items, "stats": report.stats}
+
+
+def set_tech_params(tender_id: UUID, items: list[dict]) -> dict:
+    """录入项目级技术参数对照表，重算 R12；存 tender.meta.tech_params。"""
+    allowed = {"none", "positive", "negative", "unknown", "无偏离", "正偏离", "负偏离", "待核", ""}
+    clean: list[dict] = []
+    for raw in items or []:
+        row = {
+            "item": str(raw.get("item") or "").strip(),
+            "required": str(raw.get("required") or "").strip(),
+            "offered": str(raw.get("offered") or "").strip(),
+            "deviation": str(raw.get("deviation") or "unknown").strip(),
+        }
+        if not row["item"]:
+            continue
+        if row["deviation"] not in allowed:
+            raise RuntimeError(f"偏离结论不合法：{row['deviation']!r}")
+        clean.append(row)
+    if len(clean) > 100:
+        raise RuntimeError("技术参数最多 100 条")
+
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    gen = read_artifact(tender_id, "gen")
+    if not (extract_json and outline_json and gen):
+        raise RuntimeError("缺少阶段产物（extract/outline/gen），请整体重跑")
+
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("项目不存在")
+        tender.meta = {**(tender.meta or {}), "tech_params": clean}
+        report = _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+        return {"items": clean, "stats": report.stats}
+
+
+def set_materials(performances: list[dict], personnel: list[dict]) -> dict:
+    """保存全局业绩/人员素材，并重算所有已有产物的项目检查。"""
+    def clean_rows(rows: list[dict], keys: tuple[str, ...]) -> list[dict]:
+        out = []
+        for raw in rows or []:
+            row = {k: str(raw.get(k) or "").strip() for k in keys}
+            if any(row.values()):
+                out.append(row)
+        return out
+
+    perf = clean_rows(
+        performances, ("name", "amount", "completed_at", "proof")
+    )
+    people = clean_rows(personnel, ("name", "role", "cert_no", "cert_expiry"))
+    if len(perf) > 100 or len(people) > 100:
+        raise RuntimeError("业绩和人员各最多 100 条")
+
+    with SessionLocal() as session, session.begin():
+        active = session.scalar(
+            select(Job).where(Job.status.in_(("pending", "running"))).limit(1)
+        )
+        if active is not None:
+            raise RuntimeError("有任务在跑，等它结束再改素材库")
+        profile = session.get(BidderProfile, 1)
+        if profile is None:
+            profile = BidderProfile(id=1)
+            session.add(profile)
+        profile.extra = {
+            **(profile.extra or {}),
+            "performances": perf,
+            "personnel": people,
+        }
+
+    rechecked = refresh_all_checks()
+    return {
+        "performances": perf,
+        "personnel": people,
+        "rechecked": rechecked,
+        "stats": {"performances": len(perf), "personnel": len(people)},
+    }
+
+
+def refresh_all_checks() -> int:
+    """素材库变化后重算所有能读到三份产物的项目；没有产物的项目跳过。"""
+    with SessionLocal() as session:
+        tender_ids = list(session.scalars(select(Tender.id)))
+    count = 0
+    for tender_id in tender_ids:
+        extract_json = read_artifact(tender_id, "extract")
+        outline_json = read_artifact(tender_id, "outline")
+        gen = read_artifact(tender_id, "gen")
+        if not (extract_json and outline_json and gen):
+            continue
+        with SessionLocal() as session, session.begin():
+            _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+        count += 1
+    return count
+
+
+def apply_fills(tender_id: UUID, items: list[dict]) -> dict:
+    """把建议值批量填回章节：逐章留快照、递增版本，最后只重算一次检查。"""
+    if not items:
+        return {"sections": 0, "replaced": 0}
+
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    if not (extract_json and outline_json):
+        raise RuntimeError("缺少阶段产物（extract/outline），请整体重跑")
+
+    grouped: dict[int, list[dict]] = {}
+    for item in items:
+        grouped.setdefault(int(item["section_id"]), []).append(item)
+
+    changed_sections: list[int] = []
+    replaced = 0
+    with SessionLocal() as session, session.begin():
+        for section_id, group in grouped.items():
+            row = session.get(Section, section_id)
+            if row is None or row.tender_id != tender_id:
+                continue
+            blocks = copy.deepcopy(row.blocks or [])
+            changed = 0
+            for item in group:
+                index = item.get("block_index")
+                pattern = str(item.get("pattern") or "")
+                value = str(item.get("value") or "")
+                if index is None or not pattern or not value:
+                    continue
+                if index < 0 or index >= len(blocks):
+                    continue
+                block = blocks[index]
+                if block.get("type") == "text":
+                    text = str(block.get("text") or "")
+                    if pattern in text:
+                        block["text"] = text.replace(pattern, value)
+                        changed += 1
+                elif block.get("type") == "table":
+                    r, c = item.get("row"), item.get("col")
+                    rows = block.get("rows") or []
+                    if r is None or c is None or r >= len(rows) or c >= len(rows[r]):
+                        continue
+                    cell = str(rows[r][c] or "")
+                    if pattern in cell:
+                        rows[r][c] = cell.replace(pattern, value)
+                        changed += 1
+            if not changed:
+                continue
+
+            clean = _clean_blocks(blocks)
+            body = blocks_to_text(clean)
+            _snapshot(session, row, "autofill")
+            row.blocks = clean
+            row.body = body
+            row.word_count = len(body)
+            row.blocking_issues = []
+            row.version += 1
+            changed_sections.append(row.seq)
+            replaced += changed
+
+        if changed_sections:
+            session.flush()
+            gen = _gen_from_session(session, tender_id)
+            _save(tender_id, "gen", gen)
+            _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+
+    return {"sections": len(changed_sections), "replaced": replaced, "seqs": changed_sections}
+
+
+def rerun_extract(
+    tender_id: UUID, module: str, cfg: Settings, report: Report | None = None
+) -> dict:
+    """只重跑一个抽取模块，合并回台账后重算检查。"""
+    if module not in MODULES:
+        raise RuntimeError(f"未知抽取模块：{module}")
+    parse_json = read_artifact(tender_id, "parse")
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    if not (parse_json and extract_json and outline_json):
+        raise RuntimeError("缺少阶段产物（parse/extract/outline），请整体重跑")
+
+    if report:
+        report(10, f"重跑抽取模块 {module}")
+    parsed = ParsedTender.model_validate(parse_json)
+    llm = LLMClient(cfg, on_usage=UsageRecorder(tender_id))
+    llm.stage = "extract"
+    new = extract_all(
+        parsed,
+        llm,
+        cfg,
+        modules=(module,),
+        progress=(lambda msg: report(40, msg)) if report else None,
+    )
+
+    # 以库里的台账为基线：artifacts 可能是 CLI 导入时留下的旧文件，缺段会在这里补回来
+    merged = dict(extract_json)
+    with SessionLocal() as session:
+        merged["facts"] = [
+            {
+                "fact_key": row.fact_key,
+                "value": row.value,
+                "unit": row.unit,
+                "page": row.page,
+                "source_quote": row.source_quote,
+                "state": row.state,
+            }
+            for row in session.scalars(
+                select(TenderFact).where(TenderFact.tender_id == tender_id)
+            )
+        ]
+        merged["scores"] = [
+            {
+                "seq": row.seq,
+                "factor": row.factor,
+                "standard": row.standard,
+                "max_score": float(row.max_score) if row.max_score is not None else None,
+                "page": row.page,
+            }
+            for row in session.scalars(
+                select(ScoreItem).where(ScoreItem.tender_id == tender_id).order_by(ScoreItem.seq)
+            )
+        ]
+        merged["rejects"] = [
+            {
+                "clause": row.clause,
+                "stage": row.stage,
+                "page": row.page,
+                "source_quote": row.source_quote,
+            }
+            for row in session.scalars(
+                select(RejectItem).where(RejectItem.tender_id == tender_id).order_by(RejectItem.id)
+            )
+        ]
+
+    if module in ("basic", "qualification", "submission", "scoring"):
+        facts = {f["fact_key"]: f for f in merged.get("facts", [])}
+        for item in new.facts:
+            facts[item.fact_key] = item.model_dump(mode="json")
+        merged["facts"] = list(facts.values())
+    if module == "scoring" and new.scores:
+        merged["scores"] = [s.model_dump(mode="json") for s in new.scores]
+    if module == "reject" and new.rejects:
+        merged["rejects"] = [r.model_dump(mode="json") for r in new.rejects]
+    if module == "format" and new.formats:
+        merged["formats"] = [f.model_dump(mode="json") for f in new.formats]
+    merged["warnings"] = [f"{module}: {w}" for w in new.warnings]
+    _save(tender_id, "extract", merged)
+
+    if report:
+        report(75, "合并台账并重算检查")
+    with SessionLocal() as session, session.begin():
+        for model in (TenderFact, ScoreItem, RejectItem, Extraction):
+            session.execute(delete(model).where(model.tender_id == tender_id))
+        repo.store_extraction(session, tender_id, merged)
+        gen = _gen_from_session(session, tender_id)
+        _refresh_checks(session, tender_id, merged, outline_json, gen)
+
+    return {
+        "module": module,
+        "facts": len(merged.get("facts") or []),
+        "scores": len(merged.get("scores") or []),
+        "rejects": len(merged.get("rejects") or []),
+        "formats": len(merged.get("formats") or []),
+        "warnings": new.warnings,
+    }
+
+
+def list_revisions(tender_id: UUID, section_id: int) -> list[dict]:
+    with SessionLocal() as session:
+        row = session.get(Section, section_id)
+        if row is None or row.tender_id != tender_id:
+            raise RuntimeError("章节不存在")
+        rows = session.scalars(
+            select(SectionRevision)
+            .where(SectionRevision.section_id == section_id)
+            .order_by(SectionRevision.id.desc())
+        ).all()
+        return [
+            {
+                "id": r.id,
+                "version": r.version,
+                "source": r.source,
+                "word_count": r.word_count,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+                "blocks": r.blocks or [],
+            }
+            for r in rows
+        ]
+
+
+def restore_revision(tender_id: UUID, section_id: int, revision_id: int) -> dict:
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    if not (extract_json and outline_json):
+        raise RuntimeError("缺少阶段产物（extract/outline），请整体重跑")
+
+    with SessionLocal() as session, session.begin():
+        row = session.get(Section, section_id)
+        if row is None or row.tender_id != tender_id:
+            raise RuntimeError("章节不存在")
+        revision = session.get(SectionRevision, revision_id)
+        if revision is None or revision.section_id != section_id:
+            raise RuntimeError("版本不存在")
+
+        _snapshot(session, row, "restore")
+        blocks = _clean_blocks(revision.blocks or [])
+        body = blocks_to_text(blocks)
+        row.blocks = blocks
+        row.body = body
+        row.word_count = len(body)
+        row.blocking_issues = []
+        row.version += 1
+        session.flush()
+
+        gen = _gen_from_session(session, tender_id)
+        _save(tender_id, "gen", gen)
+        _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+
+        return {
+            "id": row.id,
+            "seq": row.seq,
+            "title": row.title,
+            "strategy": row.strategy,
+            "word_count": row.word_count,
+            "version": row.version,
+        }
+
+
+def regenerate_section(tender_id: UUID, section_id: int, cfg: Settings) -> dict:
+    """只重写一章，然后全量重算检查结果。"""
+    parse_json = read_artifact(tender_id, "parse")
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    if not (parse_json and extract_json and outline_json):
+        raise RuntimeError("缺少阶段产物（parse/extract/outline），请整体重跑")
+
+    with SessionLocal() as session:
+        row = session.get(Section, section_id)
+        if row is None or row.tender_id != tender_id:
+            raise RuntimeError("章节不存在")
+        seq = row.seq
+
+    outline_sections = [OutlineSection.model_validate(s) for s in outline_json["sections"]]
+    target = next((s for s in outline_sections if s.seq == seq), None)
+    if target is None:
+        raise RuntimeError("大纲里找不到这一章，请整体重跑")
+
+    llm = LLMClient(cfg, on_usage=UsageRecorder(tender_id))
+    llm.stage = "generate"
+    factor_of = _factor_of(extract_json)
+    pages_map = {p["page_no"]: p for p in parse_json.get("pages", [])}
+    tables: dict[int, dict] = {}
+    for p in parse_json.get("pages", []):
+        for t in p.get("tables", []):
+            tables[t["index"]] = t
+
+    facts_view = {
+        f["fact_key"]: FactView(
+            key=f["fact_key"],
+            value=f.get("value") or "",
+            unit=f.get("unit"),
+            state=f.get("state") or "ok",
+            page=f.get("page"),
+        )
+        for f in extract_json.get("facts", [])
+    }
+    result = write_all(
+        [target],
+        facts_view,
+        llm=llm,
+        cfg=cfg,
+        only={seq},
+        factors_by_section={seq: [factor_of[i] for i in target.score_item_ids if i in factor_of]},
+        pages=pages_map,
+        tables=tables,
+    )
+    draft = result.sections[0]
+
+    with SessionLocal() as session, session.begin():
+        row = session.get(Section, section_id)
+        if row is None:
+            raise RuntimeError("章节不存在")
+        _snapshot(session, row, "regenerate")
+        row.body = draft.body
+        row.blocks = draft.blocks
+        row.word_count = draft.word_count
+        row.blocking_issues = draft.warnings
+        row.version += 1
+        session.flush()
+
+        gen = _gen_from_session(session, tender_id)
+        _save(tender_id, "gen", gen)
+        _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+
+    return {
+        "id": section_id,
+        "seq": seq,
+        "title": draft.title,
+        "strategy": draft.strategy,
+        "word_count": draft.word_count,
+        "status": draft.status,
+        "warnings": draft.warnings,
+    }
+
+
+def build_export_payload(tender_id: UUID) -> tuple[dict, dict[str, str]]:
+    """从库里还原 export_docx 需要的 gen 结构和封面信息。"""
+    with SessionLocal() as session:
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        facts = {
+            f.fact_key: f.value
+            for f in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id))
+        }
+
+    gen = load_gen(tender_id)
+    meta = {"date": date.today().isoformat()}
+    for key in ("project_name", "project_code", "tenderer"):
+        if facts.get(key):
+            meta[key] = facts[key]
+    return gen, meta
+
+
+def export_tender(
+    tender_id: UUID, out_path: Path, with_toc: bool = False, verify: bool = False
+) -> Path:
+    from app.export import export_docx
+
+    gen, meta = build_export_payload(tender_id)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    toc_pages = None
+    if with_toc:
+        from app.export.soffice import convert_to_pdf, locate_toc_pages
+
+        with tempfile.TemporaryDirectory(prefix="zhibiao_toc_") as tmp:
+            draft = Path(tmp) / (out_path.stem + "_draft.docx")
+            export_docx(gen, meta, draft, None)
+            pdf = convert_to_pdf(draft, tmp)
+            toc_pages = locate_toc_pages(pdf, gen)
+
+    final = export_docx(gen, meta, out_path, toc_pages)
+
+    if verify:
+        _record_export_check(tender_id, final)
+    return final
+
+
+def _record_export_check(tender_id: UUID, docx_path: Path) -> dict:
+    """把成品 docx 渲染成 PDF，扫页脚页码，结果写进 tender.meta 并重算检查。"""
+    from app.export.soffice import convert_to_pdf, scan_footer_pages
+
+    with tempfile.TemporaryDirectory(prefix="zhibiao_verify_") as tmp:
+        pdf = convert_to_pdf(docx_path, tmp)
+        result = scan_footer_pages(pdf)
+
+    result["at"] = date.today().isoformat()
+    result["file"] = docx_path.name
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        tender.meta = {**(tender.meta or {}), "export_check": result}
+
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    if extract_json and outline_json:
+        gen = load_gen(tender_id)
+        with SessionLocal() as session, session.begin():
+            _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+    return result

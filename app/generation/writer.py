@@ -1,0 +1,201 @@
+"""逐章生成调度。
+
+分支选择只看大纲给的 strategy，不在这里二次判断——大纲已经是唯一的决策点。
+模型不可用时，llm 章节降级成结构草稿（标题 + 待填写要点），状态标 degraded，不假装写好了。
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from app.config import Settings, get_settings
+from app.generation.blocks import blocks_to_text, quoted_blocks, split_paragraphs
+from app.generation.branches import (
+    base_draft,
+    build_placeholder_blocks,
+    build_quoted_fallback,
+    build_template_blocks,
+)
+from app.generation.dto import GenerateResult, SectionDraft
+from app.generation.postprocess import postprocess
+from app.llm.client import LLMClient, LLMUnavailable
+from app.outline.dto import OutlineSection
+from app.rules.context import FactView
+
+PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "section.md"
+_LABELS = {
+    "project_name": "项目名称",
+    "project_code": "项目编号",
+    "tenderer": "招标人",
+    "budget": "预算金额",
+    "price_cap": "最高投标限价",
+    "duration": "工期/服务期",
+    "bid_validity": "投标有效期",
+    "scope": "招标范围",
+    "site": "建设地点",
+    "quality_standard": "质量/验收标准",
+}
+
+
+def _facts_block(facts: dict[str, FactView]) -> str:
+    lines = []
+    for key, label in _LABELS.items():
+        f = facts.get(key)
+        if f and f.state == "ok" and f.value.strip():
+            unit = f" {f.unit}" if f.unit and f.unit not in f.value else ""
+            lines.append(f"- {label}：{f.value.strip()}{unit}")
+    return "\n".join(lines) or "- （台账信息缺失，正文中用【待填写】占位）"
+
+
+def _user_prompt(sec: OutlineSection, facts: dict[str, FactView], factors: list[str]) -> str:
+    wants = "\n".join(f"- {x}" for x in factors) if factors else "- （本章不对应具体评分项，按招标文件常规要求写）"
+    return (
+        f"【项目信息】\n{_facts_block(facts)}\n\n"
+        f"【本章标题】{sec.title}\n\n"
+        f"【本章要应答的评审因素】\n{wants}\n\n"
+        f"【目标字数】约 {sec.target_words} 字\n\n"
+        "请开始写正文。"
+    )
+
+
+def _llm_body(
+    sec: OutlineSection,
+    facts: dict[str, FactView],
+    factors: list[str],
+    llm: LLMClient,
+    cfg: Settings,
+    extra: str = "",
+) -> tuple[str, list[str], str]:
+    system = PROMPT_PATH.read_text(encoding="utf-8")
+    user = _user_prompt(sec, facts, factors)
+    if extra:
+        user = f"{user}\n\n{extra}"
+    try:
+        body = llm.call_text(system, user, max_tokens=cfg.gen_max_tokens)
+    except LLMUnavailable as exc:
+        draft_line = f"（{sec.title}：模型暂不可用，已降级为结构草稿，需人工补写或重跑。原因：{exc}）"
+        body = "\n".join(
+            [
+                draft_line,
+                "",
+                "本章拟写要点：",
+                *[f"【待填写：{x}】" for x in (factors or ["按招标文件要求应答"])],
+            ]
+        )
+        return body, ["模型不可用，已降级为结构草稿"], "degraded"
+    return body, [], "ok"
+
+
+def write_section(
+    sec: OutlineSection,
+    facts: dict[str, FactView],
+    *,
+    llm: LLMClient | None = None,
+    cfg: Settings | None = None,
+    source_blocks: list[dict] | None = None,
+    factors: list[str] | None = None,
+) -> SectionDraft:
+    cfg = cfg or get_settings()
+    factors = factors or []
+    started = time.perf_counter()
+    warnings: list[str] = []
+    status = "ok"
+    blocks: list[dict] = []
+
+    if sec.strategy == "heading":
+        warnings = ["格式汇编总标题，正文由下属表单组成"]
+    elif sec.strategy == "quoted":
+        if source_blocks:
+            blocks = source_blocks
+        else:
+            blocks, warnings = build_quoted_fallback(sec.title, sec.source_page)
+            status = "degraded"
+        _plain, more, _ = postprocess(blocks_to_text(blocks), sec.target_words, cfg, check_length=False, check_banned=False)
+        warnings += more
+    elif sec.strategy == "template":
+        blocks, warnings = build_template_blocks(sec.title, facts)
+        _plain, more, _ = postprocess(blocks_to_text(blocks), sec.target_words, cfg, check_length=False)
+        warnings += more
+    elif sec.strategy == "placeholder":
+        blocks = build_placeholder_blocks(sec.title)
+        _plain, more, _ = postprocess(blocks_to_text(blocks), sec.target_words, cfg, check_length=False, check_banned=False)
+        warnings += more
+    else:
+        if llm is None:
+            raise ValueError("llm 分支需要 LLMClient")
+        body, warnings, status = _llm_body(sec, facts, factors, llm, cfg)
+        body, more, processed = postprocess(body, sec.target_words, cfg)
+        warnings += more
+        # 命中禁用词时重写一次：把"废标/无效投标"这类词从正文里拿掉
+        if processed == "failed" and any("禁用词" in w for w in more):
+            body2, warnings2, status2 = _llm_body(
+                sec,
+                facts,
+                factors,
+                llm,
+                cfg,
+                extra="上一版正文出现了“废标/无效投标”这类词，本版严禁出现，改用“未通过评审”以外的中性表述或直接删句。",
+            )
+            body3, more2, processed2 = postprocess(body2, sec.target_words, cfg)
+            if processed2 != "failed":
+                body, warnings, status = body3, warnings2 + more2 + ["命中禁用词，已重写一次"], processed2
+            else:
+                body, warnings, status = body3, warnings + more2 + ["重写后仍命中禁用词"], "failed"
+        elif status != "degraded" or processed == "failed":
+            status = processed
+        blocks = split_paragraphs(body)
+
+    body = blocks_to_text(blocks) if blocks else ""
+    draft = base_draft(sec.id, sec.seq, sec.title, sec.strategy, body)
+    draft.word_count = len(body)
+    draft.status = status  # type: ignore[assignment]
+    draft.warnings = warnings
+    draft.blocks = blocks
+    draft.elapsed_ms = int((time.perf_counter() - started) * 1000)
+    return draft
+
+
+def write_all(
+    sections: list[OutlineSection],
+    facts: dict[str, FactView],
+    *,
+    llm: LLMClient | None = None,
+    cfg: Settings | None = None,
+    only: set[int] | None = None,
+    limit: int | None = None,
+    factors_by_section: dict[int, list[str]] | None = None,
+    pages: dict[int, dict] | None = None,
+    tables: dict[int, dict] | None = None,
+    progress=None,
+) -> GenerateResult:
+    cfg = cfg or get_settings()
+    factors_by_section = factors_by_section or {}
+    picked = [s for s in sections if only is None or s.seq in only][: limit or None]
+
+    drafts: list[SectionDraft] = []
+    for sec in picked:
+        source_blocks = None
+        if sec.strategy == "quoted" and pages and sec.source_page:
+            source_blocks = quoted_blocks(sec.title, sec.source_page, pages, tables or {}) or None
+        draft = write_section(
+            sec,
+            facts,
+            llm=llm,
+            cfg=cfg,
+            source_blocks=source_blocks,
+            factors=factors_by_section.get(sec.seq, []),
+        )
+        drafts.append(draft)
+        if progress:
+            progress(draft)
+
+    stats: dict[str, float | int] = {
+        "sections": len(drafts),
+        "ok": sum(1 for d in drafts if d.status == "ok"),
+        "degraded": sum(1 for d in drafts if d.status == "degraded"),
+        "short": sum(1 for d in drafts if d.status == "short"),
+        "failed": sum(1 for d in drafts if d.status == "failed"),
+        "chars": sum(d.word_count for d in drafts),
+    }
+    return GenerateResult(sections=drafts, stats=stats)

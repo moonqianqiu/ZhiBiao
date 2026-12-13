@@ -1,0 +1,520 @@
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { api, type Issue, type IssueReport, type Placeholder, type TechParamItem } from "../api";
+import TenderHeader from "../components/TenderHeader";
+import { STATE_TEXT } from "../format";
+import { useTender } from "../useTender";
+
+type Filter = "all" | "must_fix" | "unverifiable" | "pass";
+
+export default function Check() {
+  const { id } = useParams();
+  const { tender, reload } = useTender(id);
+  const [report, setReport] = useState<IssueReport | null>(null);
+  const [todos, setTodos] = useState<Placeholder[]>([]);
+  const [todoTotal, setTodoTotal] = useState(0);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [filling, setFilling] = useState(false);
+  const [toc, setToc] = useState(false);
+  const [verify, setVerify] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [quoteTotal, setQuoteTotal] = useState("");
+  const [quoteItems, setQuoteItems] = useState("");
+  const [savingQuote, setSavingQuote] = useState(false);
+  const [tech, setTech] = useState<TechParamItem[]>([]);
+  const [savingTech, setSavingTech] = useState(false);
+
+  useEffect(() => {
+    if (!id) return;
+    api
+      .quote(id)
+      .then((q) => {
+        setQuoteTotal(q.total);
+        setQuoteItems((q.items || []).join("\n"));
+      })
+      .catch(() => undefined);
+    api
+      .techParams(id)
+      .then((t) => setTech(t.items || []))
+      .catch(() => undefined);
+  }, [id]);
+
+  const keyOf = (t: Placeholder) =>
+    `${t.section_id}:${t.block_index}:${t.row ?? "-"}:${t.col ?? "-"}:${t.pattern}`;
+
+  async function refreshAfterFill() {
+    if (!id) return;
+    const [nextReport, nextTodos] = await Promise.all([
+      api.issues(id),
+      api.placeholders(id),
+    ]);
+    setReport(nextReport);
+    setTodos(nextTodos.items);
+    setTodoTotal(nextTodos.total);
+    reload();
+  }
+
+  async function saveTodo(t: Placeholder) {
+    if (!id) return;
+    setSaving(true);
+    setError(null);
+    setNote(null);
+    try {
+      await api.fillPlaceholder(id, {
+        section_id: t.section_id,
+        version: t.version,
+        block_index: t.block_index,
+        pattern: t.pattern,
+        value: draft,
+        row: t.row,
+        col: t.col,
+      });
+      setEditing(null);
+      setDraft("");
+      await refreshAfterFill();
+      setNote("已填入并重算检查；待填清单已更新。");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!id) return;
+    api
+      .issues(id)
+      .then(setReport)
+      .catch((e) => setError((e as Error).message));
+    api
+      .placeholders(id)
+      .then((r) => {
+        setTodos(r.items);
+        setTodoTotal(r.total);
+      })
+      .catch(() => {
+        setTodos([]);
+        setTodoTotal(0);
+      });
+  }, [id]);
+
+  const stats = report?.stats;
+  const items = report?.items ?? [];
+  const filtered = items.filter((i: Issue) => filter === "all" || i.state === filter);
+  const canExport = !!tender?.can_export || !!stats?.can_export;
+
+  async function saveQuote() {
+    if (!id) return;
+    setSavingQuote(true);
+    setError(null);
+    setNote(null);
+    try {
+      const items = quoteItems
+        .split("\n")
+        .map((x) => x.trim())
+        .filter(Boolean);
+      await api.saveQuote(id, quoteTotal.trim(), items);
+      setNote("报价已保存，R15 限价与 R16 分项合计已重算。");
+      const [nextReport, nextTodos] = await Promise.all([api.issues(id), api.placeholders(id)]);
+      setReport(nextReport);
+      setTodos(nextTodos.items);
+      setTodoTotal(nextTodos.total);
+      reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSavingQuote(false);
+    }
+  }
+
+  function patchTech(index: number, key: keyof TechParamItem, value: string) {
+    setTech((rows) => rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)));
+  }
+
+  async function saveTech() {
+    if (!id) return;
+    setSavingTech(true);
+    setError(null);
+    setNote(null);
+    try {
+      await api.saveTechParams(
+        id,
+        tech.filter((x) => x.item.trim()),
+      );
+      setNote("技术参数对照已保存，R12 负偏离检查已重算。");
+      const [nextReport, nextTodos] = await Promise.all([api.issues(id), api.placeholders(id)]);
+      setReport(nextReport);
+      setTodos(nextTodos.items);
+      setTodoTotal(nextTodos.total);
+      reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSavingTech(false);
+    }
+  }
+
+  async function runAutofill() {
+    if (!id) return;
+    setFilling(true);
+    setError(null);
+    setNote(null);
+    try {
+      const preview = await api.autofill(id, true, true);
+      if (preview.items.length === 0) {
+        setNote("没有能明确匹配的建议值：先到「投标人资料」补全单位名称、法定代表人等字段。");
+        return;
+      }
+      const labels = Array.from(new Set(preview.items.map((i) => i.field_label))).slice(0, 6);
+      const chapterCount = new Set(preview.items.map((i) => i.section_id)).size;
+      if (
+        !confirm(
+          `将回填 ${preview.items.length} 处（${labels.join("、")}），涉及 ${chapterCount} 章。\n金额、签字、盖章仍需人工确认。继续？`,
+        )
+      ) {
+        return;
+      }
+      const result = await api.autofill(id, false, true);
+      setNote(`已填 ${result.applied} 处，覆盖 ${result.sections} 章；检查已重算，清单已更新。`);
+      const [nextReport, nextTodos] = await Promise.all([api.issues(id), api.placeholders(id)]);
+      setReport(nextReport);
+      setTodos(nextTodos.items);
+      setTodoTotal(nextTodos.total);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setFilling(false);
+    }
+  }
+
+  return (
+    <div className="page">
+      <TenderHeader tender={tender} active="check" />
+
+      {error && <div className="alert bad">{error}</div>}
+      {note && <div className="alert info">{note}</div>}
+
+      <div className="stat-row">
+        <div className="stat">
+          <span>通过</span>
+          <strong className="ok-text">{stats?.pass_ ?? "—"}</strong>
+          <small>规则未发现问题</small>
+        </div>
+        <div className="stat">
+          <span>必须修</span>
+          <strong className="bad-text">{stats?.must_fix ?? "—"}</strong>
+          <small>建议导出前处理；只有 blocker 才拦导出</small>
+        </div>
+        <div className="stat">
+          <span>无法核验</span>
+          <strong className="warn-text">{stats?.unverifiable ?? "—"}</strong>
+          <small>规则拿不到足够信息</small>
+        </div>
+        <div className="stat">
+          <span>交付闸门</span>
+          <strong className={canExport ? "ok-text" : "bad-text"}>
+            {canExport ? "允许导出" : "禁止导出"}
+          </strong>
+          <small>
+            {canExport
+              ? stats?.must_fix
+                ? `没有 blocker，但还有 ${stats.must_fix} 条必须修建议处理`
+                : "没有 blocker 级问题"
+              : "存在 blocker，先修再导"}
+          </small>
+        </div>
+      </div>
+
+      <section className="panel">
+        <header className="panel-head">
+          <div>
+            <h2>报价核对</h2>
+            <p className="muted small">
+              录入投标总价与分项报价后，R15（超最高限价）和 R16（分项合计）才能给出确定结论。
+            </p>
+          </div>
+          <button className="primary" disabled={savingQuote} onClick={() => void saveQuote()}>
+            {savingQuote ? "保存中…" : "保存并重算"}
+          </button>
+        </header>
+        <div className="quote-form">
+          <label>
+            <span>投标总价</span>
+            <input
+              value={quoteTotal}
+              placeholder="如 2980000 或 298 万元"
+              onChange={(e) => setQuoteTotal(e.target.value)}
+            />
+          </label>
+          <label className="grow">
+            <span>分项报价（每行一项，可写“名称 金额”）</span>
+            <textarea
+              rows={3}
+              value={quoteItems}
+              placeholder={"如：\n活动执行费 1200000\n物资采购费 1780000"}
+              onChange={(e) => setQuoteItems(e.target.value)}
+            />
+          </label>
+        </div>
+      </section>
+
+      <section className="panel">
+        <header className="panel-head">
+          <div>
+            <h2>技术参数对照</h2>
+            <p className="muted small">
+              逐项填招标要求与投标响应；有“负偏离”时 R12 直接报必须修。
+            </p>
+          </div>
+          <div className="export-actions">
+            <button
+              className="ghost"
+              onClick={() =>
+                setTech((rows) => [
+                  ...rows,
+                  { item: "", required: "", offered: "", deviation: "none" },
+                ])
+              }
+            >
+              添加参数
+            </button>
+            <button className="primary" disabled={savingTech} onClick={() => void saveTech()}>
+              {savingTech ? "保存中…" : "保存并重算"}
+            </button>
+          </div>
+        </header>
+        {tech.length === 0 ? (
+          <p className="empty">还没有技术参数对照。点「添加参数」录入，至少填参数项和偏离结论。</p>
+        ) : (
+          <table className="table tech-table">
+            <thead>
+              <tr>
+                <th>参数项</th>
+                <th>招标要求</th>
+                <th>投标响应</th>
+                <th style={{ width: 130 }}>偏离结论</th>
+                <th style={{ width: 78 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {tech.map((row, index) => (
+                <tr key={index}>
+                  <td>
+                    <input
+                      value={row.item}
+                      placeholder="如：供水管材"
+                      onChange={(e) => patchTech(index, "item", e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      value={row.required}
+                      placeholder="招标文件要求值"
+                      onChange={(e) => patchTech(index, "required", e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      value={row.offered}
+                      placeholder="投标响应值"
+                      onChange={(e) => patchTech(index, "offered", e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <select
+                      value={row.deviation}
+                      onChange={(e) => patchTech(index, "deviation", e.target.value)}
+                    >
+                      <option value="none">无偏离</option>
+                      <option value="positive">正偏离</option>
+                      <option value="negative">负偏离</option>
+                      <option value="unknown">待核</option>
+                    </select>
+                  </td>
+                  <td>
+                    <button
+                      className="ghost small"
+                      onClick={() => setTech((rows) => rows.filter((_, i) => i !== index))}
+                    >
+                      删除
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="panel">
+        <header className="panel-head">
+          <div>
+            <h2>待填清单</h2>
+            <p className="muted small">
+              {todoTotal
+                ? `正文和表格里还有 ${todoTotal} 处占位符（${todos.length} 个位置），去大纲页逐章补齐后再导出。`
+                : "没有扫描到占位符；导出前仍建议通读一遍。"}
+            </p>
+          </div>
+          {id && todoTotal > 0 && (
+            <div className="export-actions">
+              <button className="primary" disabled={filling} onClick={() => void runAutofill()}>
+                {filling ? "回填中…" : "填入已知项"}
+              </button>
+              <Link className="button ghost" to={`/tenders/${id}/outline`}>
+                去大纲页补齐
+              </Link>
+            </div>
+          )}
+        </header>
+        {todos.length > 0 && (
+          <table className="table">
+            <thead>
+              <tr>
+                <th style={{ width: 220 }}>章节</th>
+                <th style={{ width: 140 }}>位置</th>
+                <th style={{ width: 60 }}>次数</th>
+                <th>片段</th>
+                <th style={{ width: 230 }}>处理</th>
+              </tr>
+            </thead>
+            <tbody>
+              {todos.map((t, index) => {
+                const key = keyOf(t);
+                const active = editing === key;
+                return (
+                  <tr key={`${t.section_id}-${index}`}>
+                    <td>
+                      {id ? (
+                        <Link to={`/tenders/${id}/outline`}>
+                          第 {t.seq} 章《{t.title}》
+                        </Link>
+                      ) : (
+                        `第 ${t.seq} 章《${t.title}》`
+                      )}
+                    </td>
+                    <td className="muted">{t.location}</td>
+                    <td className="num muted">{t.count > 1 ? `×${t.count}` : "1"}</td>
+                    <td className="muted pre">{t.snippet}</td>
+                    <td>
+                      {active ? (
+                        <div className="fill-inline">
+                          <input
+                            autoFocus
+                            value={draft}
+                            placeholder={`替换「${t.pattern}」`}
+                            onChange={(e) => setDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !saving) void saveTodo(t);
+                              if (e.key === "Escape") setEditing(null);
+                            }}
+                          />
+                          <button
+                            className="primary small"
+                            disabled={saving || !draft.trim()}
+                            onClick={() => void saveTodo(t)}
+                          >
+                            {saving ? "保存中…" : "保存"}
+                          </button>
+                          <button className="ghost small" onClick={() => setEditing(null)}>
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          className="ghost small"
+                          onClick={() => {
+                            setEditing(key);
+                            setDraft("");
+                            setError(null);
+                          }}
+                        >
+                          填入
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="panel">
+        <header className="panel-head">
+          <div className="segmented">
+            {(
+              [
+                ["all", "全部", items.length],
+                ["must_fix", "必须修", stats?.must_fix ?? 0],
+                ["unverifiable", "无法核验", stats?.unverifiable ?? 0],
+                ["pass", "通过", stats?.pass_ ?? 0],
+              ] as [Filter, string, number][]
+            ).map(([key, label, count]) => (
+              <button key={key} className={filter === key ? "on" : ""} onClick={() => setFilter(key)}>
+                {label} <span>{count}</span>
+              </button>
+            ))}
+          </div>
+          <div className="export-actions">
+            <label className="check-inline">
+              <input type="checkbox" checked={toc} onChange={(e) => setToc(e.target.checked)} />
+              写入目录页码（慢，需 LibreOffice）
+            </label>
+            <label className="check-inline">
+              <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />
+              核对页码（慢，需 LibreOffice）
+            </label>
+            <a
+              className={`button ${canExport ? "primary" : "disabled"}`}
+              href={id && canExport ? api.exportUrl(id, toc, verify) : undefined}
+              onClick={(e) => {
+                if (!canExport) e.preventDefault();
+              }}
+            >
+              下载 docx
+            </a>
+          </div>
+        </header>
+
+        {filtered.length === 0 ? (
+          <p className="empty">这个分组下没有条目。</p>
+        ) : (
+          <table className="table issues">
+            <thead>
+              <tr>
+                <th style={{ width: 70 }}>规则</th>
+                <th style={{ width: 90 }}>结论</th>
+                <th>问题</th>
+                <th style={{ width: 300 }}>建议 / 原因</th>
+                <th className="num" style={{ width: 60 }}>
+                  页码
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((i) => (
+                <tr key={i.id} className={i.state}>
+                  <td className="mono">{i.rule_id}</td>
+                  <td>
+                    <span className={`badge ${i.state === "pass" ? "ok" : i.state === "must_fix" ? "bad" : "warn"}`}>
+                      {STATE_TEXT[i.state] ?? i.state}
+                    </span>
+                  </td>
+                  <td>{i.message}</td>
+                  <td className="muted pre">{i.suggestion || i.reason || "—"}</td>
+                  <td className="num muted">{i.page ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,76 @@
+"""任务端点：查状态 + SSE 进度流。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+
+from app.api.schemas import JobOut
+from app.core.db import SessionLocal, get_session
+from app.core.models import Job
+from fastapi import Depends
+
+router = APIRouter(prefix="/jobs", tags=["jobs"])
+
+TERMINAL = ("done", "failed")
+
+
+def _payload(job: Job) -> dict:
+    return {
+        "id": str(job.id),
+        "tender_id": str(job.tender_id) if job.tender_id else None,
+        "kind": job.kind,
+        "status": job.status,
+        "progress": job.progress,
+        "attempt": job.attempt,
+        "error": job.error,
+        "heartbeat_at": job.heartbeat_at.isoformat() if job.heartbeat_at else None,
+    }
+
+
+@router.get("/{job_id}", response_model=JobOut)
+def get_job(job_id: UUID, session: Session = Depends(get_session)) -> JobOut:
+    job = session.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return JobOut.model_validate(job)
+
+
+@router.get("/{job_id}/events")
+async def job_events(job_id: UUID, request: Request) -> StreamingResponse:
+    async def stream():
+        last: str | None = None
+        last_sent = asyncio.get_running_loop().time()
+        while True:
+            if await request.is_disconnected():
+                break
+            with SessionLocal() as session:
+                job = session.get(Job, job_id)
+                if job is None:
+                    yield 'data: {"error": "任务不存在"}\n\n'
+                    break
+                data = _payload(job)
+                status = job.status
+
+            line = json.dumps(data, ensure_ascii=False)
+            if line != last:
+                yield f"data: {line}\n\n"
+                last = line
+                last_sent = asyncio.get_running_loop().time()
+            elif asyncio.get_running_loop().time() - last_sent > 15:
+                yield ": ping\n\n"  # 注释帧，防代理掐断空闲连接
+                last_sent = asyncio.get_running_loop().time()
+            if status in TERMINAL:
+                break
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
