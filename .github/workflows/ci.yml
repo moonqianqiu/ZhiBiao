@@ -28,6 +28,8 @@ jobs:
       DATABASE_URL: postgresql+psycopg://zhibiao:zhibiao@127.0.0.1:5432/zhibiao
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - name: 安装 uv 并缓存
         uses: astral-sh/setup-uv@v5
         with:
@@ -49,6 +51,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
