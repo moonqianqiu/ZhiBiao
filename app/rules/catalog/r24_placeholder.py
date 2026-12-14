@@ -8,7 +8,7 @@ quoted 章节不豁免：照抄的格式页里如果有下划线占位，照样�
 from __future__ import annotations
 
 from app.config import get_settings
-from app.rules._text import snippet
+from app.rules._text import chapter_lister, snippet
 from app.rules.base import RuleResult, fix
 from app.rules.context import CheckContext
 
@@ -35,12 +35,11 @@ class PlaceholderRule:
             return []
 
         first, pattern, idx = hits[0]
-        titles = "、".join(f"「{s.title}」" for s, _, _ in hits[:4])
-        more = f" 等 {len(hits)} 章" if len(hits) > 4 else ""
+        names = chapter_lister([s.title for s, _, _ in hits])
         return [
             fix(
                 self.id,
-                f"{len(hits)} 个章节残留占位符（首个 {pattern}）：{titles}{more}",
+                f"{len(hits)} 个章节残留占位符（首个 {pattern}）：{names}",
                 severity=self.severity,
                 section_id=first.id,
                 quote=snippet(first.body, idx, idx + len(pattern)),

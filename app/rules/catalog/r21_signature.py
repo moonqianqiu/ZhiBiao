@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from app.rules._text import snippet
+from app.rules._text import chapter_lister, snippet
 from app.rules.base import RuleResult, fix
 from app.rules.context import CheckContext
 
@@ -25,12 +25,11 @@ class SignatureRule:
         if not hits:
             return []
         first, match = hits[0]
-        titles = "、".join(f"「{s.title}」" for s, _ in hits[:4])
-        more = f" 等 {len(hits)} 章" if len(hits) > 4 else ""
+        names = chapter_lister([s.title for s, _ in hits])
         return [
             fix(
                 self.id,
-                f"{len(hits)} 个章节的签字/盖章位置未落实：{titles}{more}",
+                f"{len(hits)} 个章节的签字/盖章位置未落实：{names}",
                 severity=self.severity,
                 section_id=first.id,
                 quote=snippet(first.body, match.start(), match.end()),

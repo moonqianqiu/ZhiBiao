@@ -7,10 +7,9 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal
 
 from app.rules._text import cn_amount_to_yuan, parse_money, snippet
-from app.rules.base import RuleResult, fix, unknown
+from app.rules.base import RuleResult, fix
 from app.rules.context import CheckContext
 
 UPPER = re.compile(

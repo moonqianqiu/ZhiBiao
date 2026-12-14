@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from app.config import get_settings
 from app.rules._text import labeled_values, same_name, snippet, squash
-from app.rules.base import RuleResult, fix, unknown
+from app.rules.base import RuleResult, fix
 from app.rules.context import CheckContext
 
 LABELS = ("投标人名称",)

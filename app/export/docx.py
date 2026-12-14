@@ -615,7 +615,7 @@ def export_docx(
     _toc(doc, entries)
 
     for level, display, sec in plan:
-        heading = doc.add_heading(display, level=level)
+        doc.add_heading(display, level=level)
         blocks = sec.get("blocks") or ([{"type": "text", "text": sec.get("body", "")}] if sec.get("body") else [])
         has_table = any(b.get("type") == "table" for b in blocks)
         buffer: list[str] = []

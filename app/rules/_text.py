@@ -40,6 +40,12 @@ def snippet(text: str, start: int, end: int, width: int = 24) -> str:
     return text[a:b].replace("\n", " ").strip()
 
 
+def chapter_lister(titles: list[str], limit: int = 4) -> str:
+    """命中多个章节时的短句：前 limit 个用「」括起、顿号连接，超出折成“等 N 章”。"""
+    head = "、".join(f"「{t}」" for t in titles[:limit])
+    return head + (f" 等 {len(titles)} 章" if len(titles) > limit else "")
+
+
 def iter_sentences(body: str) -> list[tuple[int, int, str]]:
     """粗粒度切句，正则扫描时给证据用。"""
     out: list[tuple[int, int, str]] = []

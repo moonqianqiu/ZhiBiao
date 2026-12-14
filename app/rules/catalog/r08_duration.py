@@ -10,7 +10,7 @@ import re
 
 from app.config import get_settings
 from app.rules._text import snippet
-from app.rules.base import RuleResult, fix, unknown
+from app.rules.base import RuleResult, fix
 from app.rules.context import CheckContext
 
 DURATION = re.compile(r"工\s*期[^\d\n]{0,12}(\d{1,4})\s*(日历天|天|个月|月)")
