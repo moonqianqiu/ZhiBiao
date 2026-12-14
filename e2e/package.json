@@ -1,0 +1,13 @@
+{
+  "name": "zhibiao-e2e",
+  "private": true,
+  "type": "module",
+  "description": "页面级冒烟：默认只读，--full 走上传到检查的全链路",
+  "scripts": {
+    "smoke": "node smoke.mjs",
+    "smoke:full": "node smoke.mjs --full"
+  },
+  "dependencies": {
+    "playwright": "^1.65.2"
+  }
+}

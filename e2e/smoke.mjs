@@ -1,0 +1,141 @@
+// 智标页面级冒烟：默认只读（不动演示数据）；--full 走上传 → 全流程 → 检查。
+// 用法：
+//   node smoke.mjs                       # 只读冒烟，~30 秒
+//   node smoke.mjs --full                # 需 ZHIBIAO_PDF 指向一份 PDF，约 5–10 分钟
+//   ZHIBIAO_BASE=http://127.0.0.1:8010 node smoke.mjs
+import { chromium } from "playwright";
+import fs from "node:fs";
+
+const BASE = process.env.ZHIBIAO_BASE || "http://127.0.0.1:8000";
+const FULL = process.argv.includes("--full");
+const failures = [];
+let passed = 0;
+
+function ok(name, cond, detail = "") {
+  if (cond) {
+    passed++;
+    console.log("ok  -", name);
+  } else {
+    failures.push(`${name}${detail ? " :: " + detail : ""}`);
+    console.log("FAIL-", name, detail);
+  }
+}
+
+async function api(path, init) {
+  const res = await fetch(`${BASE}/api${path}`, init);
+  if (!res.ok) throw new Error(`${path} -> ${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+// ---- API 冒烟 ----
+const health = await api("/health");
+ok("health 正常", health.status === "ok");
+
+const tenders = await api("/tenders");
+ok("项目列表非空", tenders.length >= 1, "空列表");
+const demo = tenders.find((t) => t.page_count > 0) ?? tenders[0];
+ok("找到演示项目", Boolean(demo));
+if (!demo) {
+  console.error("没有可用的项目，先上传一份 PDF 再跑冒烟");
+  process.exit(1);
+}
+
+const [issues, sections, facts, history] = await Promise.all([
+  api(`/tenders/${demo.id}/issues`),
+  api(`/tenders/${demo.id}/sections`),
+  api(`/tenders/${demo.id}/facts`),
+  api(`/tenders/${demo.id}/export/history`),
+]);
+ok("24 条检查齐全", issues.items.length === 24, `实得 ${issues.items.length}`);
+ok(
+  "三态统计自洽",
+  issues.stats.pass_ + issues.stats.must_fix + issues.stats.unverifiable === 24,
+  JSON.stringify(issues.stats),
+);
+ok("章节非空", sections.length >= 1, `实得 ${sections.length}`);
+ok("台账非空", facts.length >= 1, `实得 ${facts.length}`);
+ok("导出历史是数组", Array.isArray(history.items));
+
+// ---- 页面冒烟 ----
+const browser = await chromium.launch(
+  process.env.CHROME_EXE ? { executablePath: process.env.CHROME_EXE } : {},
+);
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const pageErrors = [];
+page.on("pageerror", (e) => pageErrors.push(e.message));
+
+async function visit(path, name, check) {
+  await page.goto(`${BASE}${path}`, { waitUntil: "networkidle" });
+  await page.waitForTimeout(300);
+  const text = await page.locator("body").innerText();
+  ok(`${name} 无错误提示`, !/加载失败|Failed to fetch|请求失败/.test(text));
+  await check();
+}
+
+await visit("/", "首页", async () => {
+  ok("首页列出项目", (await page.locator("a[href^='/tenders/']").count()) >= 1);
+});
+
+await visit(`/tenders/${demo.id}/facts`, "台账页", async () => {
+  ok("台账页有表格", (await page.locator("table").count()) >= 1);
+});
+
+await visit(`/tenders/${demo.id}/outline`, "大纲页", async () => {
+  ok("大纲页有内容", (await page.locator("table, li").count()) >= 1);
+});
+
+await visit(`/tenders/${demo.id}/check`, "检查页", async () => {
+  ok("统计卡四格", (await page.locator(".stat-row .stat").count()) === 4);
+  ok("导出按钮在", (await page.getByRole("button", { name: /导出 docx/ }).count()) === 1);
+  const summary = page.locator(".export-history summary");
+  if ((await summary.count()) > 0) {
+    await summary.click();
+    ok("导出历史可展开", await page.locator(".export-history ul").isVisible());
+    ok("历史行可删除", (await page.locator(".export-history li button").count()) >= 1);
+  } else {
+    ok("导出历史（暂无成品时隐藏）", true);
+  }
+});
+
+await visit("/materials", "素材库", async () => {
+  ok("素材库有表格", (await page.locator("table").count()) >= 1);
+});
+
+await visit("/bidder", "投标人资料", async () => {
+  ok("投标人资料有表单控件", (await page.locator("input, form").count()) >= 1);
+});
+
+ok("页面无 JS 异常", pageErrors.length === 0, pageErrors.join(" | "));
+
+// ---- 可选：全链路 ----
+if (FULL) {
+  const src = process.env.ZHIBIAO_PDF;
+  if (!src || !fs.existsSync(src)) {
+    ok("--full 需要 ZHIBIAO_PDF 指向一份 PDF", false);
+  } else {
+    const name = `e2e-${Date.now()}.pdf`;
+    const form = new FormData();
+    form.append("file", new Blob([fs.readFileSync(src)], { type: "application/pdf" }), name);
+    const up = await (await fetch(`${BASE}/api/tenders`, { method: "POST", body: form })).json();
+    console.log(`新项目 ${up.tender.id}，任务 ${up.job.id}`);
+    const t0 = Date.now();
+    let job = null;
+    while (Date.now() - t0 < 20 * 60 * 1000) {
+      await new Promise((r) => setTimeout(r, 5000));
+      job = await api(`/jobs/${up.job.id}`);
+      if (["done", "failed", "cancelled"].includes(job.status)) break;
+    }
+    ok("全链路任务完成", job?.status === "done", `${job?.status} ${job?.error ?? ""}`);
+    const st = await api(`/tenders/${up.tender.id}/issues`);
+    ok("全链路 24 条检查", st.items.length === 24, `实得 ${st.items.length}`);
+    ok("全链路允许导出", st.stats.can_export === true, JSON.stringify(st.stats));
+    console.log(`全链路项目：${up.tender.id}（演示用的 e2e 项目，验收后可手工清理）`);
+  }
+}
+
+await browser.close();
+console.log(`\n${passed} 项通过，${failures.length} 项失败`);
+if (failures.length) {
+  console.error(failures.join("\n"));
+  process.exit(1);
+}
