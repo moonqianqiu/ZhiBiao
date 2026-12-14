@@ -56,6 +56,15 @@ ok("章节非空", sections.length >= 1, `实得 ${sections.length}`);
 ok("台账非空", facts.length >= 1, `实得 ${facts.length}`);
 ok("导出历史是数组", Array.isArray(history.items));
 
+const report = await fetch(`${BASE}/api/tenders/${demo.id}/check/report`);
+const reportBytes = new Uint8Array(await report.arrayBuffer());
+ok("自查表可导出", report.status === 200, `实得 ${report.status}`);
+ok(
+  "自查表是真 docx（PK 魔数）",
+  reportBytes[0] === 0x50 && reportBytes[1] === 0x4b && reportBytes.length > 5000,
+  `长度 ${reportBytes.length}`,
+);
+
 // ---- 页面冒烟 ----
 const browser = await chromium.launch(
   process.env.CHROME_EXE ? { executablePath: process.env.CHROME_EXE } : {},
@@ -87,6 +96,10 @@ await visit(`/tenders/${demo.id}/outline`, "大纲页", async () => {
 await visit(`/tenders/${demo.id}/check`, "检查页", async () => {
   ok("统计卡四格", (await page.locator(".stat-row .stat").count()) === 4);
   ok("导出按钮在", (await page.getByRole("button", { name: /导出 docx/ }).count()) === 1);
+  ok(
+    "自查表入口在",
+    (await page.getByRole("link", { name: "导出自查表" }).count()) === 1,
+  );
   const summary = page.locator(".export-history summary");
   if ((await summary.count()) > 0) {
     await summary.click();
@@ -140,6 +153,10 @@ if (FULL) {
       const st = await api(`/tenders/${created}/issues`);
       ok("全链路 24 条检查", st.items.length === 24, `实得 ${st.items.length}`);
       ok("全链路允许导出", st.stats.can_export === true, JSON.stringify(st.stats));
+
+      const rep = await fetch(`${BASE}/api/tenders/${created}/check/report`);
+      ok("全链路自查表可导出", rep.status === 200, `实得 ${rep.status}`);
+      await rep.arrayBuffer();
 
       const del = await api(`/tenders/${created}?purge=true`, { method: "DELETE" });
       ok("彻底删除新建项目", del.deleted === true && del.purged === true, JSON.stringify(del));

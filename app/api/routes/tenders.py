@@ -57,7 +57,7 @@ from app.core.models import (
     Tender,
     TenderFact,
 )
-from app.services import fill, jobs, pipeline, tenders as tender_admin, usage
+from app.services import checkreport, fill, jobs, pipeline, tenders as tender_admin, usage
 from app.services.placeholders import find_placeholders
 
 router = APIRouter(prefix="/tenders", tags=["tenders"])
@@ -704,6 +704,31 @@ def prune_export_history_route(
         return pipeline.prune_export_history(tender_id, keep=keep)
     except RuntimeError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/{tender_id}/check/report")
+def check_report(
+    tender_id: UUID, session: Session = Depends(get_session)
+) -> FileResponse:
+    """导出自查表：三态结论、必须修、无法核验、待填清单，一份 docx。"""
+    tender = _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再导出自查表")
+    try:
+        path = checkreport.build_and_save(tender_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    stem = Path(tender.filename).stem or "投标文件"
+    return FileResponse(
+        path,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=f"{stem}_自查表.docx",
+    )
 
 
 @router.get("/{tender_id}/export/download")

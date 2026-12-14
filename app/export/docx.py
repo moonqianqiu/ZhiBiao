@@ -151,15 +151,26 @@ def _merge_vertical(table, rows: list[list[str]]) -> None:
                 i += 1
 
 
-def _fit_columns(table, rows: list[list[str]], total_cm: float = 15.4) -> None:
-    """按各列最长内容分宽度，避免 Word 默认五等分把"序号"撑得和"约定内容"一样宽。"""
+def _fit_columns(
+    table, rows: list[list[str]], total_cm: float = 15.4, col_weights: list[float] | None = None
+) -> None:
+    """按各列最长内容分宽度，避免 Word 默认五等分把"序号"撑得和"约定内容"一样宽。
+
+    ``col_weights`` 给定时直接当权重用：自查表这类"列数少但内容长短悬殊"的表，
+    纯按字符数分宽度会把三字表头挤成竖排。
+    """
     cols = max(len(r) for r in rows)
-    longest = [0] * cols
-    for row in rows:
-        for j in range(cols):
-            text = (row[j] if j < len(row) else "") or ""
-            longest[j] = max(longest[j], min(len(text), 28))
-    weights = [max(n, 3) + 3 for n in longest]
+    if col_weights:
+        weights = list(col_weights)[:cols]
+        while len(weights) < cols:
+            weights.append(1.0)
+    else:
+        longest = [0] * cols
+        for row in rows:
+            for j in range(cols):
+                text = (row[j] if j < len(row) else "") or ""
+                longest[j] = max(longest[j], min(len(text), 28))
+        weights = [max(n, 3) + 3 for n in longest]
     total = sum(weights)
     widths = [max(1.2, total_cm * w / total) for w in weights]
     scale = total_cm / sum(widths)
@@ -179,7 +190,7 @@ def _fit_columns(table, rows: list[list[str]], total_cm: float = 15.4) -> None:
         column.width = Cm(widths[j])
 
 
-def _add_table(doc: Document, rows: list[list[str]]) -> None:
+def _add_table(doc: Document, rows: list[list[str]], col_weights: list[float] | None = None) -> None:
     if not rows:
         return
     cols = max(len(r) for r in rows)
@@ -205,7 +216,7 @@ def _add_table(doc: Document, rows: list[list[str]]) -> None:
             _run(para, text, BODY_FONT, TABLE_SIZE, bold=(i == 0))
             if i == 0:
                 _cell_shade(cell, "F2F2F2")
-    _fit_columns(table, rows)
+    _fit_columns(table, rows, col_weights=col_weights)
     _merge_vertical(table, rows)
     _repeat_header(table)
 
@@ -354,14 +365,14 @@ def _clear_part(part) -> None:
         run._element.getparent().remove(run._element)
 
 
-def _header_footer(section, meta: dict[str, str]) -> None:
+def _header_footer(section, meta: dict[str, str], label: str = "投标文件") -> None:
     header = section.header
     header.is_linked_to_previous = False
     _clear_part(header)
     para = header.paragraphs[0]
     para.alignment = WD_ALIGN_PARAGRAPH.CENTER
     name = meta.get("project_name") or ""
-    _run(para, f"{name}　投标文件" if name else "投标文件", BODY_FONT, Pt(9))
+    _run(para, f"{name}　{label}" if name else label, BODY_FONT, Pt(9))
     p_pr = para._p.get_or_add_pPr()
     p_bdr = OxmlElement("w:pBdr")
     bottom = OxmlElement("w:bottom")

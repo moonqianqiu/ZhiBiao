@@ -616,6 +616,13 @@ export default function Check() {
                 下载成品
               </a>
             ) : null}
+            <a
+              className="button ghost"
+              href={id ? api.checkReportUrl(id) : undefined}
+              title="把这次检查的结论导成 docx：三态统计、必须修、无法核验、待填清单"
+            >
+              导出自查表
+            </a>
           </div>
         </header>
 

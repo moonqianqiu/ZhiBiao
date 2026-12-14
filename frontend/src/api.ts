@@ -360,6 +360,7 @@ export const api = {
     ).then((r) => json<Job>(r)),
   exportDownloadUrl: (id: string, file?: string) =>
     `${BASE}/tenders/${id}/export/download${file ? `?file=${encodeURIComponent(file)}` : ""}`,
+  checkReportUrl: (id: string) => `${BASE}/tenders/${id}/check/report`,
   exportHistory: (id: string) =>
     fetch(`${BASE}/tenders/${id}/export/history`).then((r) => json<{ items: ExportRecord[] }>(r)),
   deleteExportHistory: (id: string, file: string) =>
