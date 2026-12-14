@@ -28,7 +28,7 @@
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx、LibreOffice headless 校验 |
 | 前端 | React 19 + Vite + TypeScript（六页面，无 UI 库） |
-| 测试 | pytest，176 条离线单测（任务队列、计量、版本、取消、导出历史用真实 PG，其余不打网络） |
+| 测试 | pytest，179 条离线单测（任务队列、计量、版本、取消、导出历史、项目删除用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
 
 ## 3. 目录结构
@@ -40,7 +40,7 @@ app/
   config.py          pydantic-settings，路径锚定项目根
   core/              db、models（12 张表）、repo（落库）
   api/               routes/tenders、routes/jobs、routes/bidder、schemas
-  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/回填）、worker、usage、placeholders、fill
+  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/回填）、worker、usage、placeholders、fill、tenders（删除项目，仅脚本用）
   parsing/           pdf、tables、clean、sections、blocks
   extraction/        六模块路由、提示词、校验
   outline/           否决条款骨架 + 评分项映射
@@ -91,6 +91,7 @@ deploy/local/        pg.ps1、start.ps1、preview_docx.ps1
 | T30 | 一键启动 `deploy/local/start.ps1`；空库冷启动演练（72 页 → 20 章 → 24 条 → 导出全通） | 完成 |
 | T31 | 全仓代码复审：ruff / vulture / tsc 扫描，清 6 处未用符号，R21/R24 聚合句抽公共函数 | 完成 |
 | T32 | 页面级冒烟入库（`e2e/`）：只读 24 项、`--full` 全链路 27 项 | 完成 |
+| T33 | `DELETE /api/tenders/{id}`（有任务在跑时 409）+ 冒烟 `--full` 跑完自清，30 项全过 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -126,8 +127,8 @@ pwsh deploy/local/start.ps1
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 24 项断言，约 30 秒；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传到检查全链路）。见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`。
-- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`。
+- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 24 项断言，约 30 秒；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 删除的自清链路，30 项断言）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
+- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
 
 ## 7. 已知限制
 
@@ -143,6 +144,7 @@ pwsh deploy/local/start.ps1
 - 待填清单按占位符 token 扫描，`【…】` 整体算一个 token；同段同 token 合并计数。支持逐条填入和「填入已知项」批量回填；同段同 token 会一次替换全部。
 - 24 条规则里 R10–R12 依赖业绩/人员素材库与技术参数对照表；R05 依赖台账抽到项目编号；R23 只认“区/县/镇 + 项目/工程”这类强信号，并把业绩素材库里的项目名当白名单；这些场景缺数据时返回 `unverifiable` 并给原因。R10/R11 在「素材库」维护，R12 在检查页「技术参数对照」录入，R19 在导出时勾选「核对页码」。
 - 每次导出各留一份成品（最近 10 份，文件名带时间戳），可在检查页删单条、一键清理旧版（默认保留最新）；删掉被核对页码的那份，`export_check` 一起清掉、R19 回到“无法核验”。导出可选用公司模板：只继承字体字号、纸张与页边距，页眉沿用模板公司标识、页脚统一为页码，模板正文不进成品；换模板会标记页码证据失效。R21/R24 按“多个章节”聚合成一条，避免检查页被几十条占位符刷屏；具体位置在待填清单里逐条处理。
+- 删除项目（`DELETE /api/tenders/{id}`）只给维护脚本与冒烟用，页面不暴露入口；项目有排队/运行中的任务时返回 409。
 
 
 

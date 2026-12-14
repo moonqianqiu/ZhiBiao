@@ -1,4 +1,4 @@
-// 智标页面级冒烟：默认只读（不动演示数据）；--full 走上传 → 全流程 → 检查。
+// 智标页面级冒烟：默认只读（不动演示数据）；--full 走上传 → 全流程 → 检查 → 删除（无人值守，跑完自清）。
 // 用法：
 //   node smoke.mjs                       # 只读冒烟，~30 秒
 //   node smoke.mjs --full                # 需 ZHIBIAO_PDF 指向一份 PDF，约 5–10 分钟
@@ -107,29 +107,54 @@ await visit("/bidder", "投标人资料", async () => {
 
 ok("页面无 JS 异常", pageErrors.length === 0, pageErrors.join(" | "));
 
-// ---- 可选：全链路 ----
+// ---- 可选：全链路（无人值守：跑完自清，失败也清） ----
 if (FULL) {
   const src = process.env.ZHIBIAO_PDF;
   if (!src || !fs.existsSync(src)) {
     ok("--full 需要 ZHIBIAO_PDF 指向一份 PDF", false);
   } else {
-    const name = `e2e-${Date.now()}.pdf`;
-    const form = new FormData();
-    form.append("file", new Blob([fs.readFileSync(src)], { type: "application/pdf" }), name);
-    const up = await (await fetch(`${BASE}/api/tenders`, { method: "POST", body: form })).json();
-    console.log(`新项目 ${up.tender.id}，任务 ${up.job.id}`);
-    const t0 = Date.now();
-    let job = null;
-    while (Date.now() - t0 < 20 * 60 * 1000) {
-      await new Promise((r) => setTimeout(r, 5000));
-      job = await api(`/jobs/${up.job.id}`);
-      if (["done", "failed", "cancelled"].includes(job.status)) break;
+    let created = null;
+    try {
+      const name = `e2e-${Date.now()}.pdf`;
+      const form = new FormData();
+      form.append("file", new Blob([fs.readFileSync(src)], { type: "application/pdf" }), name);
+      const up = await (await fetch(`${BASE}/api/tenders`, { method: "POST", body: form })).json();
+      created = up.tender.id;
+      console.log(`新项目 ${created}，任务 ${up.job.id}`);
+
+      const t0 = Date.now();
+      let job = null;
+      while (Date.now() - t0 < 20 * 60 * 1000) {
+        await new Promise((r) => setTimeout(r, 5000));
+        job = await api(`/jobs/${up.job.id}`);
+        if (["done", "failed", "cancelled"].includes(job.status)) break;
+      }
+      ok("全链路任务完成", job?.status === "done", `${job?.status} ${job?.error ?? ""}`);
+      const st = await api(`/tenders/${created}/issues`);
+      ok("全链路 24 条检查", st.items.length === 24, `实得 ${st.items.length}`);
+      ok("全链路允许导出", st.stats.can_export === true, JSON.stringify(st.stats));
+
+      const del = await api(`/tenders/${created}`, { method: "DELETE" });
+      ok("删除新建项目", del.deleted === true);
+      const list = await api("/tenders");
+      ok(
+        "删除后列表恢复",
+        !list.some((t) => t.id === created),
+        `列表仍有 ${created}`,
+      );
+      const gone = await fetch(`${BASE}/api/tenders/${created}`);
+      ok("删除后再访问是 404", gone.status === 404, `实得 ${gone.status}`);
+      created = null;
+    } finally {
+      if (created) {
+        try {
+          await api(`/tenders/${created}`, { method: "DELETE" });
+          console.log(`已清理未删干净的项目：${created}`);
+        } catch (e) {
+          console.error(`清理失败，请手工删 ${created}：${e.message}`);
+        }
+      }
     }
-    ok("全链路任务完成", job?.status === "done", `${job?.status} ${job?.error ?? ""}`);
-    const st = await api(`/tenders/${up.tender.id}/issues`);
-    ok("全链路 24 条检查", st.items.length === 24, `实得 ${st.items.length}`);
-    ok("全链路允许导出", st.stats.can_export === true, JSON.stringify(st.stats));
-    console.log(`全链路项目：${up.tender.id}（演示用的 e2e 项目，验收后可手工清理）`);
   }
 }
 

@@ -55,7 +55,7 @@ from app.core.models import (
     Tender,
     TenderFact,
 )
-from app.services import fill, jobs, pipeline, usage
+from app.services import fill, jobs, pipeline, tenders as tender_admin, usage
 from app.services.placeholders import find_placeholders
 
 router = APIRouter(prefix="/tenders", tags=["tenders"])
@@ -721,3 +721,17 @@ def export_docx(
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         filename=download_name,
     )
+
+
+@router.delete("/{tender_id}")
+def delete_tender(
+    tender_id: UUID, session: Session = Depends(get_session)
+) -> dict:
+    """删除项目及其产物。仅供维护脚本与自动化测试，页面不暴露入口。"""
+    _get_tender(session, tender_id)
+    try:
+        tender_admin.delete_tender(tender_id)
+    except tender_admin.TenderBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"deleted": True}
+
