@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 下载并安装 PostgreSQL 17.5 便携版（EDB binaries）→ services/postgresql
 #
-# 来源：裁剪自 bidding-qa-system-next/deploy/download-services.sh，只保留 PostgreSQL 一段。
+# 来源：按同类项目里的便携版下载脚本裁剪，只保留 PostgreSQL 一段。
 # 保留的核心是「多源 + 分段并行 + 已存在跳过」：本机单连接被限速到几十 KB/s，
 # 单线程下 300MB 的包要下几十分钟；12 段并行通常 1~3 分钟。
 #

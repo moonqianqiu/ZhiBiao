@@ -9,7 +9,7 @@ Ctrl+C 停服务；PostgreSQL 用 `pwsh deploy/local/pg.ps1 stop` 单独停。
 
 首次使用前（见 README 第 5 节）：pg.ps1 init / createdb，并从 .env.example 复制 .env。
 可覆盖的环境变量：
-  ZHIBIAO_PG_HOME   PostgreSQL 安装目录（默认复用 bidding-qa-system-next/services/postgresql）
+  ZHIBIAO_PG_HOME   PostgreSQL 安装目录（默认用项目内 services\postgresql 目录链接）
   ZHIBIAO_PG_PORT   监听端口（默认 5433）
 #>
 param(
@@ -25,10 +25,8 @@ Set-Location $root
 $pgScript = Join-Path $PSScriptRoot 'pg.ps1'
 $pgHome = if ($env:ZHIBIAO_PG_HOME) {
     $env:ZHIBIAO_PG_HOME
-} elseif (Test-Path -LiteralPath (Join-Path $root 'services\postgresql\bin\pg_ctl.exe')) {
-    Join-Path $root 'services\postgresql'
 } else {
-    'D:\WindLight\Documents\Code\DeepBlue\bidding-qa-system-next\services\postgresql'
+    Join-Path $root 'services\postgresql'
 }
 $pgPort = if ($env:ZHIBIAO_PG_PORT) { $env:ZHIBIAO_PG_PORT } else { '5433' }
 

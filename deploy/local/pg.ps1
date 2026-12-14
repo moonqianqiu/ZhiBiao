@@ -1,5 +1,5 @@
 <#
-本地服务管理：复用同级项目 services 下的便携版 PostgreSQL，本项目独立集群与端口。
+本地服务管理：复用项目内 services\postgresql（指向便携版的目录链接）的 PostgreSQL，本项目独立集群与端口。
 
 用法：
   pwsh deploy/local/pg.ps1 init      # 首次：建集群（data/pgdata）
@@ -9,7 +9,7 @@
   pwsh deploy/local/pg.ps1 createdb  # 建库 zhibiao
 
 可覆盖的环境变量：
-  ZHIBIAO_PG_HOME   PostgreSQL 安装目录（默认复用 bidding-qa-system-next/services/postgresql）
+  ZHIBIAO_PG_HOME   PostgreSQL 安装目录（默认用项目内 services\postgresql 目录链接）
   ZHIBIAO_PG_PORT   监听端口（默认 5433，避开另一项目的 5432）
 #>
 param([ValidateSet('init', 'start', 'stop', 'status', 'createdb')][string]$Action = 'status')
@@ -17,13 +17,11 @@ param([ValidateSet('init', 'start', 'stop', 'status', 'createdb')][string]$Actio
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-# 解析顺序：显式环境变量 → 项目内 services\postgresql（目录链接） → 同级项目的便携版
+# 解析顺序：显式环境变量 → 项目内 services\postgresql（目录链接）
 $pgHome = if ($env:ZHIBIAO_PG_HOME) {
     $env:ZHIBIAO_PG_HOME
-} elseif (Test-Path -LiteralPath (Join-Path $root 'services\postgresql\bin\pg_ctl.exe')) {
-    Join-Path $root 'services\postgresql'
 } else {
-    'D:\WindLight\Documents\Code\DeepBlue\bidding-qa-system-next\services\postgresql'
+    Join-Path $root 'services\postgresql'
 }
 $bin = Join-Path $pgHome 'bin'
 $data = Join-Path $root 'data\pgdata'
