@@ -978,7 +978,7 @@ button.link {
 }
 
 /* 分项报价是多行文本，给足高度和行距，避免两行内容挤在一起 */
-.quote textarea,
+.quote-form textarea,
 .panel textarea {
   line-height: 1.7;
   min-height: 4.2em;
