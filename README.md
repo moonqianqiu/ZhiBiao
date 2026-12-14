@@ -1,5 +1,7 @@
 # 智标（ZhiBiao）
 
+[![CI](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml/badge.svg)](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml)
+
 招投标文档智能处理平台：**招标文件解读 → 标书生成 → 合规检查 → docx 输出**。
 
 核心主张只有一条：**每条结论都能回到原文第几页、引哪条规则**。检查结果分 `pass / must_fix / unverifiable` 三态，判不准就写"无法判定"，不猜测、不美化。

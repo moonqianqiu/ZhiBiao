@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  backend:
+    name: 后端（Python 3.14 + PostgreSQL 17）
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: zhibiao
+          POSTGRES_PASSWORD: zhibiao
+          POSTGRES_DB: zhibiao
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zhibiao -d zhibiao"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://zhibiao:zhibiao@127.0.0.1:5432/zhibiao
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 uv 并缓存
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: 安装依赖（锁定版本）
+        run: uv sync --frozen
+      - name: 升到最新迁移
+        run: uv run python -m app.cli migrate
+      - name: 单元测试
+        run: uv run pytest -q
+      - name: 静态检查（未用 import、重复键、裸 except 等）
+        run: uv run --with ruff ruff check app tests --select F401,F841,E711,F811,F821,F823,B006,B904,B007
+
+  frontend:
+    name: 前端（React + TypeScript）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: 类型检查与构建
+        run: npm run build
