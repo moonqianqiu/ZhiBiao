@@ -4,7 +4,7 @@
 
 核心主张只有一条：**每条结论都能回到原文第几页、引哪条规则**。检查结果分 `pass / must_fix / unverifiable` 三态，判不准就写"无法判定"，不猜测、不美化。
 
-![检查与交付：24 条三态、交付闸门、导出历史](docs/screenshots/ui-check.png)
+![检查与交付：三态筛选、导出 docx、下载成品、导出自查表](docs/screenshots/ui-check.png)
 
 ## 1. 产品链路
 
@@ -54,7 +54,7 @@ app/
 frontend/            Vite + React 七页面（上传 / 台账 / 大纲编辑 / 检查 / 投标人资料 / 素材库 / 回收站）
 tests/               单测（parsing / extraction / rules / outline / generation / export / checks / services）
 eval/                离线评测脚本与报告（run_eval.py、reports/）
-demo/                两份成品 docx、预览 PDF/PNG、界面截图
+demo/                成品 docx、自查表、预览 PDF/PNG、界面截图
 samples/             2 份真实招标文件
 e2e/                 页面级冒烟（Playwright：只读 29 项 / --full 全链路 37 项）
 docs/                范围、模块设计、决策记录、阶段验收
