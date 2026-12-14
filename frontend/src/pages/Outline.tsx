@@ -50,6 +50,8 @@ export default function Outline() {
     refresh();
     if (done.kind === "section") {
       setNote(`第 ${done.payload?.seq ?? ""} 章已重写，检查结果已重算。`);
+    } else if (done.status === "cancelled") {
+      setNote("已停止，本章保持原样。");
     }
   });
 

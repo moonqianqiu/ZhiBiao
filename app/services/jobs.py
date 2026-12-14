@@ -1,6 +1,7 @@
 """任务队列：原子领取、心跳、僵尸回收。
 
-状态机：pending → running → done / failed；running 心跳超时回到 pending，重试次数用尽转 failed。
+状态机：pending → running → done / failed / cancelled；running 可被请求取消（阶段边界生效）。
+running 心跳超时回到 pending，重试次数用尽转 failed。
 领取用 `FOR UPDATE SKIP LOCKED`，多个 worker 不会抢到同一条。
 """
 
@@ -75,7 +76,7 @@ class JobCancelled(Exception):
 
 
 def request_cancel(session: Session, job_id: UUID) -> str:
-    """请求取消任务，返回任务当前状态（cancelled / cancelling / running / done …）。
+    """请求取消任务，返回任务当前状态（pending 立即变 cancelled；running 保持 running 但置标记）。
 
     - pending：直接改成 cancelled，谁也领不到；
     - running：只置 cancel_requested，worker 在下一个阶段边界停下来，status 之后变 cancelled；

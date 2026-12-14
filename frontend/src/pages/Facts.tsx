@@ -57,7 +57,9 @@ export default function Facts() {
     setNote(
       done.status === "done"
         ? `${MODULE_OF_TAB[tab].label}已重跑，台账与检查已更新。`
-        : `重跑失败：${done.error ?? "未知错误"}`,
+        : done.status === "cancelled"
+          ? "已停止，台账未变。"
+          : `重跑失败：${done.error ?? "未知错误"}`,
     );
   });
 
