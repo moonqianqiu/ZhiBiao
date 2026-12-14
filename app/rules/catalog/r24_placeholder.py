@@ -44,6 +44,10 @@ class PlaceholderRule:
                 section_id=first.id,
                 quote=snippet(first.body, idx, idx + len(pattern)),
                 suggestion="已计入待填清单，导出前逐条补齐；模板章可直接在检查页填入",
+                locations=[
+                    {"section_id": sec.id, "hint": snippet(sec.body, at, at + len(pat))}
+                    for sec, pat, at in hits
+                ],
             )
         ]
 

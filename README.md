@@ -31,7 +31,7 @@
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx、LibreOffice headless 校验 |
 | 前端 | React 19 + Vite + TypeScript（七页面，无 UI 库） |
-| 测试 | pytest，186 条离线单测（任务队列、计量、版本、取消、导出历史、项目删除与回收站用真实 PG，其余不打网络） |
+| 测试 | pytest，191 条离线单测（任务队列、计量、版本、取消、导出历史、项目删除与回收站用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
 
 ## 3. 目录结构
@@ -56,7 +56,7 @@ tests/               单测（parsing / extraction / rules / outline / generatio
 eval/                离线评测脚本与报告（run_eval.py、reports/）
 demo/                成品 docx、自查表、预览 PDF/PNG、界面截图
 samples/             2 份真实招标文件
-e2e/                 页面级冒烟（Playwright：只读 29 项 / --full 全链路 37 项）
+e2e/                 页面级冒烟（Playwright：只读 31 项 / --full 全链路 39 项）
 docs/                范围、模块设计、决策记录、阶段验收
 deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 ```
@@ -97,6 +97,7 @@ deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 | T33 | `DELETE /api/tenders/{id}`（有任务在跑时 409）+ 冒烟 `--full` 跑完自清，30 项全过 | 完成 |
 | T34 | 回收站：软删只打 `deleted_at`、可恢复；彻底删除才清盘；首页删除入口 + `/recycle` 页面 | 完成 |
 | T35 | 检查报告导出：`GET /api/tenders/{id}/check/report` 把三态结论、必须修、无法核验原因、待填清单导成 docx 自查表（不进导出历史） | 完成 |
+| T36 | 检查项定位到章节：`issues.locations` 存逐处章节与线索，检查页展开「N 处位置」可跳到大纲对应章并自动展开 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -139,8 +140,8 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 29 项断言，约 30 秒；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路，37 项断言）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
-- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`。
+- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 31 项断言，约 30 秒；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路，39 项断言）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
+- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`。
 
 ## 7. 已知限制
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, type ExportRecord, type Issue, type IssueReport, type Placeholder, type TechParamItem } from "../api";
+import { api, type ExportRecord, type Issue, type IssueReport, type Placeholder, type Section, type TechParamItem } from "../api";
 import TenderHeader from "../components/TenderHeader";
 import { STATE_TEXT } from "../format";
 import { useJob } from "../useJob";
@@ -28,6 +28,7 @@ export default function Check() {
   const [savingQuote, setSavingQuote] = useState(false);
   const [tech, setTech] = useState<TechParamItem[]>([]);
   const [savingTech, setSavingTech] = useState(false);
+  const [sections, setSections] = useState<Section[]>([]);
   const [exportJobId, setExportJobId] = useState<string | null>(null);
   const [uploadingTemplate, setUploadingTemplate] = useState(false);
   const [history, setHistory] = useState<ExportRecord[]>([]);
@@ -163,7 +164,18 @@ export default function Check() {
       .exportHistory(id)
       .then((h) => setHistory(h.items || []))
       .catch(() => undefined);
+    api
+      .sections(id)
+      .then((rows) => setSections(rows))
+      .catch(() => undefined);
   }, [id]);
+
+  // 位置清单里只存 section_id，章节号与标题在页面上换成“第 8 章《授权委托书》”
+  const secLabel = (sectionId: number | null) => {
+    if (!sectionId) return "未定位";
+    const s = sections.find((x) => x.id === sectionId);
+    return s ? `第 ${s.seq} 章《${s.title}》` : `章节 #${sectionId}`;
+  };
 
   const keyOf = (t: Placeholder) =>
     `${t.section_id}:${t.block_index}:${t.row ?? "-"}:${t.col ?? "-"}:${t.pattern}`;
@@ -712,7 +724,33 @@ export default function Check() {
                       {STATE_TEXT[i.state] ?? i.state}
                     </span>
                   </td>
-                  <td>{i.message}</td>
+                  <td>
+                    {i.message}
+                    {i.locations && i.locations.length > 0 ? (
+                      <details className="issue-locs">
+                        <summary>{i.locations.length} 处位置</summary>
+                        <ul>
+                          {i.locations.map((loc, k) => (
+                            <li key={`${loc.section_id}-${k}`}>
+                              <div className="loc-head">
+                                <span className="small">{secLabel(loc.section_id)}</span>
+                                {id && loc.section_id ? (
+                                  <Link className="small" to={`/tenders/${id}/outline?section=${loc.section_id}`}>
+                                    去这一章
+                                  </Link>
+                                ) : null}
+                              </div>
+                              {loc.hint ? (
+                                <div className="muted small loc-hint" title={loc.hint}>
+                                  {loc.hint}
+                                </div>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
+                  </td>
                   <td className="muted pre">{i.suggestion || i.reason || "—"}</td>
                   <td className="num muted">{i.page ?? "—"}</td>
                 </tr>

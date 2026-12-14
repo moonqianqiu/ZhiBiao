@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -247,6 +248,7 @@ class IssueOut(BaseModel):
     suggestion: str | None
     reason: str | None
     section_id: int | None
+    locations: list[dict[str, Any]] | None = None
 
 
 class IssueStats(BaseModel):

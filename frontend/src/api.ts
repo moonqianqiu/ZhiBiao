@@ -175,6 +175,11 @@ export interface FillResult {
   sections: number;
 }
 
+export interface IssueLocation {
+  section_id: number | null;
+  hint: string;
+}
+
 export interface Issue {
   id: number;
   rule_id: string;
@@ -185,6 +190,7 @@ export interface Issue {
   suggestion: string | null;
   reason: string | null;
   section_id: number | null;
+  locations: IssueLocation[] | null;
 }
 
 export interface IssueReport {

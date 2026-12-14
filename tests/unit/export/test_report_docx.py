@@ -40,6 +40,11 @@ def sample_payload() -> dict:
                 "message": "残留【待填写】",
                 "suggestion": "按待填清单逐处替换",
                 "reason": None,
+                "locations": [
+                    {"seq": 2, "title": "投标函", "hint": "我方报价为【待填写】元"},
+                    {"seq": 3, "title": "投标函附录", "hint": "工期：【待填写：工期】"},
+                    {"seq": 4, "title": "资格证明", "hint": "盖章：【待填写：公章】"},
+                ],
             },
             {
                 "rule_id": "R01",
@@ -84,6 +89,9 @@ def test_report_contains_summary_and_rows(tmp_path):
     # 必须修：规则号、程度、建议都要在
     assert "R21" in body and "在投标函末尾补签字并扫描" in body
     assert "阻断" in body and "重要" in body
+    # 位置：两处以内写章名，多处只写章号；单点问题没有章节时给“全文”
+    assert "第 2、3 章等 3 章" in body
+    assert "全文" in body
     # 无法核验：必须给出原因
     assert "全文无连续编号，无法判断" in body
     # 待填清单

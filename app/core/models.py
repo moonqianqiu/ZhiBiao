@@ -178,6 +178,8 @@ class Issue(Base):
     message: Mapped[str] = mapped_column(Text, default="")
     suggestion: Mapped[str | None] = mapped_column(Text, nullable=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # 聚合型规则逐处的位置：[{section_id, hint}]；单点规则留空。
+    locations: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB, nullable=True)
 
 
 class Job(Base):

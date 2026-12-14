@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { api, type Block, type Revision, type RunSummary, type Section } from "../api";
 import TenderHeader from "../components/TenderHeader";
 import { fmtTime, STRATEGY_TEXT } from "../format";
@@ -22,6 +22,7 @@ function previewText(blocks: Block[]): string {
 export default function Outline() {
   const { id } = useParams();
   const { tender } = useTender(id);
+  const [params, setParams] = useSearchParams();
   const [sections, setSections] = useState<Section[]>([]);
   const [usage, setUsage] = useState<RunSummary | null>(null);
   const [open, setOpen] = useState<number | null>(null);
@@ -56,6 +57,27 @@ export default function Outline() {
   });
 
   useEffect(refresh, [id]);
+
+  // 从检查页「去这一章」跳进来：展开该章、滚到它、闪一下，然后把参数抹掉，
+  // 免得刷新页面又被拽回同一处。
+  const focusId = Number(params.get("section")) || null;
+  useEffect(() => {
+    if (!focusId || sections.length === 0) return;
+    if (!sections.some((s) => s.id === focusId)) return;
+    setOpen(focusId);
+    const timer = window.setTimeout(() => {
+      const row = document.getElementById(`section-${focusId}`);
+      if (row) {
+        row.scrollIntoView({ behavior: "smooth", block: "center" });
+        row.classList.add("flash");
+        window.setTimeout(() => row.classList.remove("flash"), 1600);
+      }
+    }, 80);
+    const next = new URLSearchParams(params);
+    next.delete("section");
+    setParams(next, { replace: true });
+    return () => window.clearTimeout(timer);
+  }, [focusId, sections, params, setParams]);
 
   const target = sections.reduce((sum, s) => sum + s.target_words, 0);
   const actual = sections.reduce((sum, s) => sum + s.word_count, 0);
@@ -271,7 +293,7 @@ export default function Outline() {
         ) : (
           <ol className="outline-list">
             {sections.map((s) => (
-              <li key={s.id} className={open === s.id ? "open" : ""}>
+              <li key={s.id} id={`section-${s.id}`} className={open === s.id ? "open" : ""}>
                 <button className="outline-row" onClick={() => setOpen(open === s.id ? null : s.id)}>
                   <span className="seq">{String(s.seq).padStart(2, "0")}</span>
                   <span className="outline-title">{s.title}</span>

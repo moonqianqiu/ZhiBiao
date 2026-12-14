@@ -108,6 +108,25 @@ await visit(`/tenders/${demo.id}/check`, "检查页", async () => {
   } else {
     ok("导出历史（暂无成品时隐藏）", true);
   }
+
+  // R21/R24 这类聚合规则：位置清单能展开，点「去这一章」落到大纲对应章
+  const locs = page.locator(".issue-locs summary").first();
+  if ((await locs.count()) > 0) {
+    await locs.click();
+    const go = page.getByRole("link", { name: "去这一章" }).first();
+    ok("位置清单可展开并给出去章链接", (await go.count()) >= 1);
+    const href = await go.getAttribute("href");
+    if (href) {
+      await page.goto(`${BASE}${href}`, { waitUntil: "networkidle" });
+      await page.waitForTimeout(600);
+      ok("跳转后自动展开该章", (await page.locator("li.open").count()) === 1);
+    } else {
+      ok("跳转后自动展开该章", false, "链接没有 href");
+    }
+  } else {
+    ok("位置清单可展开并给出去章链接", true, "无聚合规则，跳过");
+    ok("跳转后自动展开该章", true, "无聚合规则，跳过");
+  }
 });
 
 await visit("/materials", "素材库", async () => {

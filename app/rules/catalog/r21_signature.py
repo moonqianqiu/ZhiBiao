@@ -34,6 +34,10 @@ class SignatureRule:
                 section_id=first.id,
                 quote=snippet(first.body, match.start(), match.end()),
                 suggestion="打印后手签并加盖单位公章/电子印章；日期与签名要同一天",
+                locations=[
+                    {"section_id": sec.id, "hint": snippet(sec.body, m.start(), m.end())}
+                    for sec, m in hits
+                ],
             )
         ]
 

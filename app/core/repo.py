@@ -151,6 +151,24 @@ def store_generation(session: Session, tender_id: UUID, gen: dict[str, Any]) -> 
     return len(sections)
 
 
+def _map_locations(
+    raw: list[dict[str, Any]] | None, section_map: dict[int, int] | None
+) -> list[dict[str, Any]] | None:
+    """把规则里的 outline 章节 id 换成库里的 sections.id。
+
+    没有映射表（CLI 直接 load）时整组丢掉：宁可少一个链接，也不给一个指错章节的 id。
+    """
+    if not raw or not section_map:
+        return None
+    mapped: list[dict[str, Any]] = []
+    for loc in raw:
+        db_id = section_map.get(loc.get("section_id"))
+        if db_id is None:
+            continue
+        mapped.append({"section_id": db_id, "hint": loc.get("hint") or ""})
+    return mapped or None
+
+
 def store_issues(
     session: Session,
     tender_id: UUID,
@@ -173,6 +191,7 @@ def store_issues(
                 message=r.get("message") or "",
                 suggestion=r.get("suggestion"),
                 reason=r.get("reason"),
+                locations=_map_locations(r.get("locations"), section_map),
             )
         )
     session.flush()

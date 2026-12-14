@@ -658,6 +658,61 @@ button.link.danger {
   border-bottom: none;
 }
 
+/* 从检查页跳进来时的落点提示：闪一下就让开，不打扰接着读 */
+@keyframes flash-row {
+  0% {
+    background: #fff4d6;
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+.outline-list li.flash {
+  animation: flash-row 1.6s ease-out;
+}
+
+/* 检查项逐处位置（R21 签字、R24 占位符） */
+.issue-locs {
+  margin-top: 6px;
+}
+
+.issue-locs summary {
+  cursor: pointer;
+  color: #2f6feb;
+  font-size: 13px;
+}
+
+.issue-locs ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0 0 0 2px;
+}
+
+.issue-locs li {
+  display: block;
+  padding: 4px 0;
+  border-top: 1px dashed #eef1f6;
+}
+
+.issue-locs li:first-child {
+  border-top: none;
+}
+
+.issue-locs .loc-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.issue-locs .loc-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
 .outline-row {
   width: 100%;
   display: flex;
@@ -951,6 +1006,11 @@ button.link.danger {
 }
 
 /* ---- issues ---- */
+/* 固定列宽：位置清单里的长线索要能省略号截断，不然会把「建议 / 原因」挤成竖排 */
+.table.issues {
+  table-layout: fixed;
+}
+
 .issues tr.must_fix td:first-child {
   box-shadow: inset 2px 0 0 var(--bad);
 }

@@ -44,6 +44,7 @@ def build_payload(tender_id: UUID) -> tuple[dict, dict[str, str]]:
         placeholders = find_placeholders(section_rows, get_settings().placeholder_patterns)
         meta_all = tender.meta or {}
 
+    sec_meta = {s.id: (s.seq, s.title) for s in section_rows}
     issues = [
         {
             "rule_id": row.rule_id,
@@ -54,6 +55,14 @@ def build_payload(tender_id: UUID) -> tuple[dict, dict[str, str]]:
             "message": row.message,
             "suggestion": row.suggestion,
             "reason": row.reason,
+            "locations": [
+                {
+                    "seq": sec_meta.get(loc.get("section_id"), (None, ""))[0],
+                    "title": sec_meta.get(loc.get("section_id"), (None, ""))[1],
+                    "hint": loc.get("hint") or "",
+                }
+                for loc in (row.locations or [])
+            ],
         }
         for row in issue_rows
     ]

@@ -129,7 +129,7 @@ def build_report(payload: dict[str, Any], meta: dict[str, str], out_path: str | 
         _para(doc, "没有必须修项。")
     else:
         _para(doc, "按严重度排序：阻断项不修完不能导出；其余建议提交前处理。")
-        table = [["规则", "检查项", "程度", "问题", "怎么改"]]
+        table = [["规则", "检查项", "程度", "位置", "问题", "怎么改"]]
         order = {"blocker": 0, "major": 1, "minor": 2}
         for item in sorted(must, key=lambda i: (order.get(i.get("severity"), 9), i.get("rule_id") or "")):
             table.append(
@@ -137,11 +137,12 @@ def build_report(payload: dict[str, Any], meta: dict[str, str], out_path: str | 
                     str(item.get("rule_id") or ""),
                     str(item.get("title") or ""),
                     SEVERITY_TEXT.get(str(item.get("severity")), str(item.get("severity") or "")),
+                    _where(item),
                     str(item.get("message") or ""),
                     str(item.get("suggestion") or "—"),
                 ]
             )
-        _add_table(doc, table, col_weights=[1.3, 3.2, 1.1, 5.3, 4.5])
+        _add_table(doc, table, col_weights=[1.2, 2.8, 1.0, 2.9, 4.0, 3.6])
 
     # 二、无法核验
     doc.add_heading("二、无法核验", level=2)
@@ -205,3 +206,19 @@ def build_report(payload: dict[str, Any], meta: dict[str, str], out_path: str | 
     path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(path))
     return path
+
+
+def _where(item: dict[str, Any]) -> str:
+    """位置：两处以内写章名，多处只写章号（章名在“问题”里已经列了）；都没有就写全书。"""
+    locs = [loc for loc in (item.get("locations") or []) if loc.get("seq")]
+    if locs:
+        if len(locs) <= 2:
+            parts = []
+            for loc in locs:
+                seq, title = loc.get("seq"), str(loc.get("title") or "")
+                parts.append(f"第 {seq} 章《{title}》" if 0 < len(title) <= 10 else f"第 {seq} 章")
+            return "、".join(parts)
+        return f"第 {locs[0]['seq']}、{locs[1]['seq']} 章等 {len(locs)} 章"
+    if item.get("page"):
+        return f"第 {item['page']} 页"
+    return "全文"

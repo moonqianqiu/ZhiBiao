@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, model_validator
 
@@ -33,6 +33,9 @@ class RuleResult(BaseModel):
     message: str = ""
     suggestion: str | None = None
     reason: str | None = None
+    # 聚合型规则（R21/R24）命中多处时，逐处的章节与线索放在这里：
+    # [{section_id, hint}]。message 只是给人读的一句话，位置要靠它才能点得到。
+    locations: list[dict[str, Any]] | None = None
 
     @model_validator(mode="after")
     def _unverifiable_needs_reason(self) -> RuleResult:
@@ -58,6 +61,7 @@ def fix(
     page: int | None = None,
     quote: str | None = None,
     suggestion: str | None = None,
+    locations: list[dict[str, Any]] | None = None,
 ) -> RuleResult:
     return RuleResult(
         rule_id=rule_id,
@@ -68,6 +72,7 @@ def fix(
         quote=quote,
         message=message,
         suggestion=suggestion,
+        locations=locations,
     )
 
 
