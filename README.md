@@ -53,8 +53,9 @@ tests/               单测（parsing / extraction / rules / outline / generatio
 eval/                离线评测脚本与报告（run_eval.py、reports/）
 demo/                两份成品 docx、预览 PDF/PNG、界面截图
 samples/             2 份真实招标文件
+e2e/                 页面级冒烟（Playwright：只读 24 项 / --full 全链路）
 docs/                范围、模块设计、决策记录、阶段验收
-deploy/local/        pg.ps1、preview_docx.ps1
+deploy/local/        pg.ps1、start.ps1、preview_docx.ps1
 ```
 
 ## 4. 进展
@@ -87,6 +88,9 @@ deploy/local/        pg.ps1、preview_docx.ps1
 | T27 | 导出历史：每次导出各留一份（最近 10 份），可按登记的文件名下载旧版 | 完成 |
 | T28 | 运行中的任务可请求停止（阶段边界生效），整本流程中止后退回“已上传” | 完成 |
 | T29 | 导出历史可删单条、可清理旧版、标出“最新”；删掉被核对的那份会让 R19 回到无法核验 | 完成 |
+| T30 | 一键启动 `deploy/local/start.ps1`；空库冷启动演练（72 页 → 20 章 → 24 条 → 导出全通） | 完成 |
+| T31 | 全仓代码复审：ruff / vulture / tsc 扫描，清 6 处未用符号，R21/R24 聚合句抽公共函数 | 完成 |
+| T32 | 页面级冒烟入库（`e2e/`）：只读 24 项、`--full` 全链路 27 项 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
