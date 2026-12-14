@@ -1,7 +1,5 @@
 # 智标（ZhiBiao）
 
-[![CI](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml/badge.svg)](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml)
-
 招投标文档智能处理平台：**招标文件解读 → 标书生成 → 合规检查 → docx 输出**。
 
 核心主张只有一条：**每条结论都能回到原文第几页、引哪条规则**。检查结果分 `pass / must_fix / unverifiable` 三态，判不准就写"无法判定"，不猜测、不美化。
@@ -59,7 +57,7 @@ demo/                两份成品 docx、预览 PDF/PNG、界面截图
 samples/             2 份真实招标文件
 e2e/                 页面级冒烟（Playwright：只读 26 项 / --full 全链路 33 项）
 docs/                范围、模块设计、决策记录、阶段验收
-deploy/local/        pg.ps1、start.ps1、preview_docx.ps1
+deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 ```
 
 ## 4. 进展
@@ -128,6 +126,13 @@ pwsh deploy/local/start.ps1
 
 开发前端时用 `npm run dev`（5173，`/api` 反代到 8000）。
 
+提交前自检一条命令：
+
+```powershell
+pwsh deploy/local/check.ps1              # ruff + 全量单测 + 前端构建，约 1 分钟
+pwsh deploy/local/check.ps1 -SkipFrontend
+```
+
 ## 6. 验收与评测
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
@@ -140,6 +145,7 @@ pwsh deploy/local/start.ps1
 - 扫描件不做 OCR，无文本层直接拒绝并提示人工。
 - 目录页码靠 LibreOffice 渲染回填，误差 ±1 页；页脚 `NUMPAGES` 在 LO 里显示 N+1，Word 重算正确。
 - 迁移已接 Alembic（基线 `05c1389a0982`）；`initdb --drop` 只用于本地重置，改表一律新增 revision。
+- 仓库对象格式是 **SHA-256**；GitHub Actions 的 runner 仍是 SHA-1 客户端，对该仓库 checkout 会报 `mismatched algorithms: client sha1; server sha256`，因此云端 CI 暂不可用，自检改由本地脚本 `deploy/local/check.ps1` 承担（ruff + 全量单测 + 前端构建）。
 - `must_fix` 不等于 blocker：只有 blocker 拦导出，页面会提示还有多少条建议先修。
 - 一次只处理一个招标文件；单章与抽取模块都可以单独重跑。
 - `runs` 记录 token 与耗时，但没有费用字段，多模型价格表未接。
