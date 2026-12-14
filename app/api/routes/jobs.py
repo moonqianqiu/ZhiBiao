@@ -44,12 +44,16 @@ def get_job(job_id: UUID, session: Session = Depends(get_session)) -> JobOut:
 
 @router.post("/{job_id}/cancel")
 def cancel_job(job_id: UUID, session: Session = Depends(get_session)) -> dict:
-    """取消排队中的任务；已经在跑的任务不假装中断，返回 running。"""
-    status = jobs.cancel_pending(session, job_id)
+    """取消任务：排队中的直接取消；运行中的置中止标记，worker 在阶段边界停下。"""
+    status = jobs.request_cancel(session, job_id)
     if status == "missing":
         raise HTTPException(status_code=404, detail="任务不存在")
     session.commit()
-    return {"status": status, "cancelled": status == "cancelled"}
+    return {
+        "status": status,
+        "cancelled": status == "cancelled",
+        "cancelling": status == "running",
+    }
 
 
 @router.get("/{job_id}/events")

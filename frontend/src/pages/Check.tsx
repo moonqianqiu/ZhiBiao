@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, type Issue, type IssueReport, type Placeholder, type TechParamItem } from "../api";
+import { api, type ExportRecord, type Issue, type IssueReport, type Placeholder, type TechParamItem } from "../api";
 import TenderHeader from "../components/TenderHeader";
 import { STATE_TEXT } from "../format";
 import { useJob } from "../useJob";
@@ -30,12 +30,13 @@ export default function Check() {
   const [savingTech, setSavingTech] = useState(false);
   const [exportJobId, setExportJobId] = useState<string | null>(null);
   const [uploadingTemplate, setUploadingTemplate] = useState(false);
+  const [history, setHistory] = useState<ExportRecord[]>([]);
   const templateInput = useRef<HTMLInputElement | null>(null);
 
   const exportJob = useJob(exportJobId, (job) => {
     setExportJobId(null);
     if (job.status === "cancelled") {
-      setNote("已取消排队，可以重新导出。");
+      setNote("任务已停止，可以重新导出。");
       return;
     }
     if (job.status === "failed") {
@@ -50,6 +51,7 @@ export default function Check() {
     refreshAfterFill();
   });
   const exporting = !!exportJobId;
+  const exportRunning = exportJob?.status === "running";
 
   async function startExport() {
     if (!id || exporting) return;
@@ -66,7 +68,12 @@ export default function Check() {
   async function cancelExport() {
     if (!exportJobId) return;
     try {
-      await api.cancelJob(exportJobId);
+      const result = await api.cancelJob(exportJobId);
+      setNote(
+        result.cancelled
+          ? "已取消排队，可以重新导出。"
+          : "已请求停止，当前步骤结束后中止；导出已经写完的话会照常留下成品。",
+      );
     } catch (e) {
       setError((e as Error).message);
     }
@@ -117,6 +124,10 @@ export default function Check() {
       .techParams(id)
       .then((t) => setTech(t.items || []))
       .catch(() => undefined);
+    api
+      .exportHistory(id)
+      .then((h) => setHistory(h.items || []))
+      .catch(() => undefined);
   }, [id]);
 
   const keyOf = (t: Placeholder) =>
@@ -124,13 +135,15 @@ export default function Check() {
 
   async function refreshAfterFill() {
     if (!id) return;
-    const [nextReport, nextTodos] = await Promise.all([
+    const [nextReport, nextTodos, nextHistory] = await Promise.all([
       api.issues(id),
       api.placeholders(id),
+      api.exportHistory(id),
     ]);
     setReport(nextReport);
     setTodos(nextTodos.items);
     setTodoTotal(nextTodos.total);
+    setHistory(nextHistory.items || []);
     reload();
   }
 
@@ -554,9 +567,9 @@ export default function Check() {
             >
               {exporting ? `导出中 ${exportJob?.progress ?? 0}%` : "导出 docx"}
             </button>
-            {exporting && exportJob?.status === "pending" ? (
+            {exporting ? (
               <button className="button ghost small" onClick={cancelExport}>
-                取消排队
+                {exportRunning ? "停止（当前步骤结束后生效）" : "取消排队"}
               </button>
             ) : null}
             {tender?.last_export && !exporting ? (
@@ -597,6 +610,26 @@ export default function Check() {
             </button>
           ) : null}
         </div>
+
+        {history.length > 0 ? (
+          <details className="export-history">
+            <summary className="muted small">导出历史（最近 {history.length} 份，每次导出各留一份）</summary>
+            <ul>
+              {history.map((h) => (
+                <li key={h.file}>
+                  <span className="mono small">{h.at || "—"}</span>
+                  <span className="muted small">
+                    {h.verify ? "已核对页码" : "未核对页码"} ·{" "}
+                    {Math.max(1, Math.round((h.size || 0) / 1024))} KB
+                  </span>
+                  <a className="small" href={id && h.file ? api.exportDownloadUrl(id, h.file) : undefined}>
+                    下载
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
 
         {filtered.length === 0 ? (
           <p className="empty">这个分组下没有条目。</p>

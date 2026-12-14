@@ -24,6 +24,17 @@ export default function Home() {
     }
   }
 
+  async function stopJob(id: string) {
+    try {
+      const result = await api.cancelJob(id);
+      if (!result.cancelled) {
+        setError(null);
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   useEffect(() => {
     void load();
   }, []);
@@ -100,6 +111,11 @@ export default function Home() {
             {job.status === "running" && "解析、抽取、写作、检查依次进行，进度每章刷新。"}
             {job.status === "failed" && `失败：${job.error ?? "未知原因"}`}
           </small>
+          {(job.status === "pending" || job.status === "running") && (
+            <button className="button ghost small" onClick={() => void stopJob(job.id)}>
+              {job.status === "running" ? "停止（当前步骤结束后生效）" : "取消排队"}
+            </button>
+          )}
         </div>
       )}
 
@@ -161,12 +177,14 @@ export default function Home() {
                       </>
                     )}
                     {t.job && (t.job.status === "running" || t.job.status === "pending") && (
-                      <button
-                        className="link"
-                        onClick={() => setJobId(t.job!.id)}
-                      >
-                        进度
-                      </button>
+                      <>
+                        <button className="link" onClick={() => setJobId(t.job!.id)}>
+                          进度
+                        </button>
+                        <button className="link" onClick={() => void stopJob(t.job!.id)}>
+                          停止
+                        </button>
+                      </>
                     )}
                   </td>
                 </tr>

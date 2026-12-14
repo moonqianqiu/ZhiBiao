@@ -942,6 +942,49 @@ button.link {
   gap: 6px;
 }
 
+.export-history {
+  margin: 2px 0 10px;
+  font-size: 12px;
+}
+
+.export-history summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding: 4px 0;
+}
+
+.export-history ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 14px;
+}
+
+.export-history li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 5px 0;
+  border-top: 1px dashed var(--line);
+}
+
+.export-history li a {
+  margin-left: auto;
+  color: var(--primary, #2563eb);
+  text-decoration: none;
+}
+
+.export-history li a:hover {
+  text-decoration: underline;
+}
+
+/* 分项报价是多行文本，给足高度和行距，避免两行内容挤在一起 */
+.quote textarea,
+.panel textarea {
+  line-height: 1.7;
+  min-height: 4.2em;
+  padding: 6px 8px;
+}
+
 @media (max-width: 860px) {
   .hero {
     grid-template-columns: 1fr;

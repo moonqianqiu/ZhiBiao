@@ -135,7 +135,7 @@ def test_cancel_pending_job_is_not_claimed(tender_id) -> None:
         job_id = job.id
 
     with SessionLocal() as session, session.begin():
-        assert jobs.cancel_pending(session, job_id) == "cancelled"
+        assert jobs.request_cancel(session, job_id) == "cancelled"
 
     with SessionLocal() as session:
         assert session.get(Job, job_id).status == "cancelled"
@@ -145,7 +145,7 @@ def test_cancel_pending_job_is_not_claimed(tender_id) -> None:
     assert claimed is None or claimed.id != job_id
 
 
-def test_cancel_running_job_stays_running(tender_id) -> None:
+def test_cancel_running_job_sets_flag(tender_id) -> None:
     with SessionLocal() as session, session.begin():
         job = jobs.enqueue(session, tender_id, "export")
         job_id = job.id
@@ -153,12 +153,32 @@ def test_cancel_running_job_stays_running(tender_id) -> None:
         jobs.claim_next(session, "worker-a")
 
     with SessionLocal() as session, session.begin():
-        assert jobs.cancel_pending(session, job_id) == "running"
+        assert jobs.request_cancel(session, job_id) == "running"
+        assert jobs.is_cancel_requested(session, job_id) is True
 
     with SessionLocal() as session:
-        assert session.get(Job, job_id).status == "running"
+        row = session.get(Job, job_id)
+        assert row is not None
+        assert row.status == "running"  # 真正停下来靠 worker 在阶段边界收尾
+        assert row.cancel_requested is True
+
+
+def test_cancel_done_job_keeps_status(tender_id) -> None:
+    with SessionLocal() as session, session.begin():
+        job = jobs.enqueue(session, tender_id, "export")
+        job_id = job.id
+    with SessionLocal() as session, session.begin():
+        jobs.finish(session, job_id, "done")
+
+    with SessionLocal() as session, session.begin():
+        assert jobs.request_cancel(session, job_id) == "done"
+
+    with SessionLocal() as session:
+        row = session.get(Job, job_id)
+    assert row.status == "done"
+    assert row.cancel_requested is False
 
 
 def test_cancel_missing_job(tender_id) -> None:
     with SessionLocal() as session:
-        assert jobs.cancel_pending(session, uuid4()) == "missing"
+        assert jobs.request_cancel(session, uuid4()) == "missing"

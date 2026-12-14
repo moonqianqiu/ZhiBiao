@@ -54,6 +54,8 @@ class Worker:
         def report(pct: int, msg: str) -> None:
             log.info("[%s] %s%% %s", str(job_id)[:8], pct, msg)
             with SessionLocal() as session, session.begin():
+                if jobs.is_cancel_requested(session, job_id):
+                    raise jobs.JobCancelled()
                 jobs.heartbeat(session, job_id, pct)
 
         started = time.time()
@@ -77,14 +79,23 @@ class Worker:
                 with_toc = bool(payload.get("toc"))
                 do_verify = bool(payload.get("verify"))
                 report(5, "导出 docx")
-                out = cfg.export_dir / f"{tender_id}.docx"
+                out = pipeline.export_out_path(tender_id)
                 pipeline.export_tender(
                     tender_id, out, with_toc=with_toc, verify=do_verify
                 )
                 pipeline.record_export(tender_id, out, with_toc, do_verify)
-                report(95, "登记成品")
+                # 成品已落盘并登记，这里的取消请求不再生效：
+                # 否则用户既拿不到成品，也没有一条成功的记录，比“取消没生效”更糟。
+                with SessionLocal() as session, session.begin():
+                    jobs.heartbeat(session, job_id, 95)
             else:
                 raise RuntimeError(f"未知任务类型：{kind}")
+        except jobs.JobCancelled:
+            log.info("任务按请求中止 %s（kind=%s）", job_id, kind)
+            self._finish(
+                job_id, tender_id, "cancelled", None, touch_tender=kind == "full"
+            )
+            return
         except Exception as exc:  # noqa: BLE001 - worker 必须兜住所有异常
             log.exception("任务失败 %s", job_id)
             self._finish(
@@ -121,6 +132,10 @@ class Worker:
             if status == "failed":
                 tender.status = "failed"
                 tender.meta = {**(tender.meta or {}), "error": (error or "")[:500], "failed_at": time.time()}
+            elif status == "cancelled":
+                # 整本流程被中途停止：回到“已上传”，重新拖入同一份 PDF 就能重跑
+                tender.status = "uploaded"
+                tender.meta = {**(tender.meta or {}), "cancelled_at": time.time()}
             elif elapsed_ms is not None:
                 tender.meta = {**(tender.meta or {}), "run_ms": elapsed_ms}
 

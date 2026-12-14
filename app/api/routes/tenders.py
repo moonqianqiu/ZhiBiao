@@ -635,23 +635,37 @@ def remove_template(tender_id: UUID, session: Session = Depends(get_session)) ->
     return _tender_out(session, tender)
 
 
+@router.get("/{tender_id}/export/history")
+def export_history(tender_id: UUID, session: Session = Depends(get_session)) -> dict:
+    """最近 10 次导出的登记，最新在前；每条都能按 file 名下载。"""
+    tender = _get_tender(session, tender_id)
+    items = (tender.meta or {}).get("export_history") or []
+    return {"items": [item for item in items if isinstance(item, dict)]}
+
+
 @router.get("/{tender_id}/export/download")
 def export_download(
     tender_id: UUID,
+    file: str | None = Query(None, description="历史里的成品文件名；不传取最近一次"),
     session: Session = Depends(get_session),
 ) -> FileResponse:
-    """下载最近一次导出的成品；只认导出任务写下的登记，不接页面传文件名。"""
+    """下载成品；只放行登记过（当前或历史）的文件名，不按页面传的路径找文件。"""
     tender = _get_tender(session, tender_id)
     cfg = get_settings()
-    info = (tender.meta or {}).get("last_export") or {}
-    name = str(info.get("file") or "")
-    path = cfg.export_dir / name if name else None
-    if path is None or not path.exists() or path.resolve().parent != cfg.export_dir.resolve():
-        raise HTTPException(status_code=404, detail="还没有导出成品，先点「导出 docx」")
+    meta = tender.meta or {}
+    entries = [meta.get("last_export") or {}] + list(meta.get("export_history") or [])
+    allowed = {str(e.get("file") or "") for e in entries if isinstance(e, dict)}
+    name = file or str((meta.get("last_export") or {}).get("file") or "")
+    if not name or name not in allowed:
+        raise HTTPException(status_code=404, detail="这个成品没有登记，先点「导出 docx」")
+    path = cfg.export_dir / name
+    if not path.exists() or path.resolve().parent != cfg.export_dir.resolve():
+        raise HTTPException(status_code=404, detail="成品文件已丢失，重新导出一次")
+    matched = next((e for e in entries if isinstance(e, dict) and e.get("file") == name), {})
     return FileResponse(
         path,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        filename=str(info.get("filename") or path.name),
+        filename=str(matched.get("filename") or path.name),
     )
 
 
@@ -667,7 +681,7 @@ def export_docx(
     cfg.ensure_dirs()
 
     stem = Path(tender.filename).stem or "投标文件"
-    out = cfg.export_dir / f"{tender_id}.docx"
+    out = pipeline.export_out_path(tender_id)
     try:
         pipeline.export_tender(tender_id, out, with_toc=toc, verify=verify)
     except RuntimeError as exc:

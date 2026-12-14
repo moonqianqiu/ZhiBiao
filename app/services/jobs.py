@@ -70,11 +70,16 @@ def finish(session: Session, job_id: UUID, status: str, error: str | None = None
     session.execute(update(Job).where(Job.id == job_id).values(**values))
 
 
-def cancel_pending(session: Session, job_id: UUID) -> str:
-    """取消还没被领取的任务，返回任务当前状态。
+class JobCancelled(Exception):
+    """worker 在阶段边界发现取消请求：抛这个让run_job 收尾成 cancelled。"""
 
-    只动 pending：running 的线程没法从外部安全中断，如实返回 running，
-    不假装已经停下（否则页面会以为停了，worker 跑完又把它写成 done）。
+
+def request_cancel(session: Session, job_id: UUID) -> str:
+    """请求取消任务，返回任务当前状态（cancelled / cancelling / running / done …）。
+
+    - pending：直接改成 cancelled，谁也领不到；
+    - running：只置 cancel_requested，worker 在下一个阶段边界停下来，status 之后变 cancelled；
+    - 已结束的任务（done/failed/cancelled）：原样返回，不误导。
     """
     job = session.get(Job, job_id)
     if job is None:
@@ -82,8 +87,14 @@ def cancel_pending(session: Session, job_id: UUID) -> str:
     if job.status == "pending":
         job.status = "cancelled"
         job.progress = 0
-        session.flush()
+    elif job.status == "running":
+        job.cancel_requested = True
+    session.flush()
     return job.status
+
+
+def is_cancel_requested(session: Session, job_id: UUID) -> bool:
+    return bool(session.scalar(select(Job.cancel_requested).where(Job.id == job_id)))
 
 
 def reclaim_stale(session: Session, stale_seconds: int = STALE_SECONDS) -> int:

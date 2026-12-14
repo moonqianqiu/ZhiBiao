@@ -10,7 +10,7 @@ import copy
 import json
 import tempfile
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
 from uuid import UUID
@@ -50,6 +50,8 @@ from app.rules.context import FactView
 from app.services.usage import UsageRecorder, summary as usage_summary
 
 Report = Callable[[int, str], None]
+
+EXPORT_HISTORY_KEEP = 10
 
 STAGE_LABELS = {
     "parse": "解析 PDF",
@@ -997,6 +999,15 @@ def export_tender(
     return final
 
 
+def export_out_path(tender_id: UUID) -> Path:
+    """带时间戳的成品名：同一项目多次导出各留一份，避免后一次把前一次覆盖掉。"""
+    from app.config import get_settings
+
+    cfg = get_settings()
+    cfg.ensure_dirs()
+    return cfg.export_dir / f"{tender_id}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.docx"
+
+
 def record_export(
     tender_id: UUID, out_path: Path, with_toc: bool = False, verify: bool = False
 ) -> dict:
@@ -1004,22 +1015,54 @@ def record_export(
 
     导出改成后台任务后，成品落盘与任务完成是两个时刻：下载端点只认这份登记，
     不按文件名猜，避免路径穿越，也避免页面拿到半成品。
+
+    每次导出各留一份文件，登记里同时维护最近 10 份的历史，更早的连同文件一起清掉。
     """
+    from app.config import get_settings
+
+    cfg = get_settings()
     with SessionLocal() as session, session.begin():
         tender = session.get(Tender, tender_id)
         if tender is None:
             raise RuntimeError("招标文件记录不存在")
         stem = Path(tender.filename).stem or "投标文件"
         info = {
-            "at": date.today().isoformat(),
+            "at": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "file": out_path.name,
             "filename": f"{stem}_投标文件.docx",
             "toc": with_toc,
             "verify": verify,
             "size": out_path.stat().st_size if out_path.exists() else 0,
         }
-        tender.meta = {**(tender.meta or {}), "last_export": info}
-    return info
+        history = [
+            h for h in ((tender.meta or {}).get("export_history") or []) if isinstance(h, dict)
+        ]
+        history = [h for h in history if h.get("file") != info["file"]]
+        history.insert(0, info)
+        kept, dropped = history[:EXPORT_HISTORY_KEEP], history[EXPORT_HISTORY_KEEP:]
+        tender.meta = {**(tender.meta or {}), "last_export": info, "export_history": kept}
+
+    kept_names = {str(h.get("file") or "") for h in kept}
+    for item in dropped:
+        _drop_export_file(cfg.export_dir, str(item.get("file") or ""))
+    # 历史之外的同一项目成品（被挤出的、以及旧版无时间戳的）一并清掉，避免磁盘越攒越多
+    for path in cfg.export_dir.glob(f"{tender_id}-*.docx"):
+        if path.name not in kept_names:
+            _drop_export_file(cfg.export_dir, path.name)
+    if info["file"] != f"{tender_id}.docx":
+        _drop_export_file(cfg.export_dir, f"{tender_id}.docx")
+    return kept[0]
+
+
+def _drop_export_file(export_dir: Path, name: str) -> None:
+    if not name:
+        return
+    path = export_dir / name
+    try:
+        if path.exists() and path.resolve().parent == export_dir.resolve():
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _record_export_check(tender_id: UUID, docx_path: Path) -> dict:

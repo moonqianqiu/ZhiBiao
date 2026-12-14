@@ -20,6 +20,15 @@ export interface TenderCounts {
   words: number;
 }
 
+export interface ExportRecord {
+  at?: string;
+  file?: string;
+  filename?: string;
+  toc?: boolean;
+  verify?: boolean;
+  size?: number;
+}
+
 export interface Tender {
   id: string;
   filename: string;
@@ -29,14 +38,7 @@ export interface Tender {
   counts: TenderCounts;
   can_export: boolean;
   job: Job | null;
-  last_export?: {
-    at?: string;
-    file?: string;
-    filename?: string;
-    toc?: boolean;
-    verify?: boolean;
-    size?: number;
-  } | null;
+  last_export?: ExportRecord | null;
   has_template?: boolean;
 }
 
@@ -343,7 +345,10 @@ export const api = {
       `${BASE}/tenders/${id}/export/jobs?toc=${toc ? "true" : "false"}&verify=${verify ? "true" : "false"}`,
       { method: "POST" },
     ).then((r) => json<Job>(r)),
-  exportDownloadUrl: (id: string) => `${BASE}/tenders/${id}/export/download`,
+  exportDownloadUrl: (id: string, file?: string) =>
+    `${BASE}/tenders/${id}/export/download${file ? `?file=${encodeURIComponent(file)}` : ""}`,
+  exportHistory: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/export/history`).then((r) => json<{ items: ExportRecord[] }>(r)),
   uploadTemplate: (id: string, file: File) => {
     const data = new FormData();
     data.append("file", file);
@@ -355,6 +360,6 @@ export const api = {
     fetch(`${BASE}/tenders/${id}/export/template`, { method: "DELETE" }).then((r) => json<Tender>(r)),
   cancelJob: (jobId: string) =>
     fetch(`${BASE}/jobs/${jobId}/cancel`, { method: "POST" }).then((r) =>
-      json<{ status: string; cancelled: boolean }>(r),
+      json<{ status: string; cancelled: boolean; cancelling: boolean }>(r),
     ),
 };
