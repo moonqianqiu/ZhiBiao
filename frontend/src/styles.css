@@ -977,6 +977,27 @@ button.link {
   text-decoration: underline;
 }
 
+.export-history li button.link {
+  color: var(--muted);
+}
+
+.export-history li button.link:hover {
+  color: var(--bad, #b91c1c);
+}
+
+.export-history > button.link {
+  margin: 6px 0 4px 14px;
+}
+
+.tag-new {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 11px;
+}
+
 /* 分项报价是多行文本，给足高度和行距，避免两行内容挤在一起 */
 .quote-form textarea,
 .panel textarea {

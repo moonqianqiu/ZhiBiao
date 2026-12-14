@@ -643,6 +643,34 @@ def export_history(tender_id: UUID, session: Session = Depends(get_session)) -> 
     return {"items": [item for item in items if isinstance(item, dict)]}
 
 
+@router.delete("/{tender_id}/export/history")
+def delete_export_history_item(
+    tender_id: UUID,
+    file: str = Query(..., description="要删除的历史成品文件名"),
+    session: Session = Depends(get_session),
+) -> dict:
+    """删掉一条历史成品：登记与文件一起删；删到最新一份时 last_export 顺位。"""
+    _get_tender(session, tender_id)
+    try:
+        return pipeline.remove_export(tender_id, file)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/{tender_id}/export/history/prune")
+def prune_export_history_route(
+    tender_id: UUID,
+    keep: int = Query(1, ge=0, le=9, description="保留最近几份，0 表示全清"),
+    session: Session = Depends(get_session),
+) -> dict:
+    """一键清理旧成品，默认只留最新一份。"""
+    _get_tender(session, tender_id)
+    try:
+        return pipeline.prune_export_history(tender_id, keep=keep)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/{tender_id}/export/download")
 def export_download(
     tender_id: UUID,

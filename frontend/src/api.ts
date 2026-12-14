@@ -349,6 +349,14 @@ export const api = {
     `${BASE}/tenders/${id}/export/download${file ? `?file=${encodeURIComponent(file)}` : ""}`,
   exportHistory: (id: string) =>
     fetch(`${BASE}/tenders/${id}/export/history`).then((r) => json<{ items: ExportRecord[] }>(r)),
+  deleteExportHistory: (id: string, file: string) =>
+    fetch(`${BASE}/tenders/${id}/export/history?file=${encodeURIComponent(file)}`, {
+      method: "DELETE",
+    }).then((r) => json<{ removed: boolean; count: number; last_export: ExportRecord | null }>(r)),
+  pruneExportHistory: (id: string, keep = 1) =>
+    fetch(`${BASE}/tenders/${id}/export/history/prune?keep=${keep}`, { method: "DELETE" }).then((r) =>
+      json<{ removed: number; count: number; last_export: ExportRecord | null }>(r),
+    ),
   uploadTemplate: (id: string, file: File) => {
     const data = new FormData();
     data.append("file", file);

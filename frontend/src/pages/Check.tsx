@@ -31,6 +31,7 @@ export default function Check() {
   const [exportJobId, setExportJobId] = useState<string | null>(null);
   const [uploadingTemplate, setUploadingTemplate] = useState(false);
   const [history, setHistory] = useState<ExportRecord[]>([]);
+  const [deleting, setDeleting] = useState(false);
   const templateInput = useRef<HTMLInputElement | null>(null);
 
   const exportJob = useJob(exportJobId, (job) => {
@@ -93,6 +94,40 @@ export default function Check() {
     } finally {
       setUploadingTemplate(false);
       if (templateInput.current) templateInput.current.value = "";
+    }
+  }
+
+  async function deleteHistoryItem(file: string) {
+    if (!id || deleting) return;
+    setDeleting(true);
+    setError(null);
+    setNote(null);
+    try {
+      const res = await api.deleteExportHistory(id, file);
+      setNote(res.removed ? "已删除这份成品。" : "这份成品不在历史里，可能已经被删。");
+      await refreshAfterFill();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function pruneHistory() {
+    if (!id || deleting) return;
+    setDeleting(true);
+    setError(null);
+    setNote(null);
+    try {
+      const res = await api.pruneExportHistory(id, 1);
+      setNote(
+        res.removed ? `已清理 ${res.removed} 份旧成品，保留最新一份。` : "没有可清理的旧成品。",
+      );
+      await refreshAfterFill();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -618,6 +653,9 @@ export default function Check() {
               {history.map((h) => (
                 <li key={h.file}>
                   <span className="mono small">{h.at || "—"}</span>
+                  {h.file && h.file === tender?.last_export?.file ? (
+                    <span className="tag-new">最新</span>
+                  ) : null}
                   <span className="muted small">
                     {h.verify ? "已核对页码" : "未核对页码"} ·{" "}
                     {Math.max(1, Math.round((h.size || 0) / 1024))} KB
@@ -625,9 +663,21 @@ export default function Check() {
                   <a className="small" href={id && h.file ? api.exportDownloadUrl(id, h.file) : undefined}>
                     下载
                   </a>
+                  <button
+                    className="link small"
+                    disabled={deleting}
+                    onClick={() => h.file && void deleteHistoryItem(h.file)}
+                  >
+                    删除
+                  </button>
                 </li>
               ))}
             </ul>
+            {history.length > 1 ? (
+              <button className="link small" disabled={deleting} onClick={() => void pruneHistory()}>
+                清理旧版（保留最新一份）
+              </button>
+            ) : null}
           </details>
         ) : null}
 

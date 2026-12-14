@@ -1065,6 +1065,82 @@ def _drop_export_file(export_dir: Path, name: str) -> None:
         pass
 
 
+def _apply_export_history(tender: Tender, history: list[dict]) -> bool:
+    """把新的历史写回 meta；返回页码证据是否被清掉（调用方据此重算检查）。"""
+    meta = dict(tender.meta or {})
+    kept_files = {str(h.get("file") or "") for h in history}
+    meta["export_history"] = history
+    meta["last_export"] = history[0] if history else None
+    check = meta.get("export_check") or {}
+    cleared = bool(check.get("file")) and check["file"] not in kept_files
+    if cleared:
+        # 页码核对的对象已经不在了，留着会让 R19 拿不存在的成品说“通过”
+        meta.pop("export_check", None)
+    tender.meta = meta
+    return cleared
+
+
+def remove_export(tender_id: UUID, filename: str) -> dict:
+    """删掉一份导出成品，只接受登记过的文件名；删最新一份时 last_export 顺位到下一份。"""
+    from app.config import get_settings
+
+    cfg = get_settings()
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        history = [h for h in ((tender.meta or {}).get("export_history") or []) if isinstance(h, dict)]
+        index = next((i for i, h in enumerate(history) if h.get("file") == filename), None)
+        if index is None:
+            return {
+                "removed": False,
+                "count": len(history),
+                "last_export": (tender.meta or {}).get("last_export"),
+            }
+        history.pop(index)
+        cleared = _apply_export_history(tender, history)
+        count = len(history)
+        last = (tender.meta or {}).get("last_export")
+
+    _drop_export_file(cfg.export_dir, filename)
+    if cleared:
+        _recompute_checks(tender_id)
+    return {"removed": True, "count": count, "last_export": last}
+
+
+def prune_export_history(tender_id: UUID, keep: int = 1) -> dict:
+    """清掉旧成品，只留最近 keep 份（0 表示全清）。"""
+    from app.config import get_settings
+
+    cfg = get_settings()
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        history = [h for h in ((tender.meta or {}).get("export_history") or []) if isinstance(h, dict)]
+        keep = max(0, keep)
+        kept, dropped = history[:keep], history[keep:]
+        cleared = _apply_export_history(tender, kept) if dropped else False
+        last = (tender.meta or {}).get("last_export")
+
+    for item in dropped:
+        _drop_export_file(cfg.export_dir, str(item.get("file") or ""))
+    if cleared:
+        _recompute_checks(tender_id)
+    return {"removed": len(dropped), "count": len(kept), "last_export": last}
+
+
+def _recompute_checks(tender_id: UUID) -> None:
+    """成品或页码证据变了之后，用已有产物重算 24 条检查。"""
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    if not extract_json or not outline_json:
+        return
+    gen = load_gen(tender_id)
+    with SessionLocal() as session, session.begin():
+        _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+
+
 def _record_export_check(tender_id: UUID, docx_path: Path) -> dict:
     """把成品 docx 渲染成 PDF，扫页脚页码，结果写进 tender.meta 并重算检查。"""
     from app.export.soffice import convert_to_pdf, scan_footer_pages
@@ -1081,12 +1157,7 @@ def _record_export_check(tender_id: UUID, docx_path: Path) -> dict:
             raise RuntimeError("招标文件记录不存在")
         tender.meta = {**(tender.meta or {}), "export_check": result}
 
-    extract_json = read_artifact(tender_id, "extract")
-    outline_json = read_artifact(tender_id, "outline")
-    if extract_json and outline_json:
-        gen = load_gen(tender_id)
-        with SessionLocal() as session, session.begin():
-            _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+    _recompute_checks(tender_id)
     return result
 
 
@@ -1106,10 +1177,5 @@ def mark_export_evidence_stale(tender_id: UUID, reason: str) -> bool:
             "export_check": {"stale": True, "previous_at": previous, "stale_reason": reason},
         }
 
-    extract_json = read_artifact(tender_id, "extract")
-    outline_json = read_artifact(tender_id, "outline")
-    if extract_json and outline_json:
-        gen = load_gen(tender_id)
-        with SessionLocal() as session, session.begin():
-            _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+    _recompute_checks(tender_id)
     return True
