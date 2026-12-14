@@ -34,6 +34,10 @@ class Tender(Base):
     status: Mapped[str] = mapped_column(Text, default="uploaded")
     meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # 非空表示项目在回收站：列表/详情都不再返回，产物文件原样留着，彻底删除时才清盘。
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
 
 
 class Page(Base):

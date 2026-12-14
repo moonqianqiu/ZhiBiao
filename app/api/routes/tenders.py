@@ -23,6 +23,8 @@ from app.api.schemas import (
     PlaceholdersOut,
     QuoteIn,
     QuoteOut,
+    RecycleItem,
+    RecycleOut,
     TechParamsIn,
     TechParamsOut,
     RejectOut,
@@ -108,6 +110,14 @@ def _tender_out(session: Session, tender: Tender) -> TenderOut:
 
 def _get_tender(session: Session, tender_id: UUID) -> Tender:
     tender = session.get(Tender, tender_id)
+    if tender is None or tender.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="招标文件不存在")
+    return tender
+
+
+def _get_any_tender(session: Session, tender_id: UUID) -> Tender:
+    """含回收站里的项目：恢复、彻底删除、清理这三个动作要用。"""
+    tender = session.get(Tender, tender_id)
     if tender is None:
         raise HTTPException(status_code=404, detail="招标文件不存在")
     return tender
@@ -171,8 +181,33 @@ async def upload_tender(
 
 @router.get("", response_model=list[TenderOut])
 def list_tenders(session: Session = Depends(get_session)) -> list[TenderOut]:
-    tenders = session.scalars(select(Tender).order_by(Tender.created_at.desc())).all()
+    tenders = session.scalars(
+        select(Tender)
+        .where(Tender.deleted_at.is_(None))
+        .order_by(Tender.created_at.desc())
+    ).all()
     return [_tender_out(session, t) for t in tenders]
+
+
+@router.get("/recycle-bin", response_model=RecycleOut)
+def list_recycle_bin(session: Session = Depends(get_session)) -> RecycleOut:
+    """回收站：项目文件还在磁盘上，只是不再出现在项目列表里。"""
+    tenders = session.scalars(
+        select(Tender)
+        .where(Tender.deleted_at.is_not(None))
+        .order_by(Tender.deleted_at.desc())
+    ).all()
+    items = [
+        RecycleItem(
+            id=t.id,
+            filename=t.filename,
+            page_count=t.page_count,
+            deleted_at=t.deleted_at,
+            size_bytes=tender_admin.tender_disk_bytes(t.id),
+        )
+        for t in tenders
+    ]
+    return RecycleOut(items=items, total_bytes=sum(i.size_bytes for i in items))
 
 
 @router.post("/{tender_id}/extract/{module}", response_model=JobOut, status_code=202)
@@ -725,13 +760,40 @@ def export_docx(
 
 @router.delete("/{tender_id}")
 def delete_tender(
-    tender_id: UUID, session: Session = Depends(get_session)
+    tender_id: UUID,
+    purge: bool = Query(False, description="true 时彻底删除（不进回收站），仅供脚本与冒烟"),
+    session: Session = Depends(get_session),
 ) -> dict:
-    """删除项目及其产物。仅供维护脚本与自动化测试，页面不暴露入口。"""
-    _get_tender(session, tender_id)
+    """默认把项目放进回收站，产物文件保留；``purge=true`` 才真正清库清盘。"""
+    _get_any_tender(session, tender_id)
     try:
-        tender_admin.delete_tender(tender_id)
+        if purge:
+            tender_admin.purge_tender(tender_id)
+        else:
+            tender_admin.soft_delete_tender(tender_id)
     except tender_admin.TenderBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"deleted": True}
+    session.commit()
+    return {"deleted": True, "purged": purge}
+
+
+@router.post("/{tender_id}/restore", response_model=TenderOut)
+def restore_tender(tender_id: UUID, session: Session = Depends(get_session)) -> TenderOut:
+    _get_any_tender(session, tender_id)
+    if not tender_admin.restore_tender(tender_id):
+        raise HTTPException(status_code=409, detail="项目不在回收站里")
+    session.expire_all()
+    return _tender_out(session, _get_tender(session, tender_id))
+
+
+@router.post("/{tender_id}/purge")
+def purge_tender(tender_id: UUID, session: Session = Depends(get_session)) -> dict:
+    """彻底删除：库行、任务、上传 PDF、成品、artifacts、公司模板一起清。"""
+    _get_any_tender(session, tender_id)
+    try:
+        tender_admin.purge_tender(tender_id)
+    except tender_admin.TenderBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    session.commit()
+    return {"purged": True}
 

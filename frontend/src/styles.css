@@ -368,6 +368,33 @@ button.primary:disabled,
   cursor: not-allowed;
 }
 
+button.danger,
+.button.danger {
+  background: transparent;
+  border: 1px solid var(--bad);
+  color: var(--bad);
+  font-size: 13px;
+  padding: 8px 14px;
+  border-radius: 9px;
+}
+
+button.danger:disabled,
+.button.danger:disabled {
+  border-color: var(--line);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+button.danger:hover:not(:disabled),
+.button.danger:hover:not(:disabled) {
+  color: #fff;
+  background: var(--bad);
+}
+
+button.link.danger:hover:not(:disabled) {
+  color: #8f2a20;
+}
+
 button.ghost {
   background: transparent;
   border: 1px solid var(--line);
@@ -457,6 +484,10 @@ button.link {
   color: var(--accent);
   font-size: 13px;
   padding: 0;
+}
+
+button.link.danger {
+  color: var(--bad);
 }
 
 /* ---- tender header ---- */

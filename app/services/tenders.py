@@ -1,16 +1,18 @@
-"""项目删除：给维护脚本与自动化测试用。
+"""项目的删除、回收站与恢复。
 
-页面不暴露删除入口——删项目不可逆，误点一次章节、台账、成品就全没了。
-接口层会先挡掉"还有任务在跑"的情况，再由这里清库和磁盘。
+页面上的"删除"只打上 ``deleted_at``：库行、章节、成品、模板全部原样留着，
+随时能恢复（代价是文件继续占磁盘）；只有回收站里的"彻底删除"才会清盘。
 """
 
 from __future__ import annotations
 
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.core.db import SessionLocal
@@ -33,8 +35,61 @@ def _drop(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
-def delete_tender(tender_id: UUID) -> bool:
-    """删除项目及其全部产物；返回 False 表示项目不存在。
+def _assert_idle(session: Session, tender_id: UUID) -> None:
+    active = session.scalar(
+        select(Job.id).where(Job.tender_id == tender_id, Job.status.in_(ACTIVE)).limit(1)
+    )
+    if active is not None:
+        raise TenderBusy("项目还有任务在排队或运行，等它结束再删")
+
+
+def soft_delete_tender(tender_id: UUID) -> bool:
+    """把项目放进回收站（不碰磁盘）；返回 False 表示不存在或已在回收站。"""
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None or tender.deleted_at is not None:
+            return False
+        _assert_idle(session, tender_id)
+        tender.deleted_at = datetime.now(timezone.utc)
+    return True
+
+
+def restore_tender(tender_id: UUID) -> bool:
+    """从回收站恢复；返回 False 表示项目不存在或本来就不在回收站。"""
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None or tender.deleted_at is None:
+            return False
+        tender.deleted_at = None
+    return True
+
+
+def tender_disk_bytes(tender_id: UUID) -> int:
+    """项目当前占用的磁盘字节：上传 PDF、成品、artifacts、公司模板。"""
+    cfg = get_settings()
+    total = 0
+    meta_pdf = Path("")
+    with SessionLocal() as session:
+        tender = session.get(Tender, tender_id)
+        if tender is not None:
+            meta_pdf = Path(str((tender.meta or {}).get("pdf_path") or ""))
+    paths = [
+        meta_pdf,
+        cfg.export_dir / f"{tender_id}.docx",
+        *cfg.export_dir.glob(f"{tender_id}-*.docx"),
+        template_path(tender_id),
+    ]
+    for path in paths:
+        if path and path.is_file():
+            total += path.stat().st_size
+    artifacts = artifacts_dir(tender_id)
+    if artifacts.is_dir():
+        total += sum(p.stat().st_size for p in artifacts.rglob("*") if p.is_file())
+    return total
+
+
+def purge_tender(tender_id: UUID) -> bool:
+    """彻底删除项目及其全部产物；返回 False 表示项目不存在。
 
     先把库删干净再动磁盘：万一文件删失败，最多留几个孤儿文件，不会出现
     "库里有记录、产物没了"的半死状态。
@@ -44,11 +99,7 @@ def delete_tender(tender_id: UUID) -> bool:
         tender = session.get(Tender, tender_id)
         if tender is None:
             return False
-        active = session.scalar(
-            select(Job.id).where(Job.tender_id == tender_id, Job.status.in_(ACTIVE)).limit(1)
-        )
-        if active is not None:
-            raise TenderBusy("项目还有任务在排队或运行，等它结束再删")
+        _assert_idle(session, tender_id)
         pdf = Path(str((tender.meta or {}).get("pdf_path") or ""))
         reset_pipeline(session, tender_id)
         session.execute(delete(Job).where(Job.tender_id == tender_id))

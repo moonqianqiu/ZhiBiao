@@ -51,6 +51,19 @@ class UploadOut(BaseModel):
     job: JobOut
 
 
+class RecycleItem(BaseModel):
+    id: UUID
+    filename: str
+    page_count: int
+    deleted_at: datetime | None = None
+    size_bytes: int = 0
+
+
+class RecycleOut(BaseModel):
+    items: list[RecycleItem]
+    total_bytes: int = 0
+
+
 class FactOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

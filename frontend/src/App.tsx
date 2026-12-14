@@ -5,6 +5,7 @@ import Facts from "./pages/Facts";
 import Home from "./pages/Home";
 import MaterialsPage from "./pages/Materials";
 import Outline from "./pages/Outline";
+import Recycle from "./pages/Recycle";
 
 export default function App() {
   return (
@@ -18,6 +19,7 @@ export default function App() {
           <nav>
             <Link to="/bidder">投标人资料</Link>
             <Link to="/materials">素材库</Link>
+            <Link to="/recycle">回收站</Link>
             <a href="/api/docs" target="_blank" rel="noreferrer">
               API 文档
             </a>
@@ -28,6 +30,7 @@ export default function App() {
             <Route path="/" element={<Home />} />
             <Route path="/bidder" element={<Bidder />} />
             <Route path="/materials" element={<MaterialsPage />} />
+            <Route path="/recycle" element={<Recycle />} />
             <Route path="/tenders/:id" element={<Navigate to="facts" replace />} />
             <Route path="/tenders/:id/facts" element={<Facts />} />
             <Route path="/tenders/:id/outline" element={<Outline />} />

@@ -1,7 +1,8 @@
-"""项目删除：行、任务、磁盘产物一起清；有任务在跑时拒绝。用真实 PG，跑完清理。"""
+"""彻底删除（purge）：行、任务、磁盘产物一起清；有任务在跑时拒绝。用真实 PG，跑完清理。"""
 
 from __future__ import annotations
 
+import shutil
 from uuid import uuid4
 
 import pytest
@@ -40,6 +41,7 @@ def tender_id():
         path.unlink(missing_ok=True)
     (cfg.upload_dir / f"{tid}.pdf").unlink(missing_ok=True)
     template_path(tid).unlink(missing_ok=True)
+    shutil.rmtree(pipeline.artifacts_dir(tid), ignore_errors=True)
 
 
 def _prepare_artifacts(tender_id) -> tuple:
@@ -62,7 +64,7 @@ def test_delete_removes_rows_and_files(tender_id) -> None:
         job = Job(tender_id=tender_id, kind="full", status="done", payload={})
         session.add(job)
 
-    assert admin.delete_tender(tender_id) is True
+    assert admin.purge_tender(tender_id) is True
 
     with SessionLocal() as session:
         assert session.get(Tender, tender_id) is None
@@ -74,7 +76,7 @@ def test_delete_removes_rows_and_files(tender_id) -> None:
 
 
 def test_delete_missing_returns_false() -> None:
-    assert admin.delete_tender(uuid4()) is False
+    assert admin.purge_tender(uuid4()) is False
 
 
 def test_delete_refuses_when_job_running(tender_id) -> None:
@@ -82,7 +84,7 @@ def test_delete_refuses_when_job_running(tender_id) -> None:
         session.add(Job(tender_id=tender_id, kind="full", status="running", payload={}))
 
     with pytest.raises(admin.TenderBusy):
-        admin.delete_tender(tender_id)
+        admin.purge_tender(tender_id)
 
     with SessionLocal() as session:
         assert session.get(Tender, tender_id) is not None

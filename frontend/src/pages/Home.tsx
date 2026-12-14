@@ -39,6 +39,23 @@ export default function Home() {
     void load();
   }, []);
 
+  async function remove(id: string, filename: string) {
+    if (
+      !window.confirm(
+        `把「${filename}」移进回收站？\n章节、检查结果和成品都会保留，可以在回收站里恢复或彻底删除。`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      await api.deleteTender(id);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   async function upload(file?: File | null) {
     if (!file) return;
     if (!file.name.toLowerCase().endsWith(".pdf")) {
@@ -186,6 +203,14 @@ export default function Home() {
                         </button>
                       </>
                     )}
+                    {!t.job || (t.job.status !== "running" && t.job.status !== "pending") ? (
+                      <button
+                        className="link danger"
+                        onClick={() => void remove(t.id, t.filename)}
+                      >
+                        删除
+                      </button>
+                    ) : null}
                   </td>
                 </tr>
               ))}

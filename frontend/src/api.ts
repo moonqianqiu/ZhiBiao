@@ -228,6 +228,19 @@ export interface RegenerateResult {
   warnings: string[];
 }
 
+export interface RecycleItem {
+  id: string;
+  filename: string;
+  page_count: number;
+  deleted_at: string | null;
+  size_bytes: number;
+}
+
+export interface RecycleBin {
+  items: RecycleItem[];
+  total_bytes: number;
+}
+
 const BASE = "/api";
 
 async function json<T>(res: Response): Promise<T> {
@@ -370,4 +383,13 @@ export const api = {
     fetch(`${BASE}/jobs/${jobId}/cancel`, { method: "POST" }).then((r) =>
       json<{ status: string; cancelled: boolean; cancelling: boolean }>(r),
     ),
+  deleteTender: (id: string) =>
+    fetch(`${BASE}/tenders/${id}`, { method: "DELETE" }).then((r) =>
+      json<{ deleted: boolean; purged: boolean }>(r),
+    ),
+  recycleBin: () => fetch(`${BASE}/tenders/recycle-bin`).then((r) => json<RecycleBin>(r)),
+  restoreTender: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/restore`, { method: "POST" }).then((r) => json<Tender>(r)),
+  purgeTender: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/purge`, { method: "POST" }).then((r) => json<{ purged: boolean }>(r)),
 };

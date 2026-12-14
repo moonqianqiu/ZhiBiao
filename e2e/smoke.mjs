@@ -105,6 +105,13 @@ await visit("/bidder", "投标人资料", async () => {
   ok("投标人资料有表单控件", (await page.locator("input, form").count()) >= 1);
 });
 
+await visit("/recycle", "回收站", async () => {
+  ok(
+    "回收站有表格或空态",
+    (await page.locator("table, .empty").count()) >= 1,
+  );
+});
+
 ok("页面无 JS 异常", pageErrors.length === 0, pageErrors.join(" | "));
 
 // ---- 可选：全链路（无人值守：跑完自清，失败也清） ----
@@ -134,13 +141,19 @@ if (FULL) {
       ok("全链路 24 条检查", st.items.length === 24, `实得 ${st.items.length}`);
       ok("全链路允许导出", st.stats.can_export === true, JSON.stringify(st.stats));
 
-      const del = await api(`/tenders/${created}`, { method: "DELETE" });
-      ok("删除新建项目", del.deleted === true);
+      const del = await api(`/tenders/${created}?purge=true`, { method: "DELETE" });
+      ok("彻底删除新建项目", del.deleted === true && del.purged === true, JSON.stringify(del));
       const list = await api("/tenders");
       ok(
         "删除后列表恢复",
         !list.some((t) => t.id === created),
         `列表仍有 ${created}`,
+      );
+      const bin = await api("/tenders/recycle-bin");
+      ok(
+        "回收站没有残留",
+        !bin.items.some((t) => t.id === created),
+        `回收站仍有 ${created}`,
       );
       const gone = await fetch(`${BASE}/api/tenders/${created}`);
       ok("删除后再访问是 404", gone.status === 404, `实得 ${gone.status}`);
@@ -148,7 +161,7 @@ if (FULL) {
     } finally {
       if (created) {
         try {
-          await api(`/tenders/${created}`, { method: "DELETE" });
+          await api(`/tenders/${created}?purge=true`, { method: "DELETE" });
           console.log(`已清理未删干净的项目：${created}`);
         } catch (e) {
           console.error(`清理失败，请手工删 ${created}：${e.message}`);
