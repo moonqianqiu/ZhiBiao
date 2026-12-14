@@ -109,7 +109,12 @@ cd frontend; npm install; npm run build; cd ..
 
 # 起 API + 内置 worker，浏览器打开 http://127.0.0.1:8000
 uv run python -m app.cli serve --port 8000
+
+# 或者一条命令：检查/启动 PG、等就绪、跑迁移，再起服务
+pwsh deploy/local/start.ps1
 ```
+
+冷启动演练（空库从头跑一遍全流程的结果与数字）见 `docs/reviews/2026-12-14-T30_冷启动演练.md`。
 
 开发前端时用 `npm run dev`（5173，`/api` 反代到 8000）。
 
@@ -117,7 +122,7 @@ uv run python -m app.cli serve --port 8000
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`。
+- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`。
 
 ## 7. 已知限制
 
