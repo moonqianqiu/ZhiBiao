@@ -10,7 +10,24 @@ from docx import Document
 
 from app.core.db import SessionLocal
 from app.core.models import BidDoc, ScoreItem, Tender, TenderFact
+from app.docx_in import pages as docx_pages
 from app.services import bidcheck
+
+
+@pytest.fixture(autouse=True)
+def fake_page_map(monkeypatch):
+    """单测不渲染 PDF：LibreOffice 一次要 20 秒，CI 上也没装。页码逻辑另有单测。"""
+
+    def _locate(docx_bytes, titles, **kwargs):
+        n = len(titles)
+        return docx_pages.PageMap(
+            page_count=max(n, 1),
+            labels=list(range(1, n + 1)),
+            pages=list(range(1, n + 1)),
+            source="index",
+        )
+
+    monkeypatch.setattr(bidcheck.pages, "locate", _locate)
 
 
 def _docx_bytes(build) -> bytes:
@@ -188,6 +205,38 @@ def test_score_mapping_by_token_overlap(session) -> None:
     messages = [i["message"] for i in row.issues if i["rule_id"] == "R03" and i["state"] == "must_fix"]
     assert not any("报价的唯一性" in m for m in messages), "报价+唯一 两处重合应算命中"
     assert any("售后服务体系" in m for m in messages), "毫无重合的评分项仍要报缺"
+
+
+def test_issue_gets_bid_pages(session) -> None:
+    s, created, tenders = session
+
+    row = bidcheck.check(s, "体检.docx", _bid_doc())
+    created.append(row)
+    s.commit()
+
+    assert row.stats["pages"] == 3
+    assert [x["page"] for x in row.stats["section_pages"]] == [1, 2, 3]
+    r24 = next(i for i in row.issues if i["rule_id"] == "R24")
+    assert r24["bid_pages"] == [3], "占位符在第三章，页码要跟着章节走"
+
+
+def test_page_render_failure_degrades(session, monkeypatch) -> None:
+    """渲染失败（没装 LibreOffice / 超时）不能让体检失败，只能没有页码。"""
+
+    def _boom(docx_bytes, titles, **kwargs):
+        return docx_pages.PageMap(error="找不到 LibreOffice")
+
+    monkeypatch.setattr(bidcheck.pages, "locate", _boom)
+    s, created, tenders = session
+
+    row = bidcheck.check(s, "体检.docx", _bid_doc())
+    created.append(row)
+    s.commit()
+
+    assert row.stats["pages"] is None
+    assert row.stats["page_note"] == "找不到 LibreOffice"
+    assert all("bid_pages" not in i for i in row.issues)
+    assert len(row.issues) == 24, "没有页码不影响 24 条结论"
 
 
 def test_delete_bid_doc_keeps_disk_file(session, tmp_path) -> None:

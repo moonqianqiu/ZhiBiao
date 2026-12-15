@@ -94,6 +94,14 @@ export interface BidDocIssue {
   suggestion?: string | null;
   reason?: string | null;
   page?: number | null;
+  /** 这一条落在标书的哪几页（体检时渲染 PDF 得到，拿不到就没有） */
+  bid_pages?: number[];
+}
+
+export interface BidDocSectionPage {
+  seq: number;
+  title: string;
+  page: number | null;
 }
 
 export interface BidDoc {
@@ -102,7 +110,7 @@ export interface BidDoc {
   tender_id: string | null;
   sections: number;
   chars: number;
-  stats: Record<string, number | boolean | string[]>;
+  stats: Record<string, number | boolean | string | string[]>;
   issues: BidDocIssue[];
   created_at: string;
 }

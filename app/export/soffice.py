@@ -89,16 +89,10 @@ def judge_footer_numbers(numbers: list[int | None], page_count: int) -> dict:
     }
 
 
-def scan_footer_pages(pdf_path: str | Path) -> dict:
-    """扫描渲染后 PDF 的页脚页码，核对编号是否从 1 起、是否连续。
-
-    Word 的 PAGE 域在 LibreOffice 里会渲染成「第 N 页 共 M 页」文本，可直接读；
-    但 NUMPAGES 在 LO 里常见 N+1（打开 Word 会重算正确），所以这里只校 N，
-    不校 M。封面按设计不编页码，允许第 1 页没有页码。
-    """
+def footer_numbers(pdf_path: str | Path) -> list[int | None]:
+    """逐页读页脚页码（读不到记 None）。「第 N 页 共 M 页」和「第 N 页」都认。"""
     numbers: list[int | None] = []
     with pymupdf.open(str(pdf_path)) as doc:
-        page_count = doc.page_count
         for page in doc:
             # 只读页面下部 15%：页脚在这里，可以避开正文里“见第 12 页”这类引用。
             # 底部整块空白（如只有图形的封面）时才退回全文。
@@ -109,6 +103,19 @@ def scan_footer_pages(pdf_path: str | Path) -> dict:
                 text = page.get_text("text")
             match = FOOTER_FULL.search(text) or FOOTER_NUM.search(text)
             numbers.append(int(match.group(1)) if match else None)
+    return numbers
+
+
+def scan_footer_pages(pdf_path: str | Path) -> dict:
+    """扫描渲染后 PDF 的页脚页码，核对编号是否从 1 起、是否连续。
+
+    Word 的 PAGE 域在 LibreOffice 里会渲染成「第 N 页 共 M 页」文本，可直接读；
+    但 NUMPAGES 在 LO 里常见 N+1（打开 Word 会重算正确），所以这里只校 N，
+    不校 M。封面按设计不编页码，允许第 1 页没有页码。
+    """
+    numbers = footer_numbers(pdf_path)
+    with pymupdf.open(str(pdf_path)) as doc:
+        page_count = doc.page_count
     return judge_footer_numbers(numbers, page_count)
 
 

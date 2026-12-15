@@ -1211,3 +1211,14 @@ button.link.danger {
 .table tbody tr.clickable {
   cursor: pointer;
 }
+
+.issue-page {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #eef2ff;
+  color: #2f5cff;
+  font-size: 12px;
+  white-space: nowrap;
+}

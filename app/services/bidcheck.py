@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.checks.runner import run_checks
 from app.core.models import BidDoc, Extraction, RejectItem, ScoreItem, Tender, TenderFact
 from app.docx_in import read_docx
+from app.docx_in import pages
 from app.outline.forms import FormItem, derive_required_forms
 from app.rules._text import parse_money, squash
 from app.rules.context import (
@@ -198,6 +199,10 @@ def check(
     )
     report = run_checks(context)
 
+    issues = [r.model_dump(mode="json") for r in report.results]
+    page_map = pages.locate(data, [s.title for s in doc.sections])
+    _attach_pages(issues, page_map, [s.seq for s in doc.sections])
+
     row = BidDoc(
         filename=filename,
         tender_id=tender_id,
@@ -210,9 +215,35 @@ def check(
             "by_style": doc.by_style,
             "linked": tender_id is not None,
             "empty_sections": [s.title for s in doc.sections if not s.body.strip()],
+            "pages": page_map.page_count or None,
+            "page_source": page_map.source if not page_map.error else None,
+            "section_pages": [
+                {"seq": s.seq, "title": s.title, "page": page}
+                for s, page in zip(doc.sections, page_map.labels)
+            ],
+            "page_note": page_map.error,
         },
-        issues=[r.model_dump(mode="json") for r in report.results],
+        issues=issues,
     )
     session.add(row)
     session.flush()
     return row
+
+
+def _attach_pages(issues: list[dict], page_map, seqs: list[int]) -> None:
+    """把章节号翻成页码：`bid_pages` 给页面显示“第几页”。
+
+    规则里的 `page` 是**招标文件**的页码（R03 之类引的是评分表位置），跟标书自己的页
+    不是一回事，所以另起一个字段，不覆盖原值。
+    """
+    by_seq = dict(zip(seqs, page_map.labels))
+    for issue in issues:
+        ids: list[int] = []
+        if issue.get("section_id"):
+            ids.append(issue["section_id"])
+        for loc in issue.get("locations") or []:
+            if isinstance(loc, dict) and loc.get("section_id"):
+                ids.append(loc["section_id"])
+        found = sorted({p for p in (by_seq.get(i) for i in ids) if p})
+        if found:
+            issue["bid_pages"] = found

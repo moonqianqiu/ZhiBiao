@@ -102,8 +102,8 @@ export default function BidCheck() {
             hidden
             onChange={(e) => void upload(e.target.files?.[0])}
           />
-          <strong>{busy ? "正在体检…" : "拖一份 .docx 到这里，或点击选择"}</strong>
-          <span className="muted">只在本地解析，原文不写入数据库</span>
+          <strong>{busy ? "正在体检：解析 + 渲染页码，约 20 秒…" : "拖一份 .docx 到这里，或点击选择"}</strong>
+          <span className="muted">只在本地解析与渲染，原文不写入数据库</span>
         </div>
         <div className="inline-row">
           <label>
@@ -198,6 +198,7 @@ export default function BidCheck() {
                 {current.sections} 章 · {current.chars} 字 ·{" "}
                 {current.stats.by_style ? "按标题样式切章" : "按编号行切章"} ·{" "}
                 {current.tender_id ? "已对照招标文件" : "未关联招标文件，部分规则因此无法判定"}
+                {pageLine(current)}
                 {emptyTitles(current).length > 0 && (
                   <>
                     {" · "}
@@ -235,7 +236,15 @@ export default function BidCheck() {
                           {STATE_TEXT[it.state] ?? it.state}
                         </span>
                       </td>
-                      <td>{it.message}</td>
+                      <td>
+                        {it.message}
+                        {it.bid_pages && it.bid_pages.length > 0 && (
+                          <span className="issue-page">
+                            第 {it.bid_pages.slice(0, 3).join("、")} 页
+                            {it.bid_pages.length > 3 ? `…（共 ${it.bid_pages.length} 页）` : ""}
+                          </span>
+                        )}
+                      </td>
                       <td className="muted">{it.suggestion ?? it.reason ?? "—"}</td>
                     </tr>
                   ))}
@@ -257,4 +266,14 @@ function filterIssues(issues: BidDocIssue[], filter: Filter): BidDocIssue[] {
 function emptyTitles(doc: BidDoc): string[] {
   const v = doc.stats.empty_sections;
   return Array.isArray(v) ? v : [];
+}
+
+function pageLine(doc: BidDoc): string {
+  const pages = doc.stats.pages;
+  if (typeof pages === "number") {
+    const from = doc.stats.page_source === "footer" ? "页码取自页脚" : "按渲染页序";
+    return ` · 共 ${pages} 页（${from}）`;
+  }
+  const note = doc.stats.page_note;
+  return typeof note === "string" && note ? " · 这次没算出页码（渲染失败）" : "";
 }
