@@ -60,6 +60,9 @@ class Worker:
 
         started = time.time()
         try:
+            # 开工前先过一次取消检查：用户在任务启动瞬间点了停止，
+            # 不该因为后续校验（如 LLM 未配置）失败而被记成 failed。
+            report(1, "开始")
             if kind == "full":
                 pipeline.run_full(tender_id, pdf_path, cfg, report)
             elif kind == "section":
