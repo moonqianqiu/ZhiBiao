@@ -14,8 +14,10 @@ docx 本身没有"页"——分页由渲染器决定。所以这里借 LibreOffi
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,6 +73,14 @@ def _prune_cache(limit: int = CACHE_LIMIT) -> None:
             old.unlink()
         except OSError:
             pass
+    # 写入过程中被中断会留下 .tmp，正常路径自己会删；这里只清一小时前的，别抢别人正在写的
+    cutoff = time.time() - 3600
+    for leftover in _cache_dir().glob("*.tmp"):
+        try:
+            if leftover.stat().st_mtime < cutoff:
+                leftover.unlink()
+        except OSError:
+            pass
 
 
 def _render_pdf(docx_bytes: bytes, tmp: Path) -> tuple[Path, str]:
@@ -83,9 +93,15 @@ def _render_pdf(docx_bytes: bytes, tmp: Path) -> tuple[Path, str]:
     pdf = convert_to_pdf(src, tmp)
     try:
         cached.parent.mkdir(parents=True, exist_ok=True)
-        staging = cached.with_suffix(".pdf.tmp")
-        shutil.copyfile(pdf, staging)
-        staging.replace(cached)  # 原子替换，别让并发的读者看到半份文件
+        # 每次用独立临时名：两个上传撞同一份文件时，别让两个进程写同一个 .tmp
+        handle, staging_name = tempfile.mkstemp(dir=str(cached.parent), suffix=".tmp")
+        os.close(handle)
+        staging = Path(staging_name)
+        try:
+            shutil.copyfile(pdf, staging)
+            staging.replace(cached)  # 原子替换，别让并发的读者看到半份文件
+        finally:
+            staging.unlink(missing_ok=True)
         _prune_cache()
     except OSError:
         pass  # 缓存写不进去不影响这次体检
