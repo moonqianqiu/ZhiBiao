@@ -29,6 +29,8 @@ class PageMap:
     labels: list[int | None] = field(default_factory=list)
     # 同样的位置，但始终是 PDF 页序，便于核对
     pages: list[int | None] = field(default_factory=list)
+    # 逐页页脚页码（读不到 None），给 R19 判“页码是否从 1 起、是否连续”
+    footer: list[int | None] = field(default_factory=list)
     source: str = "index"  # footer / index
     error: str | None = None
 
@@ -108,6 +110,7 @@ def locate(docx_bytes: bytes, titles: list[str], *, timeout_note: str = "") -> P
         page_count=page_count,
         labels=labels,
         pages=pages,
+        footer=footer,
         source="footer" if has_footer else "index",
     )
 

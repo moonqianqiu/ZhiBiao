@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import select
@@ -21,6 +22,7 @@ from app.checks.runner import run_checks
 from app.core.models import BidDoc, Extraction, RejectItem, ScoreItem, Tender, TenderFact
 from app.docx_in import read_docx
 from app.docx_in import pages
+from app.export.soffice import judge_footer_numbers
 from app.outline.forms import FormItem, derive_required_forms
 from app.rules._text import parse_money, squash
 from app.rules.context import (
@@ -189,6 +191,9 @@ def check(
 
     _map_scores_by_text(sections, scores)
 
+    page_map = pages.locate(data, [s.title for s in doc.sections])
+    export_check = _export_check(page_map)
+
     context = CheckContext(
         facts=facts,
         sections=sections,
@@ -196,11 +201,11 @@ def check(
         reject_items=rejects,
         required_sections=required,
         price=price,
+        export_check=export_check,
     )
     report = run_checks(context)
 
     issues = [r.model_dump(mode="json") for r in report.results]
-    page_map = pages.locate(data, [s.title for s in doc.sections])
     _attach_pages(issues, page_map, [s.seq for s in doc.sections])
 
     row = BidDoc(
@@ -228,6 +233,23 @@ def check(
     session.add(row)
     session.flush()
     return row
+
+
+def _export_check(page_map) -> dict | None:
+    """把渲染时的页脚扫描结果交给 R19。
+
+    生成链路要等导出并勾选「核对页码」才有这份证据；体检本来就是拿别人做好的稿子，
+    渲出 PDF 就能直接扫，所以渲染成功即视为“核对过”，`at` 记这次体检的时间。
+    渲染失败就返回 None，R19 回到“无法核验”，不冒充通过。
+    """
+    if page_map.error or not page_map.footer:
+        return None
+    scan = judge_footer_numbers(page_map.footer, page_map.page_count)
+    return {
+        **scan,
+        "at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "source": "bidcheck",
+    }
 
 
 def _attach_pages(issues: list[dict], page_map, seqs: list[int]) -> None:

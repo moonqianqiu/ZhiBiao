@@ -14,18 +14,24 @@ from app.docx_in import pages as docx_pages
 from app.services import bidcheck
 
 
+def _fake_map(titles, footer=None):
+    """假 PageMap：页码按顺序发，页脚默认“封面不编号、正文从 1 起”。"""
+    n = len(titles)
+    return docx_pages.PageMap(
+        page_count=max(n, 1),
+        labels=list(range(1, n + 1)),
+        pages=list(range(1, n + 1)),
+        footer=footer if footer is not None else [None] + list(range(1, max(n, 1))),
+        source="footer",
+    )
+
+
 @pytest.fixture(autouse=True)
 def fake_page_map(monkeypatch):
     """单测不渲染 PDF：LibreOffice 一次要 20 秒，CI 上也没装。页码逻辑另有单测。"""
 
     def _locate(docx_bytes, titles, **kwargs):
-        n = len(titles)
-        return docx_pages.PageMap(
-            page_count=max(n, 1),
-            labels=list(range(1, n + 1)),
-            pages=list(range(1, n + 1)),
-            source="index",
-        )
+        return _fake_map(titles)
 
     monkeypatch.setattr(bidcheck.pages, "locate", _locate)
 
@@ -104,6 +110,34 @@ def test_unlinked_runs_all_24_rules(session) -> None:
     # 空章节不判缺陷（容器章同样是空的），只统计出来给页面提示
     assert "R02" not in by_rule, "容器章不能被判成空章"
     assert stats["empty_sections"] == ["第二章 技术方案"]
+
+
+def test_r19_uses_rendered_footer(session) -> None:
+    """页脚“封面不编号、正文从 1 起连续”时，R19 由无法核验变成通过。"""
+    s, created, tenders = session
+
+    row = bidcheck.check(s, "体检.docx", _bid_doc())
+    created.append(row)
+    s.commit()
+
+    r19 = next(i for i in row.issues if i["rule_id"] == "R19")
+    assert r19["state"] == "pass", r19.get("reason") or r19["message"]
+
+
+def test_r19_flags_page_number_jump(session, monkeypatch) -> None:
+    def _locate(docx_bytes, titles, **kwargs):
+        return _fake_map(titles, footer=[None, 1, 2, 2])
+
+    monkeypatch.setattr(bidcheck.pages, "locate", _locate)
+    s, created, tenders = session
+
+    row = bidcheck.check(s, "体检.docx", _bid_doc())
+    created.append(row)
+    s.commit()
+
+    r19 = next(i for i in row.issues if i["rule_id"] == "R19")
+    assert r19["state"] == "must_fix"
+    assert "页码" in r19["message"]
 
 
 def test_linked_brings_tender_facts(session) -> None:
@@ -237,6 +271,8 @@ def test_page_render_failure_degrades(session, monkeypatch) -> None:
     assert row.stats["page_note"] == "找不到 LibreOffice"
     assert all("bid_pages" not in i for i in row.issues)
     assert len(row.issues) == 24, "没有页码不影响 24 条结论"
+    r19 = next(i for i in row.issues if i["rule_id"] == "R19")
+    assert r19["state"] == "unverifiable", "没渲出来就不能冒充核对过页码"
 
 
 def test_delete_bid_doc_keeps_disk_file(session, tmp_path) -> None:
