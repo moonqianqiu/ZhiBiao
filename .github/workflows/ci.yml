@@ -34,6 +34,8 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://zhibiao:zhibiao@localhost:5432/zhibiao
       APP_ENV: ci
+      # 本地 pyproject 默认走清华镜像，海外 runner 访问会 403，CI 里改用官方源
+      UV_DEFAULT_INDEX: https://pypi.org/simple
     steps:
       # 仓库是 SHA-256 对象格式，而 git 至今不支持 clone 这类仓库
       # （actions/checkout 的两种取法分别报 mismatched algorithms / couldn't find remote ref）。
@@ -59,13 +61,13 @@ jobs:
         run: uv sync --frozen
 
       - name: Migrate
-        run: uv run python -m app.cli migrate
+        run: uv run --frozen python -m app.cli migrate
 
       - name: Lint
         run: uv run --with ruff ruff check app tests --select F401,F841,E711,F811,F821,F823,B006,B904,B007
 
       - name: Test
-        run: uv run pytest -q
+        run: uv run --frozen pytest -q
 
   frontend:
     runs-on: ubuntu-24.04
