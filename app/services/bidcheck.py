@@ -131,6 +131,8 @@ def _map_scores_by_text(
     sections: list[SectionView],
     scores: list[ScoreItemView],
     extra: dict | None = None,
+    *,
+    allow_ai_egress: bool = False,
 ) -> dict[int, str]:
     """把评分项按文字落到章节上。
 
@@ -161,13 +163,21 @@ def _map_scores_by_text(
             if _token_hits(key, text) >= 2:
                 section.score_item_ids.append(item.id)
 
-    return _suspect_scores_by_vector(sections, scores, extra)
+    return _suspect_scores_by_vector(sections, scores, extra, allow_ai_egress=allow_ai_egress)
 
 
 def _suspect_scores_by_vector(
-    sections: list[SectionView], scores: list[ScoreItemView], extra: dict | None
+    sections: list[SectionView],
+    scores: list[ScoreItemView],
+    extra: dict | None,
+    *,
+    allow_ai_egress: bool,
 ) -> dict[int, str]:
-    """语义这档只产出“疑似覆盖”的说明，绝不写 score_item_ids。"""
+    """语义这档只产出“疑似覆盖”的说明，绝不写 score_item_ids。
+
+    要把握标书正文发到第三方，所以有两道门：部署级 `AI_ALLOW_TEXT_EGRESS`
+    与本次上传时的显式勾选。少一道就只跑字面，`extra["r03_semantic"]` 记下原因。
+    """
     mapped = {sid for s in sections for sid in s.score_item_ids}
     remaining = [item for item in scores if item.id not in mapped]
     if extra is not None:
@@ -176,10 +186,16 @@ def _suspect_scores_by_vector(
     if not remaining or not sections:
         return suspects
 
-    embedder = Embedder()
-    if not embedder.available:
+    cfg = get_settings()
+    if not (cfg.ai_allow_text_egress and allow_ai_egress):
         if extra is not None:
             extra["r03_semantic"] = "off"
+        return suspects
+
+    embedder = Embedder(cfg)
+    if not embedder.available:
+        if extra is not None:
+            extra["r03_semantic"] = "no-key"
         return suspects
 
     try:
@@ -230,6 +246,8 @@ def check(
     filename: str,
     data: bytes,
     tender_id: UUID | None = None,
+    *,
+    allow_ai_egress: bool = False,
 ) -> BidDoc:
     doc = read_docx(data)
     sections = _sections_from_docx(doc)
@@ -250,7 +268,7 @@ def check(
         price = ctx["price"] or price
 
     extra: dict = {}
-    suspects = _map_scores_by_text(sections, scores, extra) or {}
+    suspects = _map_scores_by_text(sections, scores, extra, allow_ai_egress=allow_ai_egress) or {}
 
     page_map = pages.locate(data, [s.title for s in doc.sections])
     export_check = _export_check(page_map)

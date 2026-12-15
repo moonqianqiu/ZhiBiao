@@ -268,7 +268,7 @@ def test_score_mapping_by_vector_marks_suspect(session, monkeypatch) -> None:
     s.add(ScoreItem(tender_id=tender.id, seq=1, factor="售后保障能力", standard="", max_score=5, page=9))
     s.commit()
 
-    row = bidcheck.check(s, "体检.docx", _docx_bytes(build), tender.id)
+    row = bidcheck.check(s, "体检.docx", _docx_bytes(build), tender.id, allow_ai_egress=True)
     created.append(row)
     s.commit()
 
@@ -276,6 +276,36 @@ def test_score_mapping_by_vector_marks_suspect(session, monkeypatch) -> None:
     assert r03 and all(i["state"] == "unverifiable" for i in r03), "语义只能给疑似，不能给通过"
     assert "第二章" in (r03[0].get("reason") or "")
     assert row.stats["r03_semantic"] == "on"
+
+
+def test_no_egress_without_consent(session, monkeypatch) -> None:
+    """没勾选就不许把正文发出去：连向量都不调，统计里记“off”。"""
+
+    class _BoomEmbedder:
+        available = True
+
+        def __init__(self, cfg=None) -> None:
+            pass
+
+        def encode(self, texts):  # pragma: no cover - 不该被调用
+            raise AssertionError("未获同意时不得调用向量服务")
+
+    monkeypatch.setattr(bidcheck, "Embedder", _BoomEmbedder)
+    s, created, tenders = session
+    tender = Tender(filename=f"test_bidcheck_{uuid4().hex}.pdf", status="extracted", meta={})
+    s.add(tender)
+    s.flush()
+    tenders.append(tender)
+    s.add(ScoreItem(tender_id=tender.id, seq=1, factor="售后保障能力", standard="", max_score=5, page=9))
+    s.commit()
+
+    row = bidcheck.check(s, "别人做的标书.docx", _bid_doc(), tender.id)
+    created.append(row)
+    s.commit()
+
+    assert row.stats["r03_semantic"] == "off"
+    messages = [i["message"] for i in row.issues if i["rule_id"] == "R03" and i["state"] == "must_fix"]
+    assert any("售后保障能力" in m for m in messages)
 
 
 def test_score_mapping_without_vector_keeps_literal(session, monkeypatch) -> None:

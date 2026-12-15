@@ -446,10 +446,13 @@ export const api = {
       json<{ deleted: boolean; purged: boolean }>(r),
     ),
   bidDocs: () => fetch(`${BASE}/bidcheck`).then((r) => json<BidDoc[]>(r)),
-  uploadBidDoc: (file: File, tenderId?: string) => {
+  bidCheckCapabilities: () =>
+    fetch(`${BASE}/bidcheck/capabilities`).then((r) => json<{ semantic: boolean; reason: string }>(r)),
+  uploadBidDoc: (file: File, tenderId?: string, allowAiEgress?: boolean) => {
     const data = new FormData();
     data.append("file", file);
     if (tenderId) data.append("tender_id", tenderId);
+    if (allowAiEgress) data.append("allow_ai_egress", "true");
     return fetch(`${BASE}/bidcheck`, { method: "POST", body: data }).then((r) => json<BidDoc>(r));
   },
   deleteBidDoc: (id: string) =>

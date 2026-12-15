@@ -15,6 +15,9 @@ export default function BidCheck() {
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  const [semanticReady, setSemanticReady] = useState(false);
+  const [semanticReason, setSemanticReason] = useState("");
+  const [allowAi, setAllowAi] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   async function load() {
@@ -30,6 +33,13 @@ export default function BidCheck() {
 
   useEffect(() => {
     void load();
+    api
+      .bidCheckCapabilities()
+      .then((c) => {
+        setSemanticReady(c.semantic);
+        setSemanticReason(c.reason);
+      })
+      .catch(() => setSemanticReady(false));
   }, []);
 
   async function upload(file?: File | null) {
@@ -41,7 +51,7 @@ export default function BidCheck() {
     setError(null);
     setBusy(true);
     try {
-      const doc = await api.uploadBidDoc(file, tenderId || undefined);
+      const doc = await api.uploadBidDoc(file, tenderId || undefined, allowAi);
       setDocs((prev) => [doc, ...prev]);
       setActive(doc.id);
       setFilter("all");
@@ -118,6 +128,23 @@ export default function BidCheck() {
             </select>
           </label>
         </div>
+        {semanticReady && (
+          <div className="inline-row">
+            <label>
+              <input
+                type="checkbox"
+                checked={allowAi}
+                onChange={(e) => setAllowAi(e.target.checked)}
+                disabled={busy}
+              />
+              把评分项与章节正文发到第三方做语义匹配（api.siliconflow.cn）
+              <span className="muted"> · 不勾就只按字面匹配；这只是“疑似覆盖”，不判通过</span>
+            </label>
+          </div>
+        )}
+        {!semanticReady && semanticReason && (
+          <p className="muted">语义匹配不可用：{semanticReason}</p>
+        )}
       </section>
 
       {error && <div className="alert bad">{error}</div>}
@@ -282,7 +309,7 @@ function pageLine(doc: BidDoc): string {
 
 function semanticLine(doc: BidDoc): string {
   const v = doc.stats.r03_semantic;
-  if (v === "on") return " · 评分项映射：字面 + 语义";
+  if (v === "on") return " · 评分项映射：字面 + 语义（本次已同意把正文发出去）";
   if (typeof v === "string" && v.startsWith("error")) return " · 语义兜底这次没跑通，评分项仅按字面匹配";
   return "";
 }

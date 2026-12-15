@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     # 第三方能力（OpenAI 兼容；默认硅基流动的免费模型，不填 key 就整块关闭）
     ai_base_url: str = "https://api.siliconflow.cn/v1"
     ai_api_key: str = ""
+    # 语义匹配要把握标书的章节正文发出去，属于数据出境。
+    # 这里是部署级总开关：false 则任何情况下都不发（页面上连勾选项都不显示）。
+    # 即便为 true，每次体检仍需要用户在页面上显式勾选，不勾就只按字面匹配。
+    ai_allow_text_egress: bool = True
     # 语义匹配：评分项 ↔ 章节（R03）。字面匹配不上时才算，阈值保守，宁可少报
     embed_model: str = "BAAI/bge-m3"
     embed_threshold: float = 0.66
