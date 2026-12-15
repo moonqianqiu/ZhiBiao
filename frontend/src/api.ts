@@ -102,7 +102,7 @@ export interface BidDoc {
   tender_id: string | null;
   sections: number;
   chars: number;
-  stats: Record<string, number | boolean>;
+  stats: Record<string, number | boolean | string[]>;
   issues: BidDocIssue[];
   created_at: string;
 }

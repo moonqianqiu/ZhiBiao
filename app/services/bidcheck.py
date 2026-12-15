@@ -36,8 +36,9 @@ _TOTAL_RE = re.compile(r"(?:投标总价|投标报价|总报价|报价合计|合
 def _sections_from_docx(doc) -> list[SectionView]:
     """把 docx 章节转成规则看的章节视图。
 
-    `strategy` 用 `quoted`（不做字数卡尺）：外部标书没有目标字数，也给不出“这章该写多少字”。
-    唯一例外是**标题下什么都没有**的章——这种靠字数卡也能确认是空的，标成 `llm` 让 R02 报出来。
+    `strategy` 一律 `quoted`：外部标书没有目标字数，也给不出“这章该写多少字”，
+    按字数卡只会把格式章、容器章（只作分组标题、正文在后面的章里）全判成过短。
+    空章节不当缺陷判，只统计出来给页面提示——“只有标题”到底是分组还是漏写，只有人看得出来。
     """
     return [
         SectionView(
@@ -47,7 +48,7 @@ def _sections_from_docx(doc) -> list[SectionView]:
             body=s.body,
             target_words=0,
             word_count=len(s.body),
-            strategy="llm" if not s.body.strip() else "quoted",
+            strategy="quoted",
         )
         for s in doc.sections
     ]
@@ -125,8 +126,12 @@ def _map_scores_by_text(sections: list[SectionView], scores: list[ScoreItemView]
 
     生成链路里这张映射表是显式存的（`score_item_ids`）；体检只有一份 docx，没有映射表，
     直接跑 R03 会把每条评分项都报成“没有对应章节”——那是缺元数据，不是缺内容。
-    所以这里按“评分因素那几个字在章节标题或正文里出现过”补一份**近似**映射：
-    宁可少报（找不到就仍报缺），也不把整份标书判成 19 条 must_fix。
+    所以这里按文字补一份**近似**映射，两档：
+
+    1. 评分因素整串出现在章节标题或正文里（或前 4 字命中）；
+    2. 整串没命中时，把因素切成 2 字词块，命中 ≥2 块也算（“报价的唯一性” ↔ “报价…唯一”）。
+
+    宁可少报（都找不到就仍报缺），也不把整份标书判成十九条 must_fix。
     """
     for section in sections:
         text = squash(f"{section.title}\n{section.body}")
@@ -138,6 +143,23 @@ def _map_scores_by_text(sections: list[SectionView], scores: list[ScoreItemView]
                 continue
             if key in text or (len(key) >= 5 and key[:4] in text):
                 section.score_item_ids.append(item.id)
+                continue
+            if _token_hits(key, text) >= 2:
+                section.score_item_ids.append(item.id)
+
+
+def _token_hits(key: str, text: str) -> int:
+    """因素切 2 字词块，数命中几块（同一块只算一次）。"""
+    seen: set[str] = set()
+    hits = 0
+    for i in range(len(key) - 1):
+        token = key[i : i + 2]
+        if token in seen:
+            continue
+        seen.add(token)
+        if token in text:
+            hits += 1
+    return hits
 
 
 def check(
@@ -187,6 +209,7 @@ def check(
             "tables": doc.tables,
             "by_style": doc.by_style,
             "linked": tender_id is not None,
+            "empty_sections": [s.title for s in doc.sections if not s.body.strip()],
         },
         issues=[r.model_dump(mode="json") for r in report.results],
     )

@@ -83,8 +83,10 @@ def test_unlinked_runs_all_24_rules(session) -> None:
 
     by_rule = {i["rule_id"]: i for i in row.issues if i["state"] != "pass"}
     assert by_rule["R24"]["state"] == "must_fix", "＿＿ 占位符要被抓出来"
-    assert by_rule["R02"]["state"] == "must_fix", "空章节要被抓出来"
     assert by_rule["R01"]["state"] == "unverifiable", "没对照招标文件时，必备章节无从判定"
+    # 空章节不判缺陷（容器章同样是空的），只统计出来给页面提示
+    assert "R02" not in by_rule, "容器章不能被判成空章"
+    assert stats["empty_sections"] == ["第二章 技术方案"]
 
 
 def test_linked_brings_tender_facts(session) -> None:
@@ -157,6 +159,35 @@ def test_score_mapping_matches_by_text(session) -> None:
     messages = [i["message"] for i in row.issues if i["rule_id"] == "R03" and i["state"] == "must_fix"]
     assert not any("报价唯一性" in m for m in messages)
     assert any("类似项目业绩" in m for m in messages)
+
+
+def test_score_mapping_by_token_overlap(session) -> None:
+    """整串没命中时按 2 字词块兜一层：换词表达也能认出来，但仍要有实质重合。"""
+
+    def build(doc):
+        doc.add_heading("第一章 报价说明", level=1)
+        doc.add_paragraph("本项目只有一个报价，具有唯一性。")
+
+    s, created, tenders = session
+    tender = Tender(filename=f"test_bidcheck_{uuid4().hex}.pdf", status="extracted", meta={})
+    s.add(tender)
+    s.flush()
+    tenders.append(tender)
+    s.add_all(
+        [
+            ScoreItem(tender_id=tender.id, seq=1, factor="报价的唯一性", standard="", max_score=5, page=9),
+            ScoreItem(tender_id=tender.id, seq=2, factor="售后服务体系", standard="", max_score=5, page=9),
+        ]
+    )
+    s.commit()
+
+    row = bidcheck.check(s, "体检.docx", _docx_bytes(build), tender.id)
+    created.append(row)
+    s.commit()
+
+    messages = [i["message"] for i in row.issues if i["rule_id"] == "R03" and i["state"] == "must_fix"]
+    assert not any("报价的唯一性" in m for m in messages), "报价+唯一 两处重合应算命中"
+    assert any("售后服务体系" in m for m in messages), "毫无重合的评分项仍要报缺"
 
 
 def test_delete_bid_doc_keeps_disk_file(session, tmp_path) -> None:

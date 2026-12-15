@@ -198,6 +198,17 @@ export default function BidCheck() {
                 {current.sections} 章 · {current.chars} 字 ·{" "}
                 {current.stats.by_style ? "按标题样式切章" : "按编号行切章"} ·{" "}
                 {current.tender_id ? "已对照招标文件" : "未关联招标文件，部分规则因此无法判定"}
+                {emptyTitles(current).length > 0 && (
+                  <>
+                    {" · "}
+                    <span className="warn-text">
+                      其中 {emptyTitles(current).length} 章只有标题（
+                      {emptyTitles(current).slice(0, 3).join("、")}
+                      {emptyTitles(current).length > 3 ? " 等" : ""}
+                      ）——分组标题和漏写从文本上分不出来，需人工看一眼
+                    </span>
+                  </>
+                )}
               </p>
               <table className="table issues">
                 <thead>
@@ -241,4 +252,9 @@ export default function BidCheck() {
 function filterIssues(issues: BidDocIssue[], filter: Filter): BidDocIssue[] {
   if (filter === "all") return issues;
   return issues.filter((i) => i.state === filter);
+}
+
+function emptyTitles(doc: BidDoc): string[] {
+  const v = doc.stats.empty_sections;
+  return Array.isArray(v) ? v : [];
 }
