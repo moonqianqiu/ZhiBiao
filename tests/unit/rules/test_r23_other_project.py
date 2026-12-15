@@ -52,3 +52,20 @@ def test_missing_project_name_is_unknown() -> None:
     out = rule.evaluate(ctx("正文随便写", project=None))
     assert out[0].state == "unverifiable"
     assert "项目名称" in (out[0].reason or "")
+
+
+def test_performance_section_is_skipped() -> None:
+    """业绩章里列历史项目是标准写法，不能判成“抄错项目名”。"""
+    body = "2024 年某区总工会职工慰问品采购项目，合同金额 128 万元，已验收。"
+    ctx_ = CheckContext(
+        facts={"project_name": FactView(key="project_name", value="某县某镇龙潭沟供水工程")},
+        sections=[SectionView(id=1, title="第十二章　类似项目业绩", body=body)],
+    )
+    assert rule.evaluate(ctx_) == []
+
+
+def test_leading_year_is_trimmed_in_message() -> None:
+    out = ctx("2024 年某区总工会职工慰问品采购项目曾被我方转包。")
+    got = rule.evaluate(out)
+    assert got
+    assert "「某区总工会职工慰问品采购项目」" in got[0].message

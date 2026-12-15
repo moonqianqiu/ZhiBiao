@@ -39,6 +39,8 @@ NOISE = (
 INDICATORS = ("本项目", "该项目", "此项目", "本工程", "该工程", "上述项目", "上述工程", "整个项目", "整个工程")
 # 地名段起头经常被前面的动词/介词粘住（“施工参照某市某区…”），先剥掉这些字
 LEADS = set("照据按依对为向将在和与及或以从经由把被使让请须应需可要则即并而且又也都还再更最很较略稍已曾正于是令给替朝沿顺着过")
+# 业绩章里出现别家项目名是标准写法（列历史合同），不在这类章节里查其他项目名
+PERFORMANCE_TITLES = ("业绩", "案例", "合同", "履约经历", "类似项目")
 
 
 def _name_key(text: str) -> str:
@@ -58,40 +60,45 @@ class OtherProjectNameRule:
 
         whitelist = [_name_key(project)] + [_name_key(p.name) for p in ctx.performances if p.name]
         whitelist = [w for w in whitelist if w]
-        text = ctx.full_text()
         limit = get_settings().check_max_issues_per_rule
         out: list[RuleResult] = []
         seen: set[str] = set()
 
-        for match in CANDIDATE.finditer(text):
-            cand = match.group(0)
-            while cand and cand[0] in LEADS:
-                cand = cand[1:]
-            if len(cand) < 6:
+        for sec in ctx.sections:
+            if any(word in sec.title for word in PERFORMANCE_TITLES):
                 continue
-            if any(word in cand for word in NOISE):
-                continue
-            if any(cand.startswith(word) for word in INDICATORS):
-                continue
-            key = _name_key(cand)
-            if not key:
-                continue
-            # 项目名常带年份/期数，比较时去掉数字与“年”，只留主干
-            if any(key in w or w in key for w in whitelist):
-                continue
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append(
-                fix(
-                    self.id,
-                    f"正文出现疑似其他项目名称「{cand}」",
-                    quote=snippet(text, match.start(), match.end()),
-                    suggestion="确认是业绩引用还是误抄；业绩引用请保证素材库里有对应项目，抄错则改回本项目名称",
+            text = sec.body or ""
+            for match in CANDIDATE.finditer(text):
+                cand = match.group(0)
+                while cand and cand[0] in LEADS:
+                    cand = cand[1:]
+                cand = cand.lstrip("年")
+                if len(cand) < 6:
+                    continue
+                if any(word in cand for word in NOISE):
+                    continue
+                if any(cand.startswith(word) for word in INDICATORS):
+                    continue
+                key = _name_key(cand)
+                if not key:
+                    continue
+                # 项目名常带年份/期数，比较时去掉数字与“年”，只留主干
+                if any(key in w or w in key for w in whitelist):
+                    continue
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append(
+                    fix(
+                        self.id,
+                        f"正文出现疑似其他项目名称「{cand}」",
+                        section_id=sec.id,
+                        quote=snippet(text, match.start(), match.end()),
+                        suggestion="确认是业绩引用还是误抄；业绩引用请保证素材库里有对应项目，抄错则改回本项目名称",
+                    )
                 )
-            )
-            if len(out) >= limit:
-                break
+                if len(out) >= limit:
+                    return out
         return out
 
 

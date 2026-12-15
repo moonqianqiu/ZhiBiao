@@ -58,6 +58,24 @@ def test_fallback_to_numbered_lines() -> None:
     assert not any(s.title.strip() == "我方承诺按期完成。" for s in got.sections)
 
 
+def test_numbered_fallback_keeps_list_lines_in_body() -> None:
+    """有 3 个以上“第X章”时只按章切；“一、”“1.” 是正文列表，不能再切出新章。"""
+
+    def build(doc):
+        for name in ("一", "二", "三"):
+            doc.add_paragraph(f"第{name}章 章节{name}")
+            doc.add_paragraph("1. 具有独立承担民事责任的能力；")
+            doc.add_paragraph("一、总体思路")
+            doc.add_paragraph("2. 具有良好的商业信誉和健全的财务会计制度。")
+
+    got = read_docx(_docx_bytes(build))
+
+    assert got.by_style is False
+    assert [s.title for s in got.sections] == ["第一章 章节一", "第二章 章节二", "第三章 章节三"]
+    assert "1. 具有独立承担民事责任的能力" in got.sections[0].body
+    assert "一、总体思路" in got.sections[1].body
+
+
 def test_tables_counted() -> None:
     def build(doc):
         doc.add_heading("第一章 分项报价", level=1)
