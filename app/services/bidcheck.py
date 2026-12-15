@@ -19,10 +19,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.checks.runner import run_checks
+from app.config import get_settings
 from app.core.models import BidDoc, Extraction, RejectItem, ScoreItem, Tender, TenderFact
 from app.docx_in import read_docx
 from app.docx_in import pages
 from app.export.soffice import judge_footer_numbers
+from app.llm.embed import Embedder, EmbedUnavailable, cosine
 from app.outline.forms import FormItem, derive_required_forms
 from app.rules._text import parse_money, squash
 from app.rules.context import (
@@ -124,7 +126,11 @@ def _tender_context(session: Session, tender_id: UUID) -> dict:
     }
 
 
-def _map_scores_by_text(sections: list[SectionView], scores: list[ScoreItemView]) -> None:
+def _map_scores_by_text(
+    sections: list[SectionView],
+    scores: list[ScoreItemView],
+    extra: dict | None = None,
+) -> None:
     """把评分项按文字落到章节上。
 
     生成链路里这张映射表是显式存的（`score_item_ids`）；体检只有一份 docx，没有映射表，
@@ -134,7 +140,9 @@ def _map_scores_by_text(sections: list[SectionView], scores: list[ScoreItemView]
     1. 评分因素整串出现在章节标题或正文里（或前 4 字命中）；
     2. 整串没命中时，把因素切成 2 字词块，命中 ≥2 块也算（“报价的唯一性” ↔ “报价…唯一”）。
 
-    宁可少报（都找不到就仍报缺），也不把整份标书判成十九条 must_fix。
+    两档都落在字面上，改名换词就漏。所以再给一档**语义**：只在配了 `AI_API_KEY` 时启用，
+    对仍然没落上的评分项算向量相似度，过阈值才算命中。免费模型调用失败就悄悄退回两档字面，
+    结论与以前一致（`extra["r03_semantic"]` 记下这层跑没跑）。
     """
     for section in sections:
         text = squash(f"{section.title}\n{section.body}")
@@ -149,6 +157,47 @@ def _map_scores_by_text(sections: list[SectionView], scores: list[ScoreItemView]
                 continue
             if _token_hits(key, text) >= 2:
                 section.score_item_ids.append(item.id)
+
+    _map_scores_by_vector(sections, scores, extra)
+
+
+def _map_scores_by_vector(sections: list[SectionView], scores: list[ScoreItemView], extra: dict | None) -> None:
+    mapped = {sid for s in sections for sid in s.score_item_ids}
+    remaining = [item for item in scores if item.id not in mapped]
+    if extra is not None:
+        extra.setdefault("r03_semantic", "skip")
+    if not remaining or not sections:
+        return
+
+    embedder = Embedder()
+    if not embedder.available:
+        if extra is not None:
+            extra["r03_semantic"] = "off"
+        return
+
+    try:
+        vectors = embedder.encode(
+            [squash(f"{s.title}\n{s.body}") or s.title for s in sections]
+            + [squash(item.factor) for item in remaining]
+        )
+    except EmbedUnavailable as exc:
+        if extra is not None:
+            extra["r03_semantic"] = f"error: {exc}"
+        return
+
+    section_vecs = vectors[: len(sections)]
+    item_vecs = vectors[len(sections) :]
+    threshold = get_settings().embed_threshold
+    for item, ivec in zip(remaining, item_vecs):
+        best = max((cosine(ivec, svec) for svec in section_vecs), default=0.0)
+        if best < threshold:
+            continue
+        for section, svec in zip(sections, section_vecs):
+            if cosine(ivec, svec) >= threshold:
+                section.score_item_ids.append(item.id)
+
+    if extra is not None:
+        extra["r03_semantic"] = "on"
 
 
 def _token_hits(key: str, text: str) -> int:
@@ -189,7 +238,8 @@ def check(
         required = ctx["required"]
         price = ctx["price"] or price
 
-    _map_scores_by_text(sections, scores)
+    extra: dict = {}
+    _map_scores_by_text(sections, scores, extra)
 
     page_map = pages.locate(data, [s.title for s in doc.sections])
     export_check = _export_check(page_map)
@@ -219,6 +269,7 @@ def check(
             "tables": doc.tables,
             "by_style": doc.by_style,
             "linked": tender_id is not None,
+            **extra,
             "empty_sections": [s.title for s in doc.sections if not s.body.strip()],
             "pages": page_map.page_count or None,
             "page_source": page_map.source if not page_map.error else None,

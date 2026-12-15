@@ -371,6 +371,56 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0 if info["ok"] else 1
 
 
+def cmd_ai_probe(args: argparse.Namespace) -> int:
+    """探第三方能力是否可用：向量模型 + 视觉/OCR 的印章判断。"""
+    from app.llm.embed import Embedder, EmbedUnavailable, cosine
+    from app.llm.vision import OCRClient, VisionUnavailable
+
+    cfg = get_settings()
+    key = f"{cfg.ai_api_key[:6]}…{cfg.ai_api_key[-4:]}" if len(cfg.ai_api_key) > 12 else "(空)"
+    print(f"AI_BASE_URL={cfg.ai_base_url}\nAI_API_KEY={key}\nEMBED_MODEL={cfg.embed_model}")
+    print(f"OCR_MODEL={cfg.ocr_model}  EMBED_THRESHOLD={cfg.embed_threshold}")
+
+    embedder = Embedder(cfg)
+    if not embedder.available:
+        print("\n[向量] 未配置 AI_API_KEY，跳过")
+    else:
+        pairs = [
+            ("投标报价的唯一性", "投标报价一览表及报价说明"),
+            ("技术方案与实施计划", "售后服务承诺及响应时间"),
+        ]
+        try:
+            vecs = embedder.encode([t for pair in pairs for t in pair])
+            for i, (a, b) in enumerate(pairs):
+                print(f"\n[向量] 「{a}」×「{b}」 cos={cosine(vecs[i * 2], vecs[i * 2 + 1]):.3f}")
+        except EmbedUnavailable as exc:
+            print(f"\n[向量] 不可用：{exc}")
+
+    if not args.pdf:
+        return 0
+    ocr = OCRClient(cfg)
+    if not ocr.available:
+        print("\n[OCR] 未配置 AI_API_KEY，跳过")
+        return 0
+
+    import fitz
+
+    with fitz.open(args.pdf) as doc:
+        index = max(1, min(args.page, doc.page_count))
+        page = doc[index - 1]
+        png = page.get_pixmap(dpi=150).tobytes("png")
+    print(f"\n[OCR] 送出第 {index} 页（{len(png) // 1024} KB）…")
+    try:
+        result = ocr.read_page(png)
+    except VisionUnavailable as exc:
+        print(f"[OCR] 不可用：{exc}")
+        return 1
+    print(f"[OCR] seal={result.seal}  字符数={len(result.text)}")
+    print("—— 前 400 字 ——")
+    print(result.text[:400])
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="zhibiao")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -439,6 +489,11 @@ def build_parser() -> argparse.ArgumentParser:
     sx.add_argument("--out", required=True, help="输出 docx 路径")
     sx.add_argument("--toc", action="store_true", help="先渲染一遍定位页码，把页码写进目录（需要 LibreOffice）")
     sx.set_defaults(func=cmd_export)
+
+    sap = sub.add_parser("ai-probe", help="探第三方能力（向量模型 / OCR 印章判断）是否可用")
+    sap.add_argument("--pdf", help="给一页 PDF 做 OCR 探针（不给就只测向量）")
+    sap.add_argument("--page", type=int, default=1, help="送 OCR 的页码，从 1 开始")
+    sap.set_defaults(func=cmd_ai_probe)
     return p
 
 

@@ -199,6 +199,7 @@ export default function BidCheck() {
                 {current.stats.by_style ? "按标题样式切章" : "按编号行切章"} ·{" "}
                 {current.tender_id ? "已对照招标文件" : "未关联招标文件，部分规则因此无法判定"}
                 {pageLine(current)}
+                {semanticLine(current)}
                 {emptyTitles(current).length > 0 && (
                   <>
                     {" · "}
@@ -276,4 +277,11 @@ function pageLine(doc: BidDoc): string {
   }
   const note = doc.stats.page_note;
   return typeof note === "string" && note ? " · 这次没算出页码（渲染失败）" : "";
+}
+
+function semanticLine(doc: BidDoc): string {
+  const v = doc.stats.r03_semantic;
+  if (v === "on") return " · 评分项映射：字面 + 语义";
+  if (typeof v === "string" && v.startsWith("error")) return " · 语义兜底这次没跑通，评分项仅按字面匹配";
+  return "";
 }

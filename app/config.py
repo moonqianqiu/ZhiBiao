@@ -31,6 +31,18 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.0
     llm_max_tokens: int = 1600
 
+    # 第三方能力（OpenAI 兼容；默认硅基流动的免费模型，不填 key 就整块关闭）
+    ai_base_url: str = "https://api.siliconflow.cn/v1"
+    ai_api_key: str = ""
+    # 语义匹配：评分项 ↔ 章节（R03）。字面匹配不上时才算，阈值保守，宁可少报
+    embed_model: str = "BAAI/bge-m3"
+    embed_threshold: float = 0.62
+    embed_timeout_seconds: int = 30
+    # OCR / 视觉：体检判印章、扫描件（PaddleOCR-VL-1.5 官方免费）
+    ocr_model: str = "PaddlePaddle/PaddleOCR-VL-1.5"
+    ocr_max_pages: int = 8
+    ocr_timeout_seconds: int = 60
+
     # 本地路径
     data_dir: Path = PROJECT_ROOT / "data"
     upload_dir: Path = PROJECT_ROOT / "data" / "uploads"

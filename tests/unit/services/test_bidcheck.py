@@ -241,6 +241,72 @@ def test_score_mapping_by_token_overlap(session) -> None:
     assert any("售后服务体系" in m for m in messages), "毫无重合的评分项仍要报缺"
 
 
+def test_score_mapping_by_vector_when_configured(session, monkeypatch) -> None:
+    """字面两档都落不上时，配了向量模型就用语义补一层；没配就退回原口径。"""
+
+    def build(doc):
+        doc.add_heading("第一章 投标函", level=1)
+        doc.add_paragraph("我方参加本项目投标。")
+        doc.add_heading("第二章 质量与维护", level=1)
+        doc.add_paragraph("质量保证期内的维修与保养安排见附件。")
+
+    class _FakeEmbedder:
+        available = True
+
+        def __init__(self, cfg=None) -> None:
+            pass
+
+        def encode(self, texts):
+            return [[1.0, 0.0] if ("保障" in t or "维修" in t) else [0.0, 1.0] for t in texts]
+
+    monkeypatch.setattr(bidcheck, "Embedder", _FakeEmbedder)
+    s, created, tenders = session
+    tender = Tender(filename=f"test_bidcheck_{uuid4().hex}.pdf", status="extracted", meta={})
+    s.add(tender)
+    s.flush()
+    tenders.append(tender)
+    s.add(ScoreItem(tender_id=tender.id, seq=1, factor="售后保障能力", standard="", max_score=5, page=9))
+    s.commit()
+
+    row = bidcheck.check(s, "体检.docx", _docx_bytes(build), tender.id)
+    created.append(row)
+    s.commit()
+
+    messages = [i["message"] for i in row.issues if i["rule_id"] == "R03" and i["state"] == "must_fix"]
+    assert not any("售后保障能力" in m for m in messages), "语义相似度够就该认到第二章"
+    assert row.stats["r03_semantic"] == "on"
+
+
+def test_score_mapping_without_vector_keeps_literal(session, monkeypatch) -> None:
+    """没配 key（或用坏了）时，语义这层不生效，口径与以前完全一致。"""
+
+    class _OffEmbedder:
+        available = False
+
+        def __init__(self, cfg=None) -> None:
+            pass
+
+        def encode(self, texts):  # pragma: no cover - 不该被调用
+            raise AssertionError("不该调用")
+
+    monkeypatch.setattr(bidcheck, "Embedder", _OffEmbedder)
+    s, created, tenders = session
+    tender = Tender(filename=f"test_bidcheck_{uuid4().hex}.pdf", status="extracted", meta={})
+    s.add(tender)
+    s.flush()
+    tenders.append(tender)
+    s.add(ScoreItem(tender_id=tender.id, seq=1, factor="售后保障能力", standard="", max_score=5, page=9))
+    s.commit()
+
+    row = bidcheck.check(s, "别人做的标书.docx", _bid_doc(), tender.id)
+    created.append(row)
+    s.commit()
+
+    messages = [i["message"] for i in row.issues if i["rule_id"] == "R03" and i["state"] == "must_fix"]
+    assert any("售后保障能力" in m for m in messages)
+    assert row.stats["r03_semantic"] == "off"
+
+
 def test_issue_gets_bid_pages(session) -> None:
     s, created, tenders = session
 
