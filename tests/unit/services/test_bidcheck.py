@@ -241,8 +241,8 @@ def test_score_mapping_by_token_overlap(session) -> None:
     assert any("售后服务体系" in m for m in messages), "毫无重合的评分项仍要报缺"
 
 
-def test_score_mapping_by_vector_when_configured(session, monkeypatch) -> None:
-    """字面两档都落不上时，配了向量模型就用语义补一层；没配就退回原口径。"""
+def test_score_mapping_by_vector_marks_suspect(session, monkeypatch) -> None:
+    """字面两档都落不上时，配了向量模型只标“疑似”：R03 降为无法核验，不判通过。"""
 
     def build(doc):
         doc.add_heading("第一章 投标函", level=1)
@@ -272,8 +272,9 @@ def test_score_mapping_by_vector_when_configured(session, monkeypatch) -> None:
     created.append(row)
     s.commit()
 
-    messages = [i["message"] for i in row.issues if i["rule_id"] == "R03" and i["state"] == "must_fix"]
-    assert not any("售后保障能力" in m for m in messages), "语义相似度够就该认到第二章"
+    r03 = [i for i in row.issues if i["rule_id"] == "R03"]
+    assert r03 and all(i["state"] == "unverifiable" for i in r03), "语义只能给疑似，不能给通过"
+    assert "第二章" in (r03[0].get("reason") or "")
     assert row.stats["r03_semantic"] == "on"
 
 
@@ -305,6 +306,92 @@ def test_score_mapping_without_vector_keeps_literal(session, monkeypatch) -> Non
     messages = [i["message"] for i in row.issues if i["rule_id"] == "R03" and i["state"] == "must_fix"]
     assert any("售后保障能力" in m for m in messages)
     assert row.stats["r03_semantic"] == "off"
+
+
+def test_sealed_page_clears_r21(session, monkeypatch) -> None:
+    """第 2 页检出红章：第二章的“盖章：____”不再报未落实，统计里也能看到。"""
+
+    def _locate(docx_bytes, titles, **kwargs):
+        page_map = _fake_map(titles)
+        page_map.seal_pages = [2]
+        return page_map
+
+    monkeypatch.setattr(bidcheck.pages, "locate", _locate)
+
+    def build(doc):
+        doc.add_heading("第一章 投标函", level=1)
+        doc.add_paragraph("我方参加本项目投标。")
+        doc.add_heading("第二章 签章页", level=1)
+        doc.add_paragraph("投标人（盖章）：____")
+
+    s, created, tenders = session
+    row = bidcheck.check(s, "扫描件.docx", _docx_bytes(build))
+    created.append(row)
+    s.commit()
+
+    r21 = next(i for i in row.issues if i["rule_id"] == "R21")
+    assert r21["state"] == "pass", r21.get("message")
+    assert row.stats["sealed_sections"] == ["第二章 签章页"]
+    assert row.stats["seal_pages"] == [2]
+
+
+def test_seal_at_chapter_tail_counts(session, monkeypatch) -> None:
+    """章跨页、章在第二页末尾盖的：落在章页区间里就要算这一章的。"""
+
+    def _locate(docx_bytes, titles, **kwargs):
+        page_map = docx_pages.PageMap(
+            page_count=3, labels=[1, 3], pages=[1, 3], footer=[None, 1, 2], source="footer"
+        )
+        page_map.seal_pages = [2]
+        return page_map
+
+    monkeypatch.setattr(bidcheck.pages, "locate", _locate)
+
+    def build(doc):
+        doc.add_heading("第一章 投标函", level=1)
+        doc.add_paragraph("投标人（盖章）：____")
+        doc.add_heading("第二章 技术方案", level=1)
+        doc.add_paragraph("法定代表人（签字）：____")
+
+    s, created, tenders = session
+    row = bidcheck.check(s, "章尾盖章.docx", _docx_bytes(build))
+    created.append(row)
+    s.commit()
+
+    assert row.stats["sealed_sections"] == ["第一章 投标函"]
+    r21 = next(i for i in row.issues if i["rule_id"] == "R21")
+    assert r21["state"] == "must_fix"
+    assert "第二章" in r21["message"]
+
+
+def test_seal_on_shared_page_does_not_clear(session, monkeypatch) -> None:
+    """两章挤在同一页：章分不清是谁的，宁可报“未落实”，不能替人解围。"""
+
+    def _locate(docx_bytes, titles, **kwargs):
+        page_map = _fake_map(titles)
+        page_map.pages = [1, 1]
+        page_map.labels = [1, 1]
+        page_map.page_count = 1
+        page_map.seal_pages = [1]
+        return page_map
+
+    monkeypatch.setattr(bidcheck.pages, "locate", _locate)
+
+    def build(doc):
+        doc.add_heading("第一章 投标函", level=1)
+        doc.add_paragraph("投标人（盖章）：____")
+        doc.add_heading("第二章 承诺", level=1)
+        doc.add_paragraph("我方承诺按期履约。")
+
+    s, created, tenders = session
+    row = bidcheck.check(s, "挤在一页.docx", _docx_bytes(build))
+    created.append(row)
+    s.commit()
+
+    r21 = next(i for i in row.issues if i["rule_id"] == "R21")
+    assert r21["state"] == "must_fix"
+    assert row.stats["sealed_sections"] == []
+    assert row.stats["seal_pages"] == [1], "检出了就照实记，只是不用来抵扣"
 
 
 def test_issue_gets_bid_pages(session) -> None:

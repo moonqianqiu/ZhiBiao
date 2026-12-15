@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -130,7 +131,7 @@ def _map_scores_by_text(
     sections: list[SectionView],
     scores: list[ScoreItemView],
     extra: dict | None = None,
-) -> None:
+) -> dict[int, str]:
     """把评分项按文字落到章节上。
 
     生成链路里这张映射表是显式存的（`score_item_ids`）；体检只有一份 docx，没有映射表，
@@ -141,8 +142,10 @@ def _map_scores_by_text(
     2. 整串没命中时，把因素切成 2 字词块，命中 ≥2 块也算（“报价的唯一性” ↔ “报价…唯一”）。
 
     两档都落在字面上，改名换词就漏。所以再给一档**语义**：只在配了 `AI_API_KEY` 时启用，
-    对仍然没落上的评分项算向量相似度，过阈值才算命中。免费模型调用失败就悄悄退回两档字面，
-    结论与以前一致（`extra["r03_semantic"]` 记下这层跑没跑）。
+    对仍然没落上的评分项算向量相似度。但这一档只写进 `suspects`（可疑，不写 score_item_ids）：
+    在 S1/S2 的真实映射上 AUC 只有 0.73，0.62 阈值下召回 22/72 却误配 166/1446，
+    拿来判“有章节”等于替用户宣布一个不成立的事实。R03 会把它降成“无法核验 + 指出相似章节”。
+    免费模型调用失败就悄悄退回两档字面（`extra["r03_semantic"]` 记下这层跑没跑）。
     """
     for section in sections:
         text = squash(f"{section.title}\n{section.body}")
@@ -158,22 +161,26 @@ def _map_scores_by_text(
             if _token_hits(key, text) >= 2:
                 section.score_item_ids.append(item.id)
 
-    _map_scores_by_vector(sections, scores, extra)
+    return _suspect_scores_by_vector(sections, scores, extra)
 
 
-def _map_scores_by_vector(sections: list[SectionView], scores: list[ScoreItemView], extra: dict | None) -> None:
+def _suspect_scores_by_vector(
+    sections: list[SectionView], scores: list[ScoreItemView], extra: dict | None
+) -> dict[int, str]:
+    """语义这档只产出“疑似覆盖”的说明，绝不写 score_item_ids。"""
     mapped = {sid for s in sections for sid in s.score_item_ids}
     remaining = [item for item in scores if item.id not in mapped]
     if extra is not None:
         extra.setdefault("r03_semantic", "skip")
+    suspects: dict[int, str] = {}
     if not remaining or not sections:
-        return
+        return suspects
 
     embedder = Embedder()
     if not embedder.available:
         if extra is not None:
             extra["r03_semantic"] = "off"
-        return
+        return suspects
 
     try:
         vectors = embedder.encode(
@@ -183,21 +190,25 @@ def _map_scores_by_vector(sections: list[SectionView], scores: list[ScoreItemVie
     except EmbedUnavailable as exc:
         if extra is not None:
             extra["r03_semantic"] = f"error: {exc}"
-        return
+        return suspects
 
     section_vecs = vectors[: len(sections)]
     item_vecs = vectors[len(sections) :]
     threshold = get_settings().embed_threshold
     for item, ivec in zip(remaining, item_vecs):
-        best = max((cosine(ivec, svec) for svec in section_vecs), default=0.0)
-        if best < threshold:
+        scored = sorted(
+            ((cosine(ivec, svec), section) for section, svec in zip(sections, section_vecs)),
+            key=lambda pair: pair[0],
+            reverse=True,
+        )
+        if not scored or scored[0][0] < threshold:
             continue
-        for section, svec in zip(sections, section_vecs):
-            if cosine(ivec, svec) >= threshold:
-                section.score_item_ids.append(item.id)
+        best, section = scored[0]
+        suspects[item.id] = f"「{section.title}」语义相近（相似度 {best:.2f}）"
 
     if extra is not None:
         extra["r03_semantic"] = "on"
+    return suspects
 
 
 def _token_hits(key: str, text: str) -> int:
@@ -239,10 +250,13 @@ def check(
         price = ctx["price"] or price
 
     extra: dict = {}
-    _map_scores_by_text(sections, scores, extra)
+    suspects = _map_scores_by_text(sections, scores, extra) or {}
 
     page_map = pages.locate(data, [s.title for s in doc.sections])
     export_check = _export_check(page_map)
+    seqs = [s.seq for s in doc.sections]
+    sealed_ids = _sealed_sections(page_map, seqs)
+    sealed_titles = [s.title for s, seq in zip(doc.sections, seqs) if seq in sealed_ids]
 
     context = CheckContext(
         facts=facts,
@@ -252,6 +266,8 @@ def check(
         required_sections=required,
         price=price,
         export_check=export_check,
+        score_suspects=suspects,
+        sealed_section_ids=sealed_ids,
     )
     report = run_checks(context)
 
@@ -278,6 +294,9 @@ def check(
                 for s, page in zip(doc.sections, page_map.labels)
             ],
             "page_note": page_map.error,
+            "seal_pages": page_map.seal_pages or None,
+            "sealed_sections": sealed_titles,
+            "seal_note": page_map.seal_note,
         },
         issues=issues,
     )
@@ -301,6 +320,35 @@ def _export_check(page_map) -> dict | None:
         "at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "source": "bidcheck",
     }
+
+
+def _sealed_sections(page_map, seqs: list[int]) -> list[int]:
+    """哪个章节的页面里检出了红章。
+
+    两处讲究：
+
+    - 用 PDF 页序（`pages` 而不是 `labels`）：印章检测是在渲出的 PDF 上做的，跟页脚印的页码无关；
+    - 用**章节页区间**（本章起始页 ~ 下一章起始页前一页）而不是只看起始页：落款盖章大多在章尾。
+      区间为空（两章挤在同一页）时不认，宁可多报一条“未落实”，也不替没章的那章解围。
+    """
+    sealed = set(page_map.seal_pages or [])
+    starts = list(page_map.pages or [])
+    if not sealed or not starts:
+        return []
+
+    per_page = Counter(p for p in starts if p)
+    out: list[int] = []
+    for index, (seq, start) in enumerate(zip(seqs, starts)):
+        if not start:
+            continue
+        later = next((p for p in starts[index + 1 :] if p and p >= start), None)
+        end = (later - 1) if later else (page_map.page_count or start)
+        if end < start:
+            continue
+        # 区间里那页没挤着好几章，才认这枚章是它的（0 个起始页 = 章中间的页，正常）
+        if any(start <= page <= end and per_page.get(page, 0) <= 1 for page in sealed):
+            out.append(seq)
+    return out
 
 
 def _attach_pages(issues: list[dict], page_map, seqs: list[int]) -> None:

@@ -161,5 +161,31 @@ def test_r21_signature_placeholder() -> None:
     assert r21_signature.rule.evaluate(ctx)[0].state is State.MUST_FIX
 
 
+def test_r21_seal_on_page_clears_placeholder() -> None:
+    """扫描件回填时文字层里盖章位当然还是空的，但页面上有章，就不该报“未落实”。"""
+    ctx = _ctx(
+        sections=[SectionView(id=1, title="封面", body="投标人（盖章）：____")],
+        sealed_section_ids=[1],
+    )
+    results = r21_signature.rule.evaluate(ctx)
+    assert len(results) == 1
+    assert results[0].state is State.PASS
+    assert "印章" in results[0].message
+
+
+def test_r21_seal_only_clears_that_chapter() -> None:
+    ctx = _ctx(
+        sections=[
+            SectionView(id=1, title="封面", body="投标人（盖章）：____"),
+            SectionView(id=2, title="投标函", body="法定代表人（签字）：____"),
+        ],
+        sealed_section_ids=[1],
+    )
+    results = r21_signature.rule.evaluate(ctx)
+    assert results[0].state is State.MUST_FIX
+    assert len(results[0].locations or []) == 1, "只报没章的那一章"
+    assert "1 章页面已检出印章" in results[0].message
+
+
 def test_r23_always_unverifiable() -> None:
     assert r23_other_project.rule.evaluate(_ctx())[0].state is State.UNVERIFIABLE

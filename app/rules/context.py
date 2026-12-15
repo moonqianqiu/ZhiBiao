@@ -92,6 +92,11 @@ class CheckContext(BaseModel):
     tech_params: list[TechParamView] = Field(default_factory=list)
     export_check: dict[str, Any] | None = None
     template: dict[str, Any] | None = None
+    # 评分项 id → 一句人话（“与第 X 章相似度 0.68”）。只为体检服务：
+    # 向量只能给出“疑似覆盖”，不能当命中，R03 据此降为“无法核验”。
+    score_suspects: dict[int, str] = Field(default_factory=dict)
+    # 页面里检出红色印章的章节 id（本地像素识别，R21 用它抵消“没盖章”的误报）
+    sealed_section_ids: list[int] = Field(default_factory=list)
 
     def fact(self, key: str) -> FactView | None:
         f = self.facts.get(key)

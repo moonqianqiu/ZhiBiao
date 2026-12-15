@@ -39,3 +39,17 @@ def test_procedural_rows_not_reported() -> None:
         sections=[SectionView(id=1, title="施工组织设计", score_item_ids=[2])],
     )
     assert rule.evaluate(ctx) == []
+
+
+def test_suspect_goes_unverifiable_not_pass() -> None:
+    """语义只能说“疑似”：降成无法核验并点出相似章节，不能替用户宣布覆盖了。"""
+    ctx = CheckContext(
+        score_items=[ScoreItemView(id=1, factor="报价合理性", page=12)],
+        sections=[SectionView(id=1, title="投标分项报价表")],
+        score_suspects={1: "「投标分项报价表」语义相近（相似度 0.68）"},
+    )
+    results = rule.evaluate(ctx)
+    assert len(results) == 1
+    assert results[0].state is State.UNVERIFIABLE
+    assert "相似度 0.68" in (results[0].reason or "")
+    assert "人工" in (results[0].reason or "")

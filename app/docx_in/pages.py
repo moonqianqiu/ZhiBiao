@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pymupdf
 
+from app.docx_in import seal
 from app.export.soffice import convert_to_pdf, footer_numbers
 
 
@@ -33,6 +34,9 @@ class PageMap:
     footer: list[int | None] = field(default_factory=list)
     source: str = "index"  # footer / index
     error: str | None = None
+    # 章节起始页里检出红色印章的 PDF 页序（本地像素识别，只作证据）
+    seal_pages: list[int] = field(default_factory=list)
+    seal_note: str | None = None
 
 
 def _norm(text: str) -> str:
@@ -98,10 +102,14 @@ def locate(docx_bytes: bytes, titles: list[str], *, timeout_note: str = "") -> P
                 pages_text = [_norm(page.get_text("text", sort=True)) for page in doc]
                 toc = [tuple(x) for x in doc.get_toc(simple=True)]
             footer = footer_numbers(pdf)
+            pages = match_titles(titles, pages_text, toc)
+            # 章页顺带看有没有红章：同一份 PDF，不用再渲一次。
+            # 扫“第一个章起始页 ~ 末页”——印章大多落在章尾，只扫起始页会漏。
+            first = next((p for p in pages if p), None)
+            seal_pages, seal_note = seal.scan_pdf(pdf, range(first, page_count + 1) if first else [])
     except Exception as exc:  # noqa: BLE001 - 渲染是增强项，不能让它把体检拖挂
         return PageMap(error=f"{type(exc).__name__}: {exc}{timeout_note}")
 
-    pages = match_titles(titles, pages_text, toc)
     has_footer = any(n for n in footer)
     labels = [
         (footer[p - 1] if page_ok(p, footer) and has_footer else p) for p in pages
@@ -112,6 +120,8 @@ def locate(docx_bytes: bytes, titles: list[str], *, timeout_note: str = "") -> P
         pages=pages,
         footer=footer,
         source="footer" if has_footer else "index",
+        seal_pages=seal_pages,
+        seal_note=seal_note,
     )
 
 

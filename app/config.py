@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     ai_api_key: str = ""
     # 语义匹配：评分项 ↔ 章节（R03）。字面匹配不上时才算，阈值保守，宁可少报
     embed_model: str = "BAAI/bge-m3"
-    embed_threshold: float = 0.62
+    embed_threshold: float = 0.66
     embed_timeout_seconds: int = 30
     # OCR / 视觉：体检判印章、扫描件（PaddleOCR-VL-1.5 官方免费）
     ocr_model: str = "PaddlePaddle/PaddleOCR-VL-1.5"

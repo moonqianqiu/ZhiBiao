@@ -200,6 +200,7 @@ export default function BidCheck() {
                 {current.tender_id ? "已对照招标文件" : "未关联招标文件，部分规则因此无法判定"}
                 {pageLine(current)}
                 {semanticLine(current)}
+                {sealLine(current)}
                 {emptyTitles(current).length > 0 && (
                   <>
                     {" · "}
@@ -283,5 +284,15 @@ function semanticLine(doc: BidDoc): string {
   const v = doc.stats.r03_semantic;
   if (v === "on") return " · 评分项映射：字面 + 语义";
   if (typeof v === "string" && v.startsWith("error")) return " · 语义兜底这次没跑通，评分项仅按字面匹配";
+  return "";
+}
+
+function sealLine(doc: BidDoc): string {
+  const sections = doc.stats.sealed_sections;
+  if (Array.isArray(sections) && sections.length > 0) {
+    return ` · ${sections.length} 个章节的页面检出红色印章（本地识别，不判真伪）`;
+  }
+  const note = doc.stats.seal_note;
+  if (typeof note === "string" && note) return " · 印章识别没跑通";
   return "";
 }
