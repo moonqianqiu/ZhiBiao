@@ -49,6 +49,16 @@ initdb 失败。若报 “could not create shared memory segment: error code 131
         "集群已创建：$data"
     }
     'start' {
+        # 上次非正常退出（任务被强杀、关机）会留下 postmaster.pid，
+        # 这时 pg_ctl start 会一直等或直接报"另一个实例在跑"。进程已不在就清掉。
+        $pidFile = Join-Path $data 'postmaster.pid'
+        if (Test-Path -LiteralPath $pidFile) {
+            $stalePid = (Get-Content -LiteralPath $pidFile -TotalCount 1).Trim()
+            if ($stalePid -and -not (Get-Process -Id $stalePid -ErrorAction SilentlyContinue)) {
+                Remove-Item -LiteralPath $pidFile -Force
+                "清理残留 postmaster.pid（进程 $stalePid 已不在）"
+            }
+        }
         & (Join-Path $bin 'pg_ctl.exe') -D $data -l $log -o "-p $port" -w start
         if ($LASTEXITCODE -ne 0) { throw "启动失败，日志：$log" }
         "PostgreSQL 已启动：localhost:$port"

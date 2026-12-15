@@ -1,8 +1,9 @@
 <#
 提交前自检：ruff 静态检查 → 全量单测 → 前端类型检查与构建。
 
-放在本地而不是 GitHub Actions，是因为仓库对象格式是 SHA-256，而 Actions 的 runner
-仍是 SHA-1 客户端，checkout 会报 `mismatched algorithms: client sha1; server sha256`。
+与云端 CI（.github/workflows/ci.yml）跑的是同一套检查，区别是这里跑在本机：
+提交前几十秒就能看到结果，不用等 runner 排队。CI 因为仓库是 SHA-256 对象格式，
+不能用 actions/checkout，走 `git init --object-format=sha256` + fetch 取代码。
 
 用法：
   pwsh deploy/local/check.ps1                  # 三项全跑
