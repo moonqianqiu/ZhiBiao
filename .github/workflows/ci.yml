@@ -32,10 +32,14 @@ jobs:
       DATABASE_URL: postgresql+psycopg://zhibiao:zhibiao@localhost:5432/zhibiao
       APP_ENV: ci
     steps:
+      # SHA-256 仓库不接受「按裸 SHA 取提交」（couldn't find remote ref <64位sha>），
+      # 所以按分支取全量 ref，再由 checkout 在本地切到目标提交。
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      # 仓库是 SHA-256 对象格式，先把客户端版本打进日志：失败时一眼看出是不是 git 太老
+      # 把客户端能力打进日志：失败时一眼看出是不是 git 太老
       - name: Git capability
         run: |
           git --version
