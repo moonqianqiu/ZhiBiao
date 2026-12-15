@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -32,18 +35,20 @@ jobs:
       DATABASE_URL: postgresql+psycopg://zhibiao:zhibiao@localhost:5432/zhibiao
       APP_ENV: ci
     steps:
-      # SHA-256 仓库不接受「按裸 SHA 取提交」（couldn't find remote ref <64位sha>），
-      # 所以按分支取全量 ref，再由 checkout 在本地切到目标提交。
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      # 把客户端能力打进日志：失败时一眼看出是不是 git 太老
-      - name: Git capability
+      # 仓库是 SHA-256 对象格式，而 git 至今不支持 clone 这类仓库
+      # （actions/checkout 的两种取法分别报 mismatched algorithms / couldn't find remote ref）。
+      # 绕法：先 init 成 sha256 仓库再 fetch，客户端与服务端格式一致即可。
+      - name: Checkout (sha256)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git --version
-          git rev-parse --show-object-format
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}" || git fetch --depth=1 origin "${GITHUB_REF}"
+          git checkout --detach FETCH_HEAD
+          echo "object-format: $(git rev-parse --show-object-format)"
+          git log -1 --oneline
 
       - name: Install uv
         uses: astral-sh/setup-uv@v6
@@ -68,8 +73,15 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
+      - name: Checkout (sha256)
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_SHA}" || git fetch --depth=1 origin "${GITHUB_REF}"
+          git checkout --detach FETCH_HEAD
 
       - name: Setup Node
         uses: actions/setup-node@v4
