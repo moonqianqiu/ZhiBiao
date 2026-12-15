@@ -36,6 +36,7 @@ build/
 *.docx
 !app/docx/template.docx
 !demo/samples/*.docx
+!demo/fixtures/*.docx
 
 # 前端
 node_modules/
