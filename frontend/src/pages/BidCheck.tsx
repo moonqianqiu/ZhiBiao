@@ -1,0 +1,242 @@
+import { useEffect, useRef, useState } from "react";
+import { api, type BidDoc, type BidDocIssue, type Tender } from "../api";
+import { STATE_TEXT, fmtTime } from "../format";
+
+type Filter = "all" | "must_fix" | "unverifiable";
+
+const TONE: Record<string, string> = { pass: "ok", must_fix: "bad", unverifiable: "warn" };
+
+export default function BidCheck() {
+  const [docs, setDocs] = useState<BidDoc[]>([]);
+  const [tenders, setTenders] = useState<Tender[]>([]);
+  const [tenderId, setTenderId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [active, setActive] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  async function load() {
+    try {
+      const [list, ts] = await Promise.all([api.bidDocs(), api.list()]);
+      setDocs(list);
+      setTenders(ts);
+      setActive((prev) => prev ?? list[0]?.id ?? null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function upload(file?: File | null) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".docx")) {
+      setError("只支持 .docx");
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    try {
+      const doc = await api.uploadBidDoc(file, tenderId || undefined);
+      setDocs((prev) => [doc, ...prev]);
+      setActive(doc.id);
+      setFilter("all");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(doc: BidDoc) {
+    if (!window.confirm(`删除「${doc.filename}」这份体检记录？\n只删结论，不动你磁盘上的原文件。`)) {
+      return;
+    }
+    try {
+      await api.deleteBidDoc(doc.id);
+      setDocs((prev) => prev.filter((d) => d.id !== doc.id));
+      setActive((prev) => (prev === doc.id ? null : prev));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  const current = docs.find((d) => d.id === active) ?? null;
+  const issues = current ? filterIssues(current.issues, filter) : [];
+
+  return (
+    <div className="page">
+      <section className="hero">
+        <h1>标书体检</h1>
+        <p>
+          把已经做好的标书（.docx）传上来，用同一套 24 条规则查一遍。不关联招标文件时只查标书自己能查的项；
+          关联之后才查必备章节、评分项覆盖、资质业绩、超限价这些要对着招标文件才能判的项。
+        </p>
+      </section>
+
+      <section className="panel">
+        <div
+          className={`dropzone ${dragging ? "dragging" : ""}`}
+          onClick={() => !busy && inputRef.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            void upload(e.dataTransfer.files?.[0]);
+          }}
+        >
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".docx"
+            hidden
+            onChange={(e) => void upload(e.target.files?.[0])}
+          />
+          <strong>{busy ? "正在体检…" : "拖一份 .docx 到这里，或点击选择"}</strong>
+          <span className="muted">只在本地解析，原文不写入数据库</span>
+        </div>
+        <div className="inline-row">
+          <label>
+            对照招标文件
+            <select value={tenderId} onChange={(e) => setTenderId(e.target.value)} disabled={busy}>
+              <option value="">不关联（只查文档自身）</option>
+              {tenders.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.filename}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </section>
+
+      {error && <div className="alert bad">{error}</div>}
+
+      {docs.length === 0 ? (
+        <p className="empty">还没有体检记录。</p>
+      ) : (
+        <>
+          <section className="panel">
+            <header className="panel-head">
+              <h2>体检记录</h2>
+            </header>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>文件</th>
+                  <th className="num">章节</th>
+                  <th className="num">字数</th>
+                  <th className="num">通过</th>
+                  <th className="num">必须修</th>
+                  <th className="num">无法核验</th>
+                  <th>时间</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {docs.map((d) => (
+                  <tr
+                    key={d.id}
+                    className={`clickable${d.id === active ? " active" : ""}`}
+                    onClick={() => setActive(d.id)}
+                  >
+                    <td>
+                      {d.filename}
+                      {d.tender_id ? <span className="tag quoted">已对照</span> : null}
+                    </td>
+                    <td className="num">{d.sections}</td>
+                    <td className="num">{d.chars}</td>
+                    <td className="num ok-text">{d.stats.pass ?? 0}</td>
+                    <td className="num bad-text">{d.stats.must_fix ?? 0}</td>
+                    <td className="num warn-text">{d.stats.unverifiable ?? 0}</td>
+                    <td className="muted">{fmtTime(d.created_at)}</td>
+                    <td>
+                      <button
+                        className="ghost"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void remove(d);
+                        }}
+                      >
+                        删除
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+
+          {current && (
+            <section className="panel">
+              <header className="panel-head">
+                <h2>{current.filename}</h2>
+                <div className="segmented">
+                  {(["all", "must_fix", "unverifiable"] as Filter[]).map((f) => (
+                    <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>
+                      {f === "all" ? "全部" : STATE_TEXT[f]}
+                      <span>
+                        {f === "all"
+                          ? current.issues.length
+                          : current.issues.filter((i) => i.state === f).length}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </header>
+              <p className="muted">
+                {current.sections} 章 · {current.chars} 字 ·{" "}
+                {current.stats.by_style ? "按标题样式切章" : "按编号行切章"} ·{" "}
+                {current.tender_id ? "已对照招标文件" : "未关联招标文件，部分规则因此无法判定"}
+              </p>
+              <table className="table issues">
+                <thead>
+                  <tr>
+                    <th>规则</th>
+                    <th>结论</th>
+                    <th>说明</th>
+                    <th>怎么改</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {issues.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="empty">
+                        这一类没有条目。
+                      </td>
+                    </tr>
+                  )}
+                  {issues.map((it, i) => (
+                    <tr key={`${it.rule_id}-${i}`}>
+                      <td className="mono">{it.rule_id}</td>
+                      <td>
+                        <span className={`badge ${TONE[it.state] ?? "warn"}`}>
+                          {STATE_TEXT[it.state] ?? it.state}
+                        </span>
+                      </td>
+                      <td>{it.message}</td>
+                      <td className="muted">{it.suggestion ?? it.reason ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function filterIssues(issues: BidDocIssue[], filter: Filter): BidDocIssue[] {
+  if (filter === "all") return issues;
+  return issues.filter((i) => i.state === filter);
+}

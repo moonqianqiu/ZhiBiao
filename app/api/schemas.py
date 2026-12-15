@@ -300,3 +300,18 @@ class RegenerateOut(BaseModel):
     word_count: int
     status: str
     warnings: list[str]
+
+
+class BidDocOut(BaseModel):
+    """既有标书体检结果。issues 直接透传规则的 RuleResult。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    filename: str
+    tender_id: UUID | None
+    sections: int
+    chars: int
+    stats: dict[str, Any]
+    issues: list[dict[str, Any]]
+    created_at: datetime

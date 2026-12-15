@@ -223,3 +223,22 @@ class Asset(Base):
     filename: Mapped[str] = mapped_column(Text)
     meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+class BidDoc(Base):
+    """既有标书体检：上传一份别人做好的 docx，用同一套 24 条规则查一遍。
+
+    只存结论与统计，不存原文——原文留在用户机器上，避免把别家标书复制进库。
+    """
+
+    __tablename__ = "bid_docs"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    filename: Mapped[str] = mapped_column(Text)
+    tender_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("tenders.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    sections: Mapped[int] = mapped_column(Integer, default=0)
+    chars: Mapped[int] = mapped_column(Integer, default=0)
+    stats: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    issues: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

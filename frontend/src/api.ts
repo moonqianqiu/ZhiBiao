@@ -86,6 +86,27 @@ export interface SelfCheckReport {
   hits: Record<string, number>;
 }
 
+export interface BidDocIssue {
+  rule_id: string;
+  state: "pass" | "must_fix" | "unverifiable" | string;
+  severity: string;
+  message: string;
+  suggestion?: string | null;
+  reason?: string | null;
+  page?: number | null;
+}
+
+export interface BidDoc {
+  id: string;
+  filename: string;
+  tender_id: string | null;
+  sections: number;
+  chars: number;
+  stats: Record<string, number | boolean>;
+  issues: BidDocIssue[];
+  created_at: string;
+}
+
 export type Block =
   | { type: "text"; text: string }
   | { type: "table"; rows: string[][] };
@@ -416,6 +437,17 @@ export const api = {
     fetch(`${BASE}/tenders/${id}`, { method: "DELETE" }).then((r) =>
       json<{ deleted: boolean; purged: boolean }>(r),
     ),
+  bidDocs: () => fetch(`${BASE}/bidcheck`).then((r) => json<BidDoc[]>(r)),
+  uploadBidDoc: (file: File, tenderId?: string) => {
+    const data = new FormData();
+    data.append("file", file);
+    if (tenderId) data.append("tender_id", tenderId);
+    return fetch(`${BASE}/bidcheck`, { method: "POST", body: data }).then((r) => json<BidDoc>(r));
+  },
+  deleteBidDoc: (id: string) =>
+    fetch(`${BASE}/bidcheck/${id}`, { method: "DELETE" }).then((r) => {
+      if (!r.ok) throw new Error(`删除失败：${r.status}`);
+    }),
   recycleBin: () => fetch(`${BASE}/tenders/recycle-bin`).then((r) => json<RecycleBin>(r)),
   restoreTender: (id: string) =>
     fetch(`${BASE}/tenders/${id}/restore`, { method: "POST" }).then((r) => json<Tender>(r)),

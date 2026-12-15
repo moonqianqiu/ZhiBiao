@@ -144,6 +144,16 @@ await visit("/recycle", "回收站", async () => {
   );
 });
 
+const bidDocs = await api("/bidcheck");
+ok("体检记录接口可用", Array.isArray(bidDocs));
+await visit("/bidcheck", "标书体检", async () => {
+  ok("体检页有上传区", (await page.locator(".dropzone").count()) === 1);
+  ok(
+    "体检页有记录表或空态",
+    (await page.locator("table, .empty").count()) >= 1,
+  );
+});
+
 ok("页面无 JS 异常", pageErrors.length === 0, pageErrors.join(" | "));
 
 // ---- 可选：全链路（无人值守：跑完自清，失败也清） ----

@@ -1,0 +1,176 @@
+"""标书体检服务：真 PG，造一份 docx 看 24 条规则在“只有文档”和“对照招标文件”两种口径下的结论。"""
+
+from __future__ import annotations
+
+from io import BytesIO
+from uuid import uuid4
+
+import pytest
+from docx import Document
+
+from app.core.db import SessionLocal
+from app.core.models import BidDoc, ScoreItem, Tender, TenderFact
+from app.services import bidcheck
+
+
+def _docx_bytes(build) -> bytes:
+    doc = Document()
+    build(doc)
+    buf = BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def _bid_doc() -> bytes:
+    """一份有真问题的小标书：空章节、占位符、缺项目名称。"""
+
+    def build(doc):
+        doc.add_heading("第一章 投标函", level=1)
+        doc.add_paragraph("我方参加本项目投标，投标总价为 3000000 元（大写：叁百万元整）。")
+        doc.add_heading("第二章 技术方案", level=1)
+        doc.add_heading("第三章 服务承诺", level=1)
+        doc.add_paragraph("服务响应时间：＿＿ 小时。")
+
+    return _docx_bytes(build)
+
+
+@pytest.fixture()
+def session():
+    try:
+        s = SessionLocal()
+    except Exception as exc:  # noqa: BLE001 - 没起 PG 时跳过
+        pytest.skip(f"PostgreSQL 不可用：{exc}")
+    created: list = []
+    tenders: list = []
+    try:
+        yield s, created, tenders
+    finally:
+        s.rollback()
+        for row in reversed(created):
+            try:
+                s.delete(row)
+                s.commit()
+            except Exception:  # noqa: BLE001
+                s.rollback()
+        # 招标文件身上挂着台账/评分，先清子表再删主表，免得留下测试垃圾
+        for tender in reversed(tenders):
+            try:
+                s.query(TenderFact).filter(TenderFact.tender_id == tender.id).delete()
+                s.query(ScoreItem).filter(ScoreItem.tender_id == tender.id).delete()
+                s.query(BidDoc).filter(BidDoc.tender_id == tender.id).delete()
+                s.delete(tender)
+                s.commit()
+            except Exception:  # noqa: BLE001
+                s.rollback()
+        s.close()
+
+
+def test_unlinked_runs_all_24_rules(session) -> None:
+    s, created, tenders = session
+
+    row = bidcheck.check(s, "别人做的标书.docx", _bid_doc())
+    created.append(row)
+    s.commit()
+
+    assert row.sections == 3
+    assert row.chars > 0
+    assert len(row.issues) == 24, "24 条规则一条都不能少"
+    stats = row.stats
+    assert stats["checks"] == 24
+    assert stats["pass"] + stats["must_fix"] + stats["unverifiable"] == 24
+    assert stats["linked"] is False
+    assert stats["by_style"] is True
+
+    by_rule = {i["rule_id"]: i for i in row.issues if i["state"] != "pass"}
+    assert by_rule["R24"]["state"] == "must_fix", "＿＿ 占位符要被抓出来"
+    assert by_rule["R02"]["state"] == "must_fix", "空章节要被抓出来"
+    assert by_rule["R01"]["state"] == "unverifiable", "没对照招标文件时，必备章节无从判定"
+
+
+def test_linked_brings_tender_facts(session) -> None:
+    s, created, tenders = session
+    tender = Tender(filename=f"test_bidcheck_{uuid4().hex}.pdf", status="extracted", meta={})
+    s.add(tender)
+    s.flush()
+    tenders.append(tender)
+    s.add(
+        TenderFact(
+            tender_id=tender.id,
+            fact_key="price_cap",
+            value="3000000",
+            unit="元",
+            page=3,
+            source_quote="最高投标限价 300 万元",
+            state="ok",
+        )
+    )
+    s.add(
+        ScoreItem(
+            tender_id=tender.id,
+            seq=1,
+            factor="报价唯一性",
+            standard="只能有一个有效报价",
+            max_score=5,
+            page=9,
+        )
+    )
+    s.commit()
+
+    row = bidcheck.check(s, "别人做的标书.docx", _bid_doc(), tender.id)
+    created.append(row)
+    s.commit()
+
+    assert row.tender_id == tender.id
+    assert row.stats["linked"] is True
+    by_rule = {i["rule_id"]: i for i in row.issues}
+    # 有了限价，R15 从“无法判定”变成可判（本标书 300 万 = 限价，不超）
+    assert by_rule["R15"]["state"] == "pass"
+    # 评分项“报价唯一性”在正文里找不到 → 如实报缺
+    r03 = [i for i in row.issues if i["rule_id"] == "R03" and i["state"] == "must_fix"]
+    assert any("报价唯一性" in i["message"] for i in r03)
+
+
+def test_score_mapping_matches_by_text(session) -> None:
+    """只按字面补映射：正文里没有的评分项仍要报缺，不能全放过。"""
+
+    def build(doc):
+        doc.add_heading("第一章 商务应答", level=1)
+        doc.add_paragraph("我方承诺报价唯一，不存在两个报价。")
+
+    s, created, tenders = session
+    tender = Tender(filename=f"test_bidcheck_{uuid4().hex}.pdf", status="extracted", meta={})
+    s.add(tender)
+    s.flush()
+    tenders.append(tender)
+    s.add_all(
+        [
+            ScoreItem(tender_id=tender.id, seq=1, factor="报价唯一性", standard="", max_score=5, page=9),
+            ScoreItem(tender_id=tender.id, seq=2, factor="类似项目业绩", standard="", max_score=5, page=9),
+        ]
+    )
+    s.commit()
+
+    row = bidcheck.check(s, "体检.docx", _docx_bytes(build), tender.id)
+    created.append(row)
+    s.commit()
+
+    messages = [i["message"] for i in row.issues if i["rule_id"] == "R03" and i["state"] == "must_fix"]
+    assert not any("报价唯一性" in m for m in messages)
+    assert any("类似项目业绩" in m for m in messages)
+
+
+def test_delete_bid_doc_keeps_disk_file(session, tmp_path) -> None:
+    """删除只删库里的结论，磁盘上的原文件不动。"""
+    s, created, tenders = session
+    on_disk = tmp_path / "标书.docx"
+    on_disk.write_bytes(_bid_doc())
+
+    row = bidcheck.check(s, on_disk.name, on_disk.read_bytes())
+    s.commit()
+    doc_id = row.id
+
+    s.delete(row)
+    s.commit()
+
+    assert s.get(BidDoc, doc_id) is None
+    assert on_disk.exists(), "原文件不该被删"

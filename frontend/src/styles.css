@@ -1176,3 +1176,38 @@ button.link.danger {
 .selfcheck-head strong {
   margin-right: 8px;
 }
+
+/* ---- 标书体检 ---- */
+.inline-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.inline-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.inline-row select {
+  min-width: 260px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.table tbody tr.active td {
+  background: #eef2ff;
+}
+
+.table .clickable tbody tr,
+.table tbody tr.clickable {
+  cursor: pointer;
+}

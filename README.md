@@ -21,6 +21,7 @@
   → ⑤ check     24 条规则三态检查，有 blocker 不许导出
   → ⑥ export    docx（封面、目录页码、页眉页脚、表格还原）
   → ⑥' report   自查表 docx（三态结论、必须修、无法核验原因、待填清单）
+  → ⑦ bidcheck  标书体检：传一份别人做好的 docx，同一套规则跑一遍（可选对照招标文件）
 ```
 
 本期**不做**：扫描件 OCR、多 Agent 协商、向量库检索、条款知识图谱、多租户 RBAC、暗标脱敏、围串标识别、移动端。
@@ -33,8 +34,8 @@
 | 数据 | PostgreSQL 17.5 便携版（JSONB），端口 5433，库 `zhibiao` |
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx、LibreOffice headless 校验 |
-| 前端 | React 19 + Vite + TypeScript（七页面，无 UI 库） |
-| 测试 | pytest，191 条离线单测（任务队列、计量、版本、取消、导出历史、项目删除与回收站用真实 PG，其余不打网络） |
+| 前端 | React 19 + Vite + TypeScript（八页面，无 UI 库） |
+| 测试 | pytest，208 条离线单测（任务队列、计量、版本、取消、导出历史、项目删除与回收站用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
 
 ## 3. 目录结构
@@ -101,6 +102,9 @@ deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 | T34 | 回收站：软删只打 `deleted_at`、可恢复；彻底删除才清盘；首页删除入口 + `/recycle` 页面 | 完成 |
 | T35 | 检查报告导出：`GET /api/tenders/{id}/check/report` 把三态结论、必须修、无法核验原因、待填清单导成 docx 自查表（不进导出历史） | 完成 |
 | T36 | 检查项定位到章节：`issues.locations` 存逐处章节与线索，检查页展开「N 处位置」可跳到大纲对应章并自动展开 | 完成 |
+| T37 | 云端 CI 复通：绕开不支持 SHA-256 的 `actions/checkout`，改 `git init --object-format=sha256` + `git fetch`，后端（pytest/ruff/迁移）与前端（tsc/vite）双绿 | 完成 |
+| T38 | 读标自检：招标文件自身的矛盾单独列一份（限价、工期、截止与开标时间、项目名与编号），页面显示“几页里核到几处取值” | 完成 |
+| T39 | 既有标书体检：上传别人做好的 .docx，同一套 24 条规则跑一遍（可对照招标文件），只存结论不存原文 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -143,8 +147,8 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 31 项断言，约 30 秒；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路，39 项断言）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
-- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`。
+- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 35 项断言，约 30 秒；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路，39 项断言）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
+- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`，标书体检见 `docs/reviews/2026-12-15-T39_既有标书体检.md`。
 
 ## 7. 已知限制
 
@@ -156,6 +160,9 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 - 读标自检只查**能复算**的字段（限价、保证金、工期/质保/有效期、截止与开标时间、项目名与编号），
   不查语义矛盾（一处说否决、一处说扣分）；表格里只写数字不写单位（如“工期 218”）取不到；
   名称检查宁可漏报也不把空白表单当矛盾。页面同时显示“核到几处取值”，全 0 表示没扫到而不是文件干净。
+- 标书体检只读文本：docx 里没有页的概念，`locations`/页码一律为空，只能说到“第几章”；
+  外部标书没有目标字数，R02 只报“标题下什么都没有”的空章，不按字数卡；R03 少了映射表，
+  改为按评分因素在章节标题/正文里是否出现来估，宁可少报；签字盖章、图片章、扫描件都读不到。
 - 一次只处理一个招标文件；单章与抽取模块都可以单独重跑。
 - `runs` 记录 token 与耗时，但没有费用字段，多模型价格表未接。
 - 单章重跑、抽取分段、导出都走任务队列 + SSE；同一招标文件同时只允许一个任务；排队中的任务可以直接取消；运行中的任务可以请求停止，worker 在阶段边界（一次模型调用、一章、一次导出）生效，导出已经写完时不再响应取消、照常登记成品。

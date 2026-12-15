@@ -20,15 +20,24 @@ class EmptySectionRule:
         settings = get_settings()
         out: list[RuleResult] = []
         for sec in ctx.sections:
-            if sec.strategy != "llm" or not sec.body.strip():
+            if sec.strategy != "llm":
                 continue
             floor = max(settings.min_body_chars, int(sec.target_words * settings.min_body_ratio))
-            if len(sec.body) >= floor:
+            if len(sec.body.strip()) >= floor:
                 continue
+            if not sec.body.strip():
+                message = f"章节「{sec.title}」只有标题，没有正文"
+            elif sec.target_words:
+                message = (
+                    f"章节「{sec.title}」正文 {len(sec.body)} 字，"
+                    f"低于目标 {sec.target_words} 字的 {int(settings.min_body_ratio * 100)}%"
+                )
+            else:
+                message = f"章节「{sec.title}」正文只有 {len(sec.body.strip())} 字，不足 {floor} 字"
             out.append(
                 fix(
                     self.id,
-                    f"章节「{sec.title}」正文 {len(sec.body)} 字，低于目标 {sec.target_words} 字的 {int(settings.min_body_ratio * 100)}%",
+                    message,
                     section_id=sec.id,
                     suggestion="补充实质内容，或确认该章是否应合并到相邻章节",
                 )

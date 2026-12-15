@@ -1,5 +1,6 @@
 import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import Bidder from "./pages/Bidder";
+import BidCheck from "./pages/BidCheck";
 import Check from "./pages/Check";
 import Facts from "./pages/Facts";
 import Home from "./pages/Home";
@@ -17,6 +18,7 @@ export default function App() {
             <span>招投标文档智能处理</span>
           </Link>
           <nav>
+            <Link to="/bidcheck">标书体检</Link>
             <Link to="/bidder">投标人资料</Link>
             <Link to="/materials">素材库</Link>
             <Link to="/recycle">回收站</Link>
@@ -29,6 +31,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/bidder" element={<Bidder />} />
+            <Route path="/bidcheck" element={<BidCheck />} />
             <Route path="/materials" element={<MaterialsPage />} />
             <Route path="/recycle" element={<Recycle />} />
             <Route path="/tenders/:id" element={<Navigate to="facts" replace />} />
