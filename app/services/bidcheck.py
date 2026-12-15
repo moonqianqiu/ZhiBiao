@@ -312,6 +312,7 @@ def check(
                 for s, page in zip(doc.sections, page_map.labels)
             ],
             "page_note": page_map.error,
+            "render_cache": page_map.render_cache if not page_map.error else None,
             "seal_pages": page_map.seal_pages or None,
             "sealed_sections": sealed_titles,
             "seal_note": page_map.seal_note,

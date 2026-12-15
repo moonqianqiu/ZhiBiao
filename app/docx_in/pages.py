@@ -13,14 +13,20 @@ docx 本身没有"页"——分页由渲染器决定。所以这里借 LibreOffi
 
 from __future__ import annotations
 
+import hashlib
+import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pymupdf
 
+from app.config import get_settings
 from app.docx_in import seal
 from app.export.soffice import convert_to_pdf, footer_numbers
+
+# 缓存里最多留多少份渲染结果（按 mtime 淘汰最旧的）。一份 210 页的 PDF 约 5–10 MB。
+CACHE_LIMIT = 40
 
 
 @dataclass
@@ -37,10 +43,53 @@ class PageMap:
     # 章节起始页里检出红色印章的 PDF 页序（本地像素识别，只作证据）
     seal_pages: list[int] = field(default_factory=list)
     seal_note: str | None = None
+    # 这份 docx 是复用上次渲染（hit）还是这次现渲（miss）
+    render_cache: str = "miss"
 
 
 def _norm(text: str) -> str:
     return "".join(text.split())
+
+
+def _cache_dir() -> Path:
+    return get_settings().render_cache_dir
+
+
+def _cached_pdf(docx_bytes: bytes) -> Path:
+    digest = hashlib.sha256(docx_bytes).hexdigest()
+    return _cache_dir() / f"{digest}.pdf"
+
+
+def _prune_cache(limit: int = CACHE_LIMIT) -> None:
+    """超出上限按 mtime 删最旧的；缓存只是加速，删错最多多渲一次。"""
+    try:
+        files = sorted(_cache_dir().glob("*.pdf"), key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return
+    for old in files[: max(0, len(files) - limit)]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+
+def _render_pdf(docx_bytes: bytes, tmp: Path) -> tuple[Path, str]:
+    """拿到这份 docx 的 PDF：命中缓存就直接用，否则渲染一份并写进缓存。"""
+    cached = _cached_pdf(docx_bytes)
+    if cached.exists():
+        return cached, "hit"
+    src = tmp / "bid.docx"
+    src.write_bytes(docx_bytes)
+    pdf = convert_to_pdf(src, tmp)
+    try:
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        staging = cached.with_suffix(".pdf.tmp")
+        shutil.copyfile(pdf, staging)
+        staging.replace(cached)  # 原子替换，别让并发的读者看到半份文件
+        _prune_cache()
+    except OSError:
+        pass  # 缓存写不进去不影响这次体检
+    return pdf, "miss"
 
 
 def match_titles(
@@ -89,12 +138,15 @@ def match_titles(
 
 
 def locate(docx_bytes: bytes, titles: list[str], *, timeout_note: str = "") -> PageMap:
-    """渲染 + 定位。任何异常都收敛到 `PageMap.error`，不影响体检本身出结论。"""
+    """渲染 + 定位。任何异常都收敛到 `PageMap.error`，不影响体检本身出结论。
+
+    同一个文件（内容哈希一致）第二次跑体检查直接用上次渲的 PDF，S2 那种 210 页的
+    省 20 秒左右。缓存按内容寻址，换 LibreOffice 版本或改字体导致排版变化时要手删
+    `data/cache/render`。
+    """
     try:
         with tempfile.TemporaryDirectory(prefix="zhibiao_bidcheck_") as tmp:
-            src = Path(tmp) / "bid.docx"
-            src.write_bytes(docx_bytes)
-            pdf = convert_to_pdf(src, Path(tmp))
+            pdf, cache_state = _render_pdf(docx_bytes, Path(tmp))
             with pymupdf.open(str(pdf)) as doc:
                 page_count = doc.page_count
                 # sort=True 很关键：中文在 LO 渲出的 PDF 里会按排版块乱序吐字，
@@ -122,6 +174,7 @@ def locate(docx_bytes: bytes, titles: list[str], *, timeout_note: str = "") -> P
         source="footer" if has_footer else "index",
         seal_pages=seal_pages,
         seal_note=seal_note,
+        render_cache=cache_state,
     )
 
 

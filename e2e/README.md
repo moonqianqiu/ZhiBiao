@@ -20,6 +20,7 @@ $env:CHROME_EXE = "$env:LOCALAPPDATA\ms-playwright\chromium-1255\chrome-win64\ch
 ```powershell
 cd e2e
 node smoke.mjs                       # 只读冒烟，约 30 秒
+node smoke.mjs --bidcheck            # 体检链路：上传仿真标书 → 校验结论与渲染缓存 → 删记录
 node smoke.mjs --full                # 全链路，需 ZHIBIAO_PDF 指向一份 PDF
 $env:ZHIBIAO_BASE = "http://127.0.0.1:8010"; node smoke.mjs   # 指向别的端口
 ```
@@ -28,17 +29,34 @@ $env:ZHIBIAO_BASE = "http://127.0.0.1:8010"; node smoke.mjs   # 指向别的端�
 
 ## 覆盖范围
 
-只读模式（31 项断言）：
+只读模式（35 项断言）：
 
-- API：`/health`、项目列表、24 条检查齐全、三态统计自洽、章节非空、台账非空、导出历史接口形状、自查表接口能出真 docx（PK 魔数）；
-- 页面：首页（项目链接）、台账页（表格）、大纲页、检查页（四格统计卡、导出按钮、导出自查表入口、导出历史可展开且有删除按钮、位置清单展开后「去这一章」能跳到大纲并自动展开该章）、素材库、投标人资料、回收站（表格或空态）；
+- API：`/health`、项目列表、24 条检查齐全、三态统计自洽、章节非空、台账非空、导出历史接口形状、自查表接口能出真 docx（PK 魔数）、体检记录接口可用；
+- 页面：首页（项目链接）、台账页（表格）、大纲页、检查页（四格统计卡、导出按钮、导出自查表入口、导出历史可展开且有删除按钮、位置清单展开后「去这一章」能跳到大纲并自动展开该章）、素材库、投标人资料、回收站（表格或空态）、标书体检页（上传区 + 记录表）；
 - 全局：各页无「加载失败/请求失败」提示，无 JS 异常。
+
+`--bidcheck`（额外 17 项，跑完删记录）：
+
+- 上传 `demo/fixtures/C_图片章_投标文件.docx`：建记录、19 章、渲染出页数、页码取自页脚、三态自洽、首次渲染 `miss`；
+- 红章：`sealed_sections` 恰好 3 章，R21 的结论里写明「已检出印章」；
+- 同一份文件再传一次 → `render_cache=hit`（渲染缓存回归）；
+- 带 `tender_id` 再传一次 → `linked=true` 且 R03 给得出结论；
+- 记录可回读；三次上传的记录全部 `DELETE` 掉，再访问返回 404。
 
 `--full`（额外 8 项）：
 
 - 上传指定 PDF → 轮询任务到 `done`（最多 20 分钟）→ 24 条检查 → `can_export=true` → 自查表可导出；
 - 调 `DELETE /api/tenders/{id}?purge=true` 彻底删掉这个临时项目 → 列表里没有它了 → 回收站里也没有 → 再访问返回 404；
 - 全程 `try/finally`：中间任何一步失败（任务 failed、断言不通过）也会把项目彻底删掉。
+
+## 截图
+
+`shot-bidcheck.mjs` 重截「标书体检」页：上传一份 docx → 打开页面截图 → 删掉这条记录，演示库里不留垃圾。
+
+```powershell
+node shot-bidcheck.mjs ..\data\exports\<成品>.docx ..\demo\preview\界面_标书体检.png <tender_id>
+node shot-bidcheck.mjs ..\demo\fixtures\C_图片章_投标文件.docx ..\demo\preview\界面_标书体检_红章.png
+```
 
 ## 注意
 

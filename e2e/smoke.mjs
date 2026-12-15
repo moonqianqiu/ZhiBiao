@@ -1,13 +1,19 @@
 // 智标页面级冒烟：默认只读（不动演示数据）；--full 走上传 → 全流程 → 检查 → 删除（无人值守，跑完自清）。
+// --bidcheck 单独跑体检链路：上传 demo/fixtures 里的仿真标书 → 校验结论与渲染缓存 → 删记录。
 // 用法：
 //   node smoke.mjs                       # 只读冒烟，~30 秒
 //   node smoke.mjs --full                # 需 ZHIBIAO_PDF 指向一份 PDF，约 5–10 分钟
+//   node smoke.mjs --bidcheck            # 体检链路，~1 分钟（第二次上传验渲染缓存命中）
 //   ZHIBIAO_BASE=http://127.0.0.1:8010 node smoke.mjs
 import { chromium } from "playwright";
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const BASE = process.env.ZHIBIAO_BASE || "http://127.0.0.1:8000";
 const FULL = process.argv.includes("--full");
+const BIDCHECK = process.argv.includes("--bidcheck");
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const failures = [];
 let passed = 0;
 
@@ -155,6 +161,84 @@ await visit("/bidcheck", "标书体检", async () => {
 });
 
 ok("页面无 JS 异常", pageErrors.length === 0, pageErrors.join(" | "));
+
+// ---- 可选：体检链路（无人值守，上传仿真标书 → 校验 → 删记录） ----
+if (BIDCHECK) {
+  const sample = path.join(HERE, "..", "demo", "fixtures", "C_图片章_投标文件.docx");
+  const created = [];
+  try {
+    ok("体检样本存在", fs.existsSync(sample), sample);
+    if (fs.existsSync(sample)) {
+      const bytes = fs.readFileSync(sample);
+
+      async function upload(linked) {
+        const form = new FormData();
+        form.append("file", new Blob([bytes]), path.basename(sample));
+        if (linked) form.append("tender_id", demo.id);
+        const res = await fetch(`${BASE}/api/bidcheck`, { method: "POST", body: form });
+        const body = await res.json().catch(() => ({}));
+        if (res.status !== 201) throw new Error(`上传体检 ${res.status} ${JSON.stringify(body)}`);
+        created.push(body.id);
+        return body;
+      }
+
+      const first = await upload(false);
+      const st = first.stats ?? {};
+      ok("体检建了记录", typeof first.id === "string");
+      ok("切章数正确（19 章）", first.sections === 19, `实得 ${first.sections}`);
+      ok("渲染出页数", st.pages > 0, `pages=${st.pages} note=${st.page_note ?? ""}`);
+      ok("页码取自页脚", st.page_source === "footer", String(st.page_source));
+      ok(
+        "三态自洽",
+        (st.pass ?? 0) + (st.must_fix ?? 0) + (st.unverifiable ?? 0) === first.issues.length,
+        JSON.stringify({ pass: st.pass, must: st.must_fix, unv: st.unverifiable, n: first.issues.length }),
+      );
+      ok("首次渲染是 miss", st.render_cache === "miss", String(st.render_cache));
+      ok(
+        "红章检出 3 章",
+        Array.isArray(st.sealed_sections) && st.sealed_sections.length === 3,
+        JSON.stringify(st.sealed_sections),
+      );
+      const r21 = first.issues.find((i) => i.rule_id === "R21");
+      ok(
+        "R21 抵扣了盖章章",
+        Boolean(r21) && r21.message.includes("已检出印章"),
+        r21?.message ?? "缺少 R21",
+      );
+
+      const second = await upload(false);
+      ok(
+        "同文件第二次命中渲染缓存",
+        second.stats?.render_cache === "hit",
+        String(second.stats?.render_cache),
+      );
+
+      const linked = await upload(true);
+      ok("可对照招标文件体检", linked.stats?.linked === true);
+      const r03 = linked.issues.filter((i) => i.rule_id === "R03");
+      ok("对照后 R03 有结论", r03.length >= 1, `实得 ${r03.length}`);
+
+      const readBack = await api(`/bidcheck/${first.id}`);
+      ok("体检记录可回读", readBack.id === first.id);
+
+      for (const id of created.splice(0)) {
+        const res = await fetch(`${BASE}/api/bidcheck/${id}`, { method: "DELETE" });
+        ok(`删除体检记录 ${id.slice(0, 8)}`, res.status === 204, `实得 ${res.status}`);
+      }
+      const gone = await fetch(`${BASE}/api/bidcheck/${first.id}`);
+      ok("删除后再访问是 404", gone.status === 404, `实得 ${gone.status}`);
+    }
+  } finally {
+    for (const id of created.splice(0)) {
+      try {
+        await fetch(`${BASE}/api/bidcheck/${id}`, { method: "DELETE" });
+        console.log(`已清理未删干净的体检记录：${id}`);
+      } catch (e) {
+        console.error(`清理体检记录失败，请手工删 ${id}：${e.message}`);
+      }
+    }
+  }
+}
 
 // ---- 可选：全链路（无人值守：跑完自清，失败也清） ----
 if (FULL) {

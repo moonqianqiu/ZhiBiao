@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     upload_dir: Path = PROJECT_ROOT / "data" / "uploads"
     export_dir: Path = PROJECT_ROOT / "data" / "exports"
     template_dir: Path = PROJECT_ROOT / "data" / "templates"
+    # 体检渲染缓存：同一个 docx 只让 LibreOffice 渲一次（S2 那种 210 页的要 20 秒）
+    render_cache_dir: Path = PROJECT_ROOT / "data" / "cache" / "render"
 
     # 解析阈值
     toc_line_ratio: float = 0.3  # 目录页：带页码点的行占比
@@ -120,7 +122,13 @@ class Settings(BaseSettings):
     libreoffice_bin: str = "soffice"
 
     def ensure_dirs(self) -> None:
-        for p in (self.data_dir, self.upload_dir, self.export_dir, self.template_dir):
+        for p in (
+            self.data_dir,
+            self.upload_dir,
+            self.export_dir,
+            self.template_dir,
+            self.render_cache_dir,
+        ):
             p.mkdir(parents=True, exist_ok=True)
 
 
