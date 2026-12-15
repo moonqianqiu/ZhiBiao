@@ -1172,3 +1172,7 @@ button.link.danger {
   font-size: 12px;
   margin-top: 4px;
 }
+
+.selfcheck-head strong {
+  margin-right: 8px;
+}
