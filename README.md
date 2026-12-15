@@ -14,6 +14,7 @@
 上传招标 PDF
   → ① parse     章节树 + 每页文本 + 表格坐标
   → ② extract   六模块抽取 → 台账 / 评分项 / 否决条款 / 格式清单（带页码与原文）
+  → ②' selfcheck 读标自检：限价／工期／截止时间／项目名前后不一致的地方单独列出来
   → ③ outline   否决条款定骨架 + 评分项映射章节
   → ④ generate  逐章四分支写作（照录 / 模板 / 占位 / 模型）
   → ④' edit     页面补占位、改段落与表格，保存即重算检查
@@ -143,7 +144,7 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
 - 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 31 项断言，约 30 秒；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路，39 项断言）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
-- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`。
+- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`。
 
 ## 7. 已知限制
 
@@ -152,6 +153,9 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 - 迁移已接 Alembic（基线 `05c1389a0982`）；`initdb --drop` 只用于本地重置，改表一律新增 revision。
 - 仓库对象格式是 **SHA-256**，`git clone` 到这类仓库至今不被 git 支持（`actions/checkout` 会报 `mismatched algorithms: client sha1; server sha256` 或 `couldn't find remote ref <64位sha>`）。CI 因此不用 checkout，改为 `git init --object-format=sha256` + `git fetch` 手动取代码，见 `.github/workflows/ci.yml`；本地 `deploy/local/check.ps1` 仍然保留，用于提交前快跑。
 - `must_fix` 不等于 blocker：只有 blocker 拦导出，页面会提示还有多少条建议先修。
+- 读标自检只查**能复算**的字段（限价、保证金、工期/质保/有效期、截止与开标时间、项目名与编号），
+  不查语义矛盾（一处说否决、一处说扣分）；表格里只写数字不写单位（如“工期 218”）取不到；
+  名称检查宁可漏报也不把空白表单当矛盾。页面同时显示“核到几处取值”，全 0 表示没扫到而不是文件干净。
 - 一次只处理一个招标文件；单章与抽取模块都可以单独重跑。
 - `runs` 记录 token 与耗时，但没有费用字段，多模型价格表未接。
 - 单章重跑、抽取分段、导出都走任务队列 + SSE；同一招标文件同时只允许一个任务；排队中的任务可以直接取消；运行中的任务可以请求停止，worker 在阶段边界（一次模型调用、一章、一次导出）生效，导出已经写完时不再响应取消、照常登记成品。

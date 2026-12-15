@@ -1108,3 +1108,67 @@ button.link.danger {
     font-size: 12.5px;
   }
 }
+
+/* 读标自检：招标文件内部矛盾清单 */
+.selfcheck {
+  margin-bottom: 14px;
+}
+
+.selfcheck-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.tag.ok {
+  background: #e6f6ef;
+  color: var(--ok);
+}
+
+.tag.warn {
+  background: #fdeaea;
+  color: var(--bad);
+}
+
+.selfcheck-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.selfcheck-list > li {
+  margin-bottom: 10px;
+}
+
+.selfcheck-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.selfcheck-list ol {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.selfcheck-list ol > li {
+  margin-bottom: 4px;
+}
+
+.selfcheck-value {
+  font-weight: 600;
+}
+
+.selfcheck-quote {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.selfcheck-note {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 4px;
+}

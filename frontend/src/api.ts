@@ -66,6 +66,26 @@ export interface Reject {
   source_quote: string | null;
 }
 
+export interface SelfCheckItem {
+  page: number;
+  quote: string;
+  value: string;
+}
+
+export interface SelfCheckFinding {
+  key: string;
+  title: string;
+  kind: string;
+  items: SelfCheckItem[];
+  note: string;
+}
+
+export interface SelfCheckReport {
+  findings: SelfCheckFinding[];
+  checked_pages: number;
+  hits: Record<string, number>;
+}
+
 export type Block =
   | { type: "text"; text: string }
   | { type: "table"; rows: string[][] };
@@ -261,6 +281,8 @@ export const api = {
   list: () => fetch(`${BASE}/tenders`).then((r) => json<Tender[]>(r)),
   get: (id: string) => fetch(`${BASE}/tenders/${id}`).then((r) => json<Tender>(r)),
   facts: (id: string) => fetch(`${BASE}/tenders/${id}/facts`).then((r) => json<Fact[]>(r)),
+  selfcheck: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/selfcheck`).then((r) => json<SelfCheckReport>(r)),
   scores: (id: string) => fetch(`${BASE}/tenders/${id}/scores`).then((r) => json<Score[]>(r)),
   rejects: (id: string) => fetch(`${BASE}/tenders/${id}/rejects`).then((r) => json<Reject[]>(r)),
   sections: (id: string) => fetch(`${BASE}/tenders/${id}/sections`).then((r) => json<Section[]>(r)),

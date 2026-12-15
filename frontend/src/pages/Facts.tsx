@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { api, type Fact, type Reject, type Score } from "../api";
+import { api, type Fact, type Reject, type Score, type SelfCheckReport } from "../api";
 import TenderHeader from "../components/TenderHeader";
 import { useJob } from "../useJob";
 import { useTender } from "../useTender";
@@ -26,6 +26,7 @@ export default function Facts() {
   const [facts, setFacts] = useState<Fact[]>([]);
   const [scores, setScores] = useState<Score[]>([]);
   const [rejects, setRejects] = useState<Reject[]>([]);
+  const [sc, setSc] = useState<SelfCheckReport | null>(null);
   const [keyword, setKeyword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -35,11 +36,12 @@ export default function Facts() {
 
   const reloadData = () => {
     if (!id) return Promise.resolve();
-    return Promise.all([api.facts(id), api.scores(id), api.rejects(id)])
-      .then(([f, s, r]) => {
+    return Promise.all([api.facts(id), api.scores(id), api.rejects(id), api.selfcheck(id)])
+      .then(([f, s, r, selfcheck]) => {
         setFacts(f);
         setScores(s);
         setRejects(r);
+        setSc(selfcheck);
       })
       .catch((e) => setError((e as Error).message));
   };
@@ -128,6 +130,47 @@ export default function Facts() {
             <div className="bar" style={{ width: `${job.progress}%` }} />
           </div>
         </div>
+      )}
+
+      {sc && (
+        <section className="panel selfcheck">
+          <div className="selfcheck-head">
+            <div>
+              <strong>读标自检</strong>
+              <span className="muted">
+                　招标文件自己前后对不上的地方（{sc.checked_pages} 页里核到{" "}
+                {Object.values(sc.hits).reduce((a, b) => a + b, 0)} 处取值）
+              </span>
+            </div>
+            <span className={sc.findings.length ? "tag warn" : "tag ok"}>
+              {sc.findings.length ? `${sc.findings.length} 处矛盾` : "未见矛盾"}
+            </span>
+          </div>
+          {sc.findings.length === 0 ? (
+            <p className="empty">
+              同一字段在全文只有一种说法。这里只查金额、期限、时间、名称、编号这类能复算的东西，
+              查不出的语义矛盾（比如一处说否决、一处说扣分）不在这份清单里。
+            </p>
+          ) : (
+            <ul className="selfcheck-list">
+              {sc.findings.map((f) => (
+                <li key={f.key}>
+                  <div className="selfcheck-title">{f.title}</div>
+                  <ol>
+                    {f.items.map((it, i) => (
+                      <li key={`${f.key}-${i}`}>
+                        <span className="mono">p{it.page}</span>{" "}
+                        <span className="selfcheck-value">{it.value}</span>
+                        <div className="selfcheck-quote">{it.quote}</div>
+                      </li>
+                    ))}
+                  </ol>
+                  {f.note && <div className="selfcheck-note">{f.note}</div>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
 
       {loading ? (

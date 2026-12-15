@@ -57,8 +57,9 @@ from app.core.models import (
     Tender,
     TenderFact,
 )
-from app.services import checkreport, fill, jobs, pipeline, tenders as tender_admin, usage
+from app.services import checkreport, fill, jobs, pipeline, selfcheck, tenders as tender_admin, usage
 from app.services.placeholders import find_placeholders
+from app.selfcheck.scanner import SelfCheckResult
 
 router = APIRouter(prefix="/tenders", tags=["tenders"])
 
@@ -309,6 +310,13 @@ def list_issues(tender_id: UUID, session: Session = Depends(get_session)) -> Iss
         can_export=bool((tender.meta or {}).get("can_export")),
     )
     return IssuesOut(stats=stats, items=items)
+
+
+@router.get("/{tender_id}/selfcheck", response_model=SelfCheckResult)
+def get_selfcheck(tender_id: UUID, session: Session = Depends(get_session)) -> SelfCheckResult:
+    """读标自检：招标文件自身的矛盾清单（同一字段出现两种说法）。"""
+    _get_tender(session, tender_id)
+    return selfcheck.build(session, tender_id)
 
 
 @router.get("/{tender_id}/runs", response_model=RunsOut)
