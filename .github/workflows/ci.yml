@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: zhibiao
+          POSTGRES_PASSWORD: zhibiao
+          POSTGRES_DB: zhibiao
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zhibiao"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://zhibiao:zhibiao@localhost:5432/zhibiao
+      APP_ENV: ci
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # 仓库是 SHA-256 对象格式，先把客户端版本打进日志：失败时一眼看出是不是 git 太老
+      - name: Git capability
+        run: |
+          git --version
+          git rev-parse --show-object-format
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Migrate
+        run: uv run python -m app.cli migrate
+
+      - name: Lint
+        run: uv run --with ruff ruff check app tests --select F401,F841,E711,F811,F821,F823,B006,B904,B007
+
+      - name: Test
+        run: uv run pytest -q
+
+  frontend:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        run: npm run build
