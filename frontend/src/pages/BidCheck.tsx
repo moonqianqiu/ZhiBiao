@@ -49,6 +49,7 @@ export default function BidCheck() {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      if (inputRef.current) inputRef.current.value = "";
     }
   }
 
@@ -58,8 +59,9 @@ export default function BidCheck() {
     }
     try {
       await api.deleteBidDoc(doc.id);
-      setDocs((prev) => prev.filter((d) => d.id !== doc.id));
-      setActive((prev) => (prev === doc.id ? null : prev));
+      const rest = docs.filter((d) => d.id !== doc.id);
+      setDocs(rest);
+      setActive((prev) => (prev === doc.id ? (rest[0]?.id ?? null) : prev));
     } catch (e) {
       setError((e as Error).message);
     }
