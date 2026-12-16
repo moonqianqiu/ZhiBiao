@@ -15,7 +15,10 @@ def test_pass_when_all_items_mapped() -> None:
 
 def test_must_fix_lists_unmapped_factor() -> None:
     ctx = CheckContext(
-        score_items=[ScoreItemView(id=1, factor="施工方案"), ScoreItemView(id=2, factor="业绩", page=55)],
+        score_items=[
+            ScoreItemView(id=1, factor="施工方案", max_score=18),
+            ScoreItemView(id=2, factor="业绩", max_score=5, page=55),
+        ],
         sections=[SectionView(id=1, title="施工方案", score_item_ids=[1])],
     )
     results = rule.evaluate(ctx)
@@ -23,6 +26,36 @@ def test_must_fix_lists_unmapped_factor() -> None:
     assert results[0].state is State.MUST_FIX
     assert "业绩" in results[0].message
     assert results[0].page == 55
+
+
+def test_unscored_item_goes_unverifiable_not_must_fix() -> None:
+    """没抽到分值的条目多半是否决条款/评审规则，不能判“缺章节”，要降成无法核验。"""
+    ctx = CheckContext(
+        score_items=[
+            ScoreItemView(id=1, factor="施工方案", max_score=18),
+            ScoreItemView(id=2, factor="报价唯一性", page=9),
+        ],
+        sections=[SectionView(id=1, title="施工方案", score_item_ids=[1])],
+    )
+    results = rule.evaluate(ctx)
+    assert len(results) == 1
+    assert results[0].state is State.UNVERIFIABLE
+    assert "报价唯一性" in results[0].reason
+    assert "分值" in results[0].reason
+    assert "否决条款" in results[0].reason
+
+
+def test_unscored_item_not_passed_even_with_suspect() -> None:
+    """无分值优先按“没抽到分值”处理；即便有疑似章节也不替人宣布通过。"""
+    ctx = CheckContext(
+        score_items=[ScoreItemView(id=1, factor="报价的修正（如有）", page=12)],
+        sections=[SectionView(id=1, title="投标分项报价表")],
+        score_suspects={1: "「投标分项报价表」语义相近（相似度 0.70）"},
+    )
+    results = rule.evaluate(ctx)
+    assert len(results) == 1
+    assert results[0].state is State.UNVERIFIABLE
+    assert "分值" in results[0].reason
 
 
 def test_unverifiable_without_score_items() -> None:
@@ -44,7 +77,7 @@ def test_procedural_rows_not_reported() -> None:
 def test_suspect_goes_unverifiable_not_pass() -> None:
     """语义只能说“疑似”：降成无法核验并点出相似章节，不能替用户宣布覆盖了。"""
     ctx = CheckContext(
-        score_items=[ScoreItemView(id=1, factor="报价合理性", page=12)],
+        score_items=[ScoreItemView(id=1, factor="报价合理性", max_score=5, page=12)],
         sections=[SectionView(id=1, title="投标分项报价表")],
         score_suspects={1: "「投标分项报价表」语义相近（相似度 0.68）"},
     )

@@ -35,7 +35,7 @@
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx、LibreOffice headless 校验 |
 | 前端 | React 19 + Vite + TypeScript（八页面，无 UI 库） |
-| 测试 | pytest，244 条离线单测（任务队列、计量、版本、取消、导出历史、项目删除与回收站用真实 PG，其余不打网络） |
+| 测试 | pytest，246 条离线单测（任务队列、计量、版本、取消、导出历史、项目删除与回收站用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
 
 ## 3. 目录结构
@@ -60,7 +60,7 @@ tests/               单测（parsing / extraction / rules / outline / generatio
 eval/                离线评测脚本与报告（run_eval.py、reports/）
 demo/                成品 docx、自查表、预览 PDF/PNG、界面截图
 samples/             2 份真实招标文件
-e2e/                 页面级冒烟（Playwright：只读 35 项 / --bidcheck 体检链路 52 项 / --full 全链路 39 项）
+e2e/                 页面级冒烟（Playwright：只读 35 项 / --bidcheck 体检链路 54 项 / --full 全链路 39 项）
 docs/                范围、模块设计、决策记录、阶段验收
 deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 ```
@@ -110,6 +110,7 @@ deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 | T42 | 语义匹配的数据出境加双闸门：部署开关 `AI_ALLOW_TEXT_EGRESS` + 每次上传显式勾选（默认不勾），页面按 `capabilities` 决定显不显示 | 完成 |
 | T43 | 三份仿真标书压测：无样式件切章从 19 章炸到 46 章，改成“有第X章就只按它切”；R24 不再把签字盖章下划线当占位符，R23 跳过业绩章 | 完成 |
 | T44 | 体检链路进无人值守冒烟（`--bidcheck` 17 项，跑完删记录）；LibreOffice 渲染按内容哈希缓存，S1 体检 17.8s → 0.6s | 完成 |
+| T45 | R03 按分值过滤：没抽到分值的评分项（多半是否决条款/评审规则）不再判“缺章节”，降为“无法核验”并写明原因；S1 三态 17/5/4 → 17/2/7，零漏报 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -157,8 +158,8 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 35 项断言，约 30 秒；`--bidcheck` 另加 17 项体检链路断言，上传仿真标书 → 校验红章与渲染缓存 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路，39 项断言）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
-- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`，标书体检见 `docs/reviews/2026-12-15-T39_既有标书体检.md`，数据出境双闸门见 `docs/reviews/2026-12-15-T42_数据出境双闸门.md`，第三方能力配置化见 `docs/reviews/2026-12-15-T40_第三方能力配置化.md`，印章检测与语义降级见 `docs/reviews/2026-12-15-T41_印章检测与语义降级.md`，仿真标书压测见 `docs/reviews/2026-12-15-T43_仿真标书压测.md`，体检链路冒烟与渲染缓存见 `docs/reviews/2026-12-15-T44_体检链路冒烟与渲染缓存.md`。
+- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 35 项断言，约 30 秒；`--bidcheck` 另加 19 项体检链路断言，上传仿真标书 → 校验红章、渲染缓存与 R03 无分值过滤 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路，39 项断言）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
+- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`，标书体检见 `docs/reviews/2026-12-15-T39_既有标书体检.md`，数据出境双闸门见 `docs/reviews/2026-12-15-T42_数据出境双闸门.md`，第三方能力配置化见 `docs/reviews/2026-12-15-T40_第三方能力配置化.md`，印章检测与语义降级见 `docs/reviews/2026-12-15-T41_印章检测与语义降级.md`，仿真标书压测见 `docs/reviews/2026-12-15-T43_仿真标书压测.md`，体检链路冒烟与渲染缓存见 `docs/reviews/2026-12-15-T44_体检链路冒烟与渲染缓存.md`，R03 按分值过滤见 `docs/reviews/2026-12-16-T45_R03按分值过滤.md`。
 
 ## 7. 已知限制
 
@@ -178,6 +179,9 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 - 标书体检不按字数卡：外部标书没有目标字数，格式章、容器章本来就短；“只有标题没有正文”的章不判缺陷
   （容器章和漏写从文本上分不出来），只在页头提示“其中 N 章只有标题”，由人判断；
   R03 少了映射表，改为按评分因素字面估（整串命中，或 2 字词块命中 ≥2），宁可少报；
+  没抽到分值的条目（`max_score` 为空）不判“缺章节”，降为无法核验并写明“可能是否决条款或评审规则而非评分项”——
+  评标办法里的报价唯一性、公平竞争、附加条件这类本来就不需要写章节应答，S1 成品曾因此假报 3 条、仿真标书对照 S1 假报 9 条；
+  有分值却找不到章节的照旧判必须修（零点不漏），S1 三态因此从 17/5/4 变为 17/2/7（必须修只剩 R21、R24）；
   配了 `AI_API_KEY` 时，字面没落上的评分项再按 `bge-m3` 向量比一遍，但语义只给“疑似”——
   该条降为无法核验并点出相似章节，不判通过（真实标注上 AUC 只有 0.73，0.62 阈值下误配 7%）；
   印章用本地像素识别（红章、章页区间、两章挤一页不抵扣），只作证据不判真伪；黑白扫描、蓝色章会漏。

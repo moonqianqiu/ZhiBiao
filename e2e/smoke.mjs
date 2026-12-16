@@ -6,6 +6,7 @@
 //   node smoke.mjs --bidcheck            # 体检链路，~1 分钟（第二次上传验渲染缓存命中）
 //   ZHIBIAO_BASE=http://127.0.0.1:8010 node smoke.mjs
 import { chromium } from "playwright";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -170,6 +171,13 @@ if (BIDCHECK) {
     ok("体检样本存在", fs.existsSync(sample), sample);
     if (fs.existsSync(sample)) {
       const bytes = fs.readFileSync(sample);
+      // 渲染缓存落在仓库 data/cache/render/<sha256>.pdf；先删掉这份样本的缓存，
+      // 否则手工跑过体检后再跑冒烟，“首次上传应为 miss”会失败
+      const cached = path.join(
+        HERE, "..", "data", "cache", "render",
+        `${createHash("sha256").update(bytes).digest("hex")}.pdf`,
+      );
+      fs.rmSync(cached, { force: true });
 
       async function upload(linked) {
         const form = new FormData();
@@ -217,6 +225,16 @@ if (BIDCHECK) {
       ok("可对照招标文件体检", linked.stats?.linked === true);
       const r03 = linked.issues.filter((i) => i.rule_id === "R03");
       ok("对照后 R03 有结论", r03.length >= 1, `实得 ${r03.length}`);
+      ok(
+        "没抽到分值的评分项不判必须修",
+        !r03.some((i) => i.state === "must_fix" && String(i.message).includes("报价唯一性")),
+        r03.filter((i) => i.state === "must_fix").map((i) => i.message).join("；"),
+      );
+      ok(
+        "无分值项降为无法核验并写明原因",
+        r03.some((i) => i.state === "unverifiable" && String(i.reason ?? "").includes("没抽到该项分值")),
+        r03.filter((i) => i.state === "unverifiable").map((i) => i.reason).join("；"),
+      );
 
       const readBack = await api(`/bidcheck/${first.id}`);
       ok("体检记录可回读", readBack.id === first.id);
