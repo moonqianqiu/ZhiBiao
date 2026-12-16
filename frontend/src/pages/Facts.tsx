@@ -19,6 +19,12 @@ const FACT_STATE: Record<string, string> = {
   missing: "未找到",
 };
 
+const SCORE_KIND: Record<string, string> = {
+  score: "评分",
+  veto: "否决",
+  rule: "规则",
+};
+
 export default function Facts() {
   const { id } = useParams();
   const { tender, reload } = useTender(id);
@@ -98,7 +104,7 @@ export default function Facts() {
             事实台账 <span>{facts.length}</span>
           </button>
           <button className={tab === "scores" ? "on" : ""} onClick={() => setTab("scores")}>
-            评分清单 <span>{scores.length}</span>
+            评审因素 <span>{scores.length}</span>
           </button>
           <button className={tab === "rejects" ? "on" : ""} onClick={() => setTab("rejects")}>
             否决清单 <span>{rejects.length}</span>
@@ -218,7 +224,8 @@ export default function Facts() {
                   <th className="num" style={{ width: 50 }}>
                     #
                   </th>
-                  <th style={{ width: 220 }}>评分因素</th>
+                  <th style={{ width: 64 }}>类型</th>
+                  <th style={{ width: 220 }}>评审因素</th>
                   <th>评审标准</th>
                   <th className="num" style={{ width: 70 }}>
                     分值
@@ -234,6 +241,11 @@ export default function Facts() {
                   .map((s) => (
                     <tr key={s.seq}>
                       <td className="num muted">{s.seq}</td>
+                      <td>
+                        <span className={`badge ${s.kind === "score" ? "info" : "muted"}`}>
+                          {SCORE_KIND[s.kind] ?? s.kind}
+                        </span>
+                      </td>
                       <td>{s.factor}</td>
                       <td className="pre">{s.standard}</td>
                       <td className="num">{s.max_score ?? "—"}</td>

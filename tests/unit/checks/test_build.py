@@ -69,3 +69,12 @@ def test_context_handles_missing_generation_body() -> None:
     ctx = build_context(_extract(), _outline(), {"sections": []})
     assert ctx.sections[0].body == ""
     assert ctx.sections[0].word_count == 0
+
+
+def test_context_passes_score_kind_and_defaults_to_score() -> None:
+    extract = _extract()
+    extract["scores"].append(
+        {"seq": 2, "kind": "veto", "factor": "形式评审", "standard": "", "max_score": None, "page": 40}
+    )
+    ctx = build_context(extract, _outline(), _gen())
+    assert [s.kind for s in ctx.score_items] == ["score", "veto"]

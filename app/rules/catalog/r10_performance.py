@@ -21,7 +21,7 @@ class PerformanceShortRule:
     severity = "major"
 
     def evaluate(self, ctx: CheckContext) -> list[RuleResult]:
-        text = "\n".join(f"{s.factor} {s.standard}" for s in ctx.score_items)
+        text = "\n".join(f"{s.factor} {s.standard}" for s in ctx.score_items if s.kind == "score")
         text += "\n" + (ctx.fact_value("qualification_summary") or "")
         required = None
         for pattern in (REQ, REQ2):

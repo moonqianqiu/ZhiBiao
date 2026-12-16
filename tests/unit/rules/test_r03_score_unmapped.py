@@ -58,6 +58,30 @@ def test_unscored_item_not_passed_even_with_suspect() -> None:
     assert "分值" in results[0].reason
 
 
+def test_veto_and_rule_kinds_are_skipped() -> None:
+    """抽取已分类：否决条款、评标程序说明不参与 R03，既不算缺章节也不算无法核验。"""
+    ctx = CheckContext(
+        score_items=[
+            ScoreItemView(id=1, factor="施工组织设计", max_score=20),
+            ScoreItemView(id=2, factor="报价唯一性", kind="veto", page=9),
+            ScoreItemView(id=3, factor="评标程序", kind="rule", page=9),
+        ],
+        sections=[SectionView(id=1, title="施工组织设计", score_item_ids=[1])],
+    )
+    assert rule.evaluate(ctx) == []
+
+
+def test_only_veto_items_is_unverifiable() -> None:
+    """整张表只有否决条款/程序说明时，不能算 R03 通过，如实说没抽到评分项。"""
+    ctx = CheckContext(
+        score_items=[ScoreItemView(id=1, factor="形式评审", kind="veto")],
+        sections=[SectionView(id=1, title="投标函")],
+    )
+    results = rule.evaluate(ctx)
+    assert results[0].state is State.UNVERIFIABLE
+    assert "未抽到评分项" in results[0].reason
+
+
 def test_unverifiable_without_score_items() -> None:
     results = rule.evaluate(CheckContext(sections=[SectionView(id=1, title="投标函")]))
     assert results[0].state is State.UNVERIFIABLE

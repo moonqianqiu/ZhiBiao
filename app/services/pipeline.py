@@ -175,6 +175,7 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
         [
             ScoreItemBrief(
                 id=int(s.get("seq") or i + 1),
+                kind=s.get("kind") or "score",
                 factor=s["factor"],
                 standard=s.get("standard") or "",
                 max_score=float(s["max_score"]) if s.get("max_score") is not None else None,
@@ -761,6 +762,7 @@ def rerun_extract(
         merged["scores"] = [
             {
                 "seq": row.seq,
+                "kind": row.kind or "score",
                 "factor": row.factor,
                 "standard": row.standard,
                 "max_score": float(row.max_score) if row.max_score is not None else None,

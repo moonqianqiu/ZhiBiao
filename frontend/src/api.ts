@@ -52,6 +52,7 @@ export interface Fact {
 
 export interface Score {
   seq: number;
+  kind: "score" | "veto" | "rule";
   factor: string;
   standard: string;
   max_score: number | null;

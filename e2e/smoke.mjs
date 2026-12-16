@@ -226,14 +226,14 @@ if (BIDCHECK) {
       const r03 = linked.issues.filter((i) => i.rule_id === "R03");
       ok("对照后 R03 有结论", r03.length >= 1, `实得 ${r03.length}`);
       ok(
-        "没抽到分值的评分项不判必须修",
-        !r03.some((i) => i.state === "must_fix" && String(i.message).includes("报价唯一性")),
-        r03.filter((i) => i.state === "must_fix").map((i) => i.message).join("；"),
+        "否决条款不再进 R03（报价唯一性）",
+        !r03.some((i) => String(i.message).includes("报价唯一性")),
+        r03.map((i) => `${i.state}:${i.message}`).join("；"),
       );
       ok(
-        "无分值项降为无法核验并写明原因",
-        r03.some((i) => i.state === "unverifiable" && String(i.reason ?? "").includes("没抽到该项分值")),
-        r03.filter((i) => i.state === "unverifiable").map((i) => i.reason).join("；"),
+        "有分值却未覆盖的评分项仍判必须修",
+        r03.some((i) => i.state === "must_fix" && String(i.message).includes("产品选型")),
+        r03.filter((i) => i.state === "must_fix").map((i) => i.message).join("；"),
       );
 
       const readBack = await api(`/bidcheck/${first.id}`);

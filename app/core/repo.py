@@ -102,6 +102,7 @@ def store_extraction(session: Session, tender_id: UUID, extraction: dict[str, An
             ScoreItem(
                 tender_id=tender_id,
                 seq=s.get("seq") or i,
+                kind=s.get("kind") or "score",
                 factor=s["factor"],
                 standard=s.get("standard") or "",
                 max_score=s.get("max_score"),

@@ -58,6 +58,26 @@ def test_scores_without_verifiable_quote_are_dropped():
     r = extract_all(_parsed(), FakeLLM(payload), CFG, modules=("scoring",))
     assert [s.factor for s in r.scores] == ["施工组织设计"]
     assert r.scores[0].seq == 1
+    # 老 prompt 没给 kind：默认按评分项处理（R03 还会用“有没有分值”兜底）
+    assert r.scores[0].kind == "score"
+
+
+def test_score_kind_is_parsed_and_invalid_falls_back_to_score():
+    payload = {
+        "scores": [
+            {"kind": "score", "factor": "施工组织设计", "standard": "20 分", "max_score": 20, "page": 3,
+             "source_quote": "施工组织设计 20 分"},
+            {"kind": "veto", "factor": "形式评审", "standard": "通过/不通过", "max_score": None, "page": 3,
+             "source_quote": "评标办法前附表"},
+            {"kind": "rule", "factor": "评标程序", "standard": "", "max_score": None, "page": 3,
+             "source_quote": "评标办法前附表"},
+            {"kind": "unknown-kind", "factor": "怪东西", "standard": "", "max_score": None, "page": 3,
+             "source_quote": "评标办法前附表"},
+        ]
+    }
+    r = extract_all(_parsed(), FakeLLM(payload), CFG, modules=("scoring",))
+    by_factor = {s.factor: s.kind for s in r.scores}
+    assert by_factor == {"施工组织设计": "score", "形式评审": "veto", "评标程序": "rule", "怪东西": "score"}
 
 
 def test_rejects_are_deduped():

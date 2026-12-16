@@ -79,6 +79,7 @@ class ScoreOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     seq: int
+    kind: str = "score"
     factor: str
     standard: str
     max_score: float | None

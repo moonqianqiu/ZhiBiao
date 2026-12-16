@@ -63,6 +63,7 @@ def build_context(
         ScoreItemView(
             id=s.get("seq", i + 1),
             seq=s.get("seq", i + 1),
+            kind=s.get("kind") or "score",
             factor=s["factor"],
             standard=s.get("standard", ""),
             max_score=s.get("max_score"),

@@ -46,6 +46,7 @@ class SectionView(BaseModel):
 class ScoreItemView(BaseModel):
     id: int
     seq: int = 0
+    kind: str = "score"  # score | veto | rule；老数据/未分类一律 score，靠 max_score 兜底
     factor: str
     standard: str = ""
     max_score: Decimal | None = None

@@ -96,6 +96,7 @@ class ScoreItem(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     tender_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("tenders.id"), index=True)
     seq: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(Text, default="score", server_default="score")  # score | veto | rule
     factor: Mapped[str] = mapped_column(Text)
     standard: Mapped[str] = mapped_column(Text, default="")
     max_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 2), nullable=True)

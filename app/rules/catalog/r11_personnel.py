@@ -20,7 +20,7 @@ class PersonnelCertificateRule:
     severity = "major"
 
     def evaluate(self, ctx: CheckContext) -> list[RuleResult]:
-        req_text = "\n".join(s.factor + " " + s.standard for s in ctx.score_items)
+        req_text = "\n".join(s.factor + " " + s.standard for s in ctx.score_items if s.kind == "score")
         req_text += "\n" + "\n".join(ctx.required_sections)
         needs_personnel = any(k in req_text for k in ("项目经理", "技术负责人", "建造师", "人员"))
         if not needs_personnel:

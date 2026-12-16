@@ -82,6 +82,7 @@ def _tender_context(session: Session, tender_id: UUID) -> dict:
         ScoreItemView(
             id=s.id,
             seq=s.seq,
+            kind=s.kind or "score",
             factor=s.factor,
             standard=s.standard or "",
             max_score=s.max_score,
@@ -154,6 +155,8 @@ def _map_scores_by_text(
         if not text:
             continue
         for item in scores:
+            if item.kind != "score":
+                continue
             key = squash(item.factor)
             if len(key) < 3:
                 continue
@@ -179,7 +182,7 @@ def _suspect_scores_by_vector(
     与本次上传时的显式勾选。少一道就只跑字面，`extra["r03_semantic"]` 记下原因。
     """
     mapped = {sid for s in sections for sid in s.score_item_ids}
-    remaining = [item for item in scores if item.id not in mapped]
+    remaining = [item for item in scores if item.id not in mapped and item.kind == "score"]
     if extra is not None:
         extra.setdefault("r03_semantic", "skip")
     suspects: dict[int, str] = {}

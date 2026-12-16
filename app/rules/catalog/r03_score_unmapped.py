@@ -2,15 +2,17 @@
 
 只看映射关系（score_item_ids），不看正文好坏——正文质量归 R02 和生成阶段管。
 
+抽取阶段已经给评标办法里的每一行打了 `kind`（评分 / 否决 / 规则）：
+只有 `score`（按分值打分的评分项）才需要章节去应答；`veto`（形式/资格/响应性评审、
+否决投标条款）和 `rule`（评标程序、汇总公式）不报缺章节，也不算无法核验。
+老数据没有 `kind` 时一律按 `score` 处理，于是还会落到下面“没抽到分值”的兜底。
+
 体检场景没有映射表，只有“按文字估”的近似映射；向量语义那档只输出**疑似**
 （`ctx.score_suspects`）。疑似不写 pass：向量在真实标注上的 AUC 只有 0.73，
 拿来判“有章节”等于替用户宣布一个不成立的事实，所以降成“无法核验 + 指出相似章节”。
 
-没抽到分值的条目（`max_score is None`）也不报缺章节：招标文件的评标办法里，
-“报价唯一性”“公平竞争”“附加条件”“其他无效情形”这类是废标/否决条款，
-本来就不需要写章节去应答；抽取时它们常和评分项混在一起，而且大多没有分值。
-拿“没写章节”去报它们：仿真标书对照 S1 一次就假报 9 条，S1 自家成品也假报 3 条。
-所以这类降成无法核验并写明原因，让人工看一眼它到底是不是评分项。
+`kind=score` 却没抽到分值的条目（模型分类对、数字没抽到）仍降成无法核验并写明原因，
+不判缺章节：可能是抽取漏了分值，也可能它本该是 veto/rule，留给人看。
 """
 
 from __future__ import annotations
@@ -29,6 +31,9 @@ class ScoreItemUnmappedRule:
     def evaluate(self, ctx: CheckContext) -> list[RuleResult]:
         if not ctx.score_items:
             return [unknown(self.id, "招标文件未抽到评分项")]
+        scored = [i for i in ctx.score_items if i.kind == "score"]
+        if not scored:
+            return [unknown(self.id, "招标文件未抽到评分项（评审因素只有否决条款或程序说明）")]
         if not ctx.sections:
             return [unknown(self.id, "标书尚未生成任何章节")]
 
@@ -38,17 +43,16 @@ class ScoreItemUnmappedRule:
 
         out: list[RuleResult] = []
         limit = get_settings().check_max_issues_per_rule
-        for item in ctx.score_items:
+        for item in scored:
             if item.id in mapped or not is_respondable(item.factor, item.standard):
                 continue
             if item.max_score is None:
-                # 没抽到分值：可能是否决条款/评审规则，也可能是抽取漏了分值。
-                # 不判“缺章节”（会大面积假报），也不当成通过——留给人工定夺。
+                # 模型标成评分项但没抽到分值：不判“缺章节”，也不当成通过——留给人工定夺。
                 out.append(
                     unknown(
                         self.id,
-                        f"「{item.factor}」没抽到该项分值，可能是否决条款或评审规则而非评分项，"
-                        "无法核验是否需要在标书里应答",
+                        f"评分项「{item.factor}」没抽到该项分值，无法确认分值，"
+                        "可能是否决条款或评审规则，请人工核对",
                     )
                 )
                 continue

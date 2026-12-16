@@ -25,7 +25,7 @@ export default function TenderHeader({ tender, active }: { tender: Tender | null
       </div>
       {tender && (
         <p className="meta">
-          {tender.page_count} 页 · 台账 {tender.counts.facts} 条 · 评分项 {tender.counts.scores} 个 ·
+          {tender.page_count} 页 · 台账 {tender.counts.facts} 条 · 评审因素 {tender.counts.scores} 条 ·
           否决 {tender.counts.rejects} 条 · 正文 {tender.counts.words.toLocaleString()} 字
         </p>
       )}

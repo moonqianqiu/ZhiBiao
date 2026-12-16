@@ -246,6 +246,7 @@ def cmd_outline(args: argparse.Namespace) -> int:
     scores = [
         ScoreItemBrief(
             id=s.get("seq", i + 1),
+            kind=s.get("kind") or "score",
             factor=s["factor"],
             standard=s.get("standard", ""),
             max_score=float(s["max_score"]) if s.get("max_score") is not None else None,

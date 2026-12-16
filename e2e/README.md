@@ -41,7 +41,7 @@ $env:ZHIBIAO_BASE = "http://127.0.0.1:8010"; node smoke.mjs   # 指向别的端�
 - 上传 `demo/fixtures/C_图片章_投标文件.docx`：建记录、19 章、渲染出页数、页码取自页脚、三态自洽、首次渲染 `miss`；
 - 红章：`sealed_sections` 恰好 3 章，R21 的结论里写明「已检出印章」；
 - 同一份文件再传一次 → `render_cache=hit`（渲染缓存回归）；
-- 带 `tender_id` 再传一次 → `linked=true` 且 R03 给出结论；没抽到分值的「报价唯一性」不再判必须修，而是无法核验并写明“没抽到该项分值”；
+- 带 `tender_id` 再传一次 → `linked=true` 且 R03 给出结论；否决条款不再进 R03（「报价唯一性」不出现在必须修/无法核验里），有分值却没写章节的评分项仍判必须修（「产品选型与应急预案」）；
 - 记录可回读；三次上传的记录全部 `DELETE` 掉，再访问返回 404。
 
 `--full`（额外 8 项）：
@@ -59,8 +59,14 @@ node shot-bidcheck.mjs ..\data\exports\<成品>.docx ..\demo\preview\界面_标�
 node shot-bidcheck.mjs ..\demo\fixtures\C_图片章_投标文件.docx ..\demo\preview\界面_标书体检_红章.png
 ```
 
+`shot-ledger.mjs` 重截「读标台账」页与「评审因素类型」Tab：等页面表格渲染完再截，不影响数据。
+
+```powershell
+node shot-ledger.mjs <tender_id> ..\demo\preview\界面_读标台账.png ..\demo\preview\界面_评审因素类型.png
+```
+
 ## 注意
 
 - `--full` 跑完不留项目、不进回收站，可以反复跑。页面上的「删除」是软删进回收站（T34），这里直接用 `purge=true` 绕过回收站，避免残留。
-- 只读模式挑的项目是"页数最多的第一个"，所以演示库有 S1/S2 时测的是 210 页那份；换库后自动选中唯一的项目。
+- 只读模式挑的是列表里第一个有页数的项目（演示库按接口顺序 S1 在前，即 72 页那份）；换库后自动选中唯一的项目。
 - 若 `--full` 因网络断开等极端情况没删干净，日志会打印 `清理失败，请手工删 <id>`，手工调一次 `DELETE /api/tenders/<id>?purge=true` 即可。

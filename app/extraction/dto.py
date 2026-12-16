@@ -44,6 +44,11 @@ FACT_KEYS: tuple[str, ...] = (
 
 FactState = Literal["ok", "unverifiable"]
 
+# 评标办法里的三种行：按分值打分的评分项 / 通过不通过的否决条款 / 评标程序说明。
+# 老数据没有这个字段，一律当 "score"（R03 会再用“有没有分值”兜底）。
+ScoreKind = Literal["score", "veto", "rule"]
+SCORE_KINDS: tuple[str, ...] = ("score", "veto", "rule")
+
 
 class FactItem(BaseModel):
     fact_key: FactKey
@@ -56,6 +61,7 @@ class FactItem(BaseModel):
 
 class ScoreItemDTO(BaseModel):
     seq: int = 0
+    kind: ScoreKind = "score"
     factor: str
     standard: str = ""
     max_score: float | None = None

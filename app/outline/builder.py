@@ -32,6 +32,7 @@ from app.rules.scoring import is_respondable
 
 class ScoreItemBrief(BaseModel):
     id: int
+    kind: str = "score"  # score | veto | rule；只有评分项才生成应答章节
     factor: str
     standard: str = ""
     max_score: float | None = None
@@ -78,7 +79,9 @@ def _words(strategy: str, cfg: Settings) -> int:
 
 
 def _respondable(item: ScoreItemBrief) -> bool:
-    return is_respondable(item.factor, item.standard)
+    # 抽取阶段已按 kind 分好类：否决条款、评标程序说明都不需要写章节应答。
+    # NOT_RESPONDABLE 词表留着做第二道防线（老数据没有 kind 时仍靠它挡程序行）。
+    return item.kind == "score" and is_respondable(item.factor, item.standard)
 
 
 def build_outline(

@@ -87,3 +87,16 @@ def test_procedural_rows_are_ignored_not_chaptered() -> None:
     assert set(result.mapping) == {3}
     assert result.mapping_rate() == 1.0
     assert all("投标人得分" not in s.title for s in result.sections)
+
+
+def test_veto_and_rule_kinds_are_ignored_not_chaptered() -> None:
+    """抽取分类为 veto/rule 的行（即使因素名看起来像评分项）也不生成应答章节。"""
+    items = [
+        ScoreItemBrief(id=1, kind="veto", factor="公平竞争", standard="不得串通投标"),
+        ScoreItemBrief(id=2, kind="rule", factor="评标办法", standard="综合评估法"),
+        ScoreItemBrief(id=3, kind="score", factor="施工组织设计", standard="", max_score=20),
+    ]
+    result = build_outline([], items)
+    assert result.stats["ignored"] == 2
+    assert result.stats["eligible"] == 1
+    assert set(result.mapping) == {3}

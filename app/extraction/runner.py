@@ -8,6 +8,7 @@ from pathlib import Path
 from app.config import Settings
 from app.extraction.dto import (
     FACT_KEYS,
+    SCORE_KINDS,
     FactItem,
     FactSet,
     FormatItem,
@@ -138,8 +139,12 @@ def _absorb(data: dict, texts: dict[int, str], page_count: int, out: FactSet) ->
         quote = raw.get("source_quote")
         if not (page_ok(page, page_count) and quote_in_page(quote, texts.get(page or 0))):
             continue  # 评分项必须有据可查，对不上直接丢弃
+        # 模型没给 kind 或给了别的值（老 prompt / 抽风）时按 "score" 兜底：
+        # R03 还会用“有没有分值”做第二道判断，不会因此把否决条款判成缺章节。
+        kind = raw.get("kind") if raw.get("kind") in SCORE_KINDS else "score"
         out.scores.append(
             ScoreItemDTO(
+                kind=kind,  # type: ignore[arg-type]
                 factor=factor,
                 standard=str(raw.get("standard") or ""),
                 max_score=_float(raw.get("max_score")),
