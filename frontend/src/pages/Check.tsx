@@ -600,11 +600,11 @@ export default function Check() {
           <div className="export-actions">
             <label className="check-inline">
               <input type="checkbox" checked={toc} onChange={(e) => setToc(e.target.checked)} />
-              写入目录页码（慢，需 LibreOffice）
+              写入目录页码（慢，需 Word 或 LibreOffice）
             </label>
             <label className="check-inline">
               <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />
-              核对页码（慢，需 LibreOffice）
+              核对页码（慢，需 Word 或 LibreOffice）
             </label>
             <button
               className={`button ${canExport ? "primary" : "disabled"}`}

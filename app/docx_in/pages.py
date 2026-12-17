@@ -1,14 +1,14 @@
 """给体检的 docx 定页码：渲染成 PDF，把每个章节标题落到页上。
 
-docx 本身没有"页"——分页由渲染器决定。所以这里借 LibreOffice 渲一份 PDF，
-再按标题把章节映射到页：
+docx 本身没有"页"——分页由渲染器决定。所以这里先把 docx 渲一份 PDF（后端见
+`app/export/render.py`：Windows 优先 Word COM，其次 LibreOffice），再按标题把章节映射到页：
 
-1. 优先用 PDF 书签（Word 的 Heading 样式会被 LO 转成 outline，标题一字不差）；
-2. 书签对不上时退回全文搜索（中文在 LO 里可能按字符拆散，比较前先抹掉所有空白）；
+1. 优先用 PDF 书签（Word 的 Heading 样式会被转成 outline，标题一字不差）；
+2. 书签对不上时退回全文搜索（比较前先抹掉所有空白，取文本按位置排序防乱序）；
 3. 搜索按章节顺序向后推进，避免同名标题都落到第一次出现的那页；
 4. 页脚印了「第 N 页」就用它（跟 Word 里看到的一致），没印才退回 PDF 页序。
 
-渲染失败（没装 LibreOffice、文件太大超时）不抛给调用方，返回 `error`，由页面提示“这次没算出页码”。
+渲染失败（没有可用后端、文件太大超时）不抛给调用方，返回 `error`，由页面提示“这次没算出页码”。
 """
 
 from __future__ import annotations
@@ -25,7 +25,8 @@ import pymupdf
 
 from app.config import get_settings
 from app.docx_in import seal
-from app.export.soffice import convert_to_pdf, footer_numbers
+from app.export.render import backend_tag, convert_to_pdf
+from app.export.soffice import footer_numbers
 
 # 缓存里最多留多少份渲染结果（按 mtime 淘汰最旧的）。一份 210 页的 PDF 约 5–10 MB。
 CACHE_LIMIT = 40
@@ -58,8 +59,9 @@ def _cache_dir() -> Path:
 
 
 def _cached_pdf(docx_bytes: bytes) -> Path:
+    # 缓存键带上渲染后端：Word 与 LibreOffice 的分页可能差一两页，不能互相复用
     digest = hashlib.sha256(docx_bytes).hexdigest()
-    return _cache_dir() / f"{digest}.pdf"
+    return _cache_dir() / f"{digest}-{backend_tag()}.pdf"
 
 
 def _prune_cache(limit: int = CACHE_LIMIT) -> None:
@@ -157,8 +159,8 @@ def locate(docx_bytes: bytes, titles: list[str], *, timeout_note: str = "") -> P
     """渲染 + 定位。任何异常都收敛到 `PageMap.error`，不影响体检本身出结论。
 
     同一个文件（内容哈希一致）第二次跑体检查直接用上次渲的 PDF，S2 那种 210 页的
-    省 20 秒左右。缓存按内容寻址，换 LibreOffice 版本或改字体导致排版变化时要手删
-    `data/cache/render`。
+    省 20 秒左右。缓存按内容与渲染后端寻址（Word / LibreOffice 分页可能不同），
+    换渲染器版本或改字体导致排版变化时要手删 `data/cache/render`。
     """
     try:
         with tempfile.TemporaryDirectory(prefix="zhibiao_bidcheck_") as tmp:

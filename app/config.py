@@ -120,6 +120,9 @@ class Settings(BaseSettings):
     gen_banned_words: tuple[str, ...] = ("废标", "无效投标", "取消投标资格", "放弃投标")
 
     libreoffice_bin: str = "soffice"
+    # docx → PDF 渲染后端：auto（Windows 优先 Word COM，其次 LibreOffice）/ word / libreoffice
+    render_backend: str = "auto"
+    word_timeout_seconds: int = 180
 
     def ensure_dirs(self) -> None:
         for p in (

@@ -37,7 +37,7 @@ $env:ZHIBIAO_BASE = "http://127.0.0.1:8010"; node smoke.mjs   # 指向别的端�
 
 `--bidcheck`（额外 19 项，跑完删记录）：
 
-- 跑之前先删掉该样本的渲染缓存文件（`data/cache/render/<sha256>.pdf`），保证“首次渲染 miss”不受手工跑过体检的影响；
+- 跑之前先删掉该样本的渲染缓存文件（`data/cache/render/<sha256>-<backend>.pdf`，按 sha256 前缀全删），保证“首次渲染 miss”不受手工跑过体检的影响；
 - 上传 `demo/fixtures/C_图片章_投标文件.docx`：建记录、19 章、渲染出页数、页码取自页脚、三态自洽、首次渲染 `miss`；
 - 红章：`sealed_sections` 恰好 3 章，R21 的结论里写明「已检出印章」；
 - 同一份文件再传一次 → `render_cache=hit`（渲染缓存回归）；

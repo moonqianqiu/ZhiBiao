@@ -33,7 +33,7 @@
 | 后端 | Python 3.14（uv）、FastAPI、Pydantic v2、SQLAlchemy 2.0 |
 | 数据 | PostgreSQL 17.5 便携版（JSONB），端口 5433，库 `zhibiao` |
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
-| 生成 / 导出 | openai SDK 指向兼容网关、python-docx、LibreOffice headless 校验 |
+| 生成 / 导出 | openai SDK 指向兼容网关、python-docx；需要真实分页时渲染 PDF（Windows 优先 Word COM，其次 LibreOffice headless） |
 | 前端 | React 19 + Vite + TypeScript（八页面，无 UI 库） |
 | 测试 | pytest，251 条离线单测（任务队列、计量、版本、取消、导出历史、项目删除与回收站用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
@@ -54,7 +54,7 @@ app/
   generation/        四分支、逐章调度、后处理、blocks
   rules/             base / registry / catalog（r01–r24）
   checks/            runner、build_context、report
-  export/            docx 版式、公司模板（只继承样式）、LibreOffice 目录页码、自查表（report_docx）
+  export/            docx 版式、公司模板（只继承样式）、渲染后端（render：Word COM / LibreOffice）、目录页码、自查表（report_docx）
 frontend/            Vite + React 七页面（上传 / 台账 / 大纲编辑 / 检查 / 投标人资料 / 素材库 / 回收站）
 tests/               单测（parsing / extraction / rules / outline / generation / export / checks / services）
 eval/                离线评测脚本与报告（run_eval.py、reports/）
@@ -137,6 +137,9 @@ uv run python -m app.cli migrate   # Alembic 升级到最新（空库也能建�
 # 前端：构建后由 API 直接托管
 cd frontend; npm install; npm run build; cd ..
 
+# 导出校验 / 体检的 docx→PDF 渲染：默认 auto（Windows 优先本机 Word，其次 LibreOffice）
+# 不想装 LibreOffice 时什么都不用配；也可用 RENDER_BACKEND=word|libreoffice 强制指定
+
 # 起 API + 内置 worker，浏览器打开 http://127.0.0.1:8000
 uv run python -m app.cli serve --port 8000
 
@@ -165,16 +168,16 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 ## 7. 已知限制
 
 - 扫描件不做 OCR，无文本层直接拒绝并提示人工。
-- 目录页码靠 LibreOffice 渲染回填，误差 ±1 页；页脚 `NUMPAGES` 在 LO 里显示 N+1，Word 重算正确。
+- 目录页码靠渲染回填：渲染后端默认 auto（Windows 优先 Word COM，其次 LibreOffice）；两者都没有时目录退化为只留 TOC 域（Word 打开自动更新），页码误差 ±1 页。页脚 `NUMPAGES` 在 LibreOffice 里显示 N+1（Word 渲染与 Word 打开均正确），规则只校 N。
 - 迁移已接 Alembic（基线 `05c1389a0982`）；`initdb --drop` 只用于本地重置，改表一律新增 revision。
 - 仓库对象格式是 **SHA-256**，`git clone` 到这类仓库至今不被 git 支持（`actions/checkout` 会报 `mismatched algorithms: client sha1; server sha256` 或 `couldn't find remote ref <64位sha>`）。CI 因此不用 checkout，改为 `git init --object-format=sha256` + `git fetch` 手动取代码，见 `.github/workflows/ci.yml`；本地 `deploy/local/check.ps1` 仍然保留，用于提交前快跑。
 - `must_fix` 不等于 blocker：只有 blocker 拦导出，页面会提示还有多少条建议先修。
 - 读标自检只查**能复算**的字段（限价、保证金、工期/质保/有效期、截止与开标时间、项目名与编号），
   不查语义矛盾（一处说否决、一处说扣分）；表格里只写数字不写单位（如“工期 218”）取不到；
   名称检查宁可漏报也不把空白表单当矛盾。页面同时显示“核到几处取值”，全 0 表示没扫到而不是文件干净。
-- 标书体检只读文本，页码要靠渲染：上传时先用 LibreOffice 渲一份 PDF（约 20 秒，受本机 soffice 速度影响），
+- 标书体检只读文本，页码要靠渲染：上传时先把 docx 渲一份 PDF（Windows 优先 Word COM，其次 LibreOffice；首次约 20 秒，同一文件按内容哈希缓存），
   再按书签把章节落到页上——标题对不上时退回全文搜索，页脚印了「第 N 页」就用页脚号，否则给 PDF 页序；
-  渲染失败（没装 LibreOffice、超时）不给页码，结论照常出，页面标注“这次没算出页码”。
+  渲染失败（没有可用后端、超时）不给页码，结论照常出，页面标注“这次没算出页码”。
   封面不编页码，所以“封面及未编号内容”一章没有页码。R19（页脚页码是否从 1 起、是否连续）在体检里也用这次渲染判：
   渲出来就视为核对过，封面允许没有页码；渲染失败时 R19 退回“无法核验”，不冒充通过。
 - 标书体检不按字数卡：外部标书没有目标字数，格式章、容器章本来就短；“只有标题没有正文”的章不判缺陷

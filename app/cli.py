@@ -354,7 +354,8 @@ def cmd_export(args: argparse.Namespace) -> int:
     if args.toc:
         import tempfile
 
-        from app.export.soffice import convert_to_pdf, locate_toc_pages
+        from app.export.render import convert_to_pdf
+        from app.export.soffice import locate_toc_pages
 
         out = Path(args.out)
         with tempfile.TemporaryDirectory(prefix="zhibiao_toc_") as tmp:
@@ -488,7 +489,7 @@ def build_parser() -> argparse.ArgumentParser:
     sx.add_argument("--gen", required=True, help="gen 命令写出的 JSON")
     sx.add_argument("--facts-from", help="提供项目名称等封面目信息的 extract JSON")
     sx.add_argument("--out", required=True, help="输出 docx 路径")
-    sx.add_argument("--toc", action="store_true", help="先渲染一遍定位页码，把页码写进目录（需要 LibreOffice）")
+    sx.add_argument("--toc", action="store_true", help="先渲染一遍定位页码，把页码写进目录（需要 Word 或 LibreOffice）")
     sx.set_defaults(func=cmd_export)
 
     sap = sub.add_parser("ai-probe", help="探第三方能力（向量模型 / OCR 印章判断）是否可用")

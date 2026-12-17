@@ -171,13 +171,17 @@ if (BIDCHECK) {
     ok("体检样本存在", fs.existsSync(sample), sample);
     if (fs.existsSync(sample)) {
       const bytes = fs.readFileSync(sample);
-      // 渲染缓存落在仓库 data/cache/render/<sha256>.pdf；先删掉这份样本的缓存，
+      // 渲染缓存落在仓库 data/cache/render/<sha256>-<backend>.pdf；先删掉这份样本的缓存，
       // 否则手工跑过体检后再跑冒烟，“首次上传应为 miss”会失败
-      const cached = path.join(
-        HERE, "..", "data", "cache", "render",
-        `${createHash("sha256").update(bytes).digest("hex")}.pdf`,
-      );
-      fs.rmSync(cached, { force: true });
+      const cacheDir = path.join(HERE, "..", "data", "cache", "render");
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      if (fs.existsSync(cacheDir)) {
+        for (const name of fs.readdirSync(cacheDir)) {
+          if (name.startsWith(digest)) {
+            fs.rmSync(path.join(cacheDir, name), { force: true });
+          }
+        }
+      }
 
       async function upload(linked) {
         const form = new FormData();

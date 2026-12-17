@@ -1,57 +1,18 @@
-"""调用本地免安装的 LibreOffice（tools/libreoffice）把 docx 渲染成 PDF。
+"""渲染后 PDF 的读取与判定：页脚页码、目录页码定位。
 
-用途有两个：定目录页码（Word 域在 LibreOffice 里不会自动更新）、导出后自查版面。
-Office 的 COM 自动化在这种环境里常被更新流程挡住，LibreOffice 更省事。
+docx → PDF 的转换已抽到 `app/export/render.py`（Windows 优先 Word COM，其次 LibreOffice）；
+这里只处理「拿到 PDF 之后」的纯读取逻辑。`convert_to_pdf` 仍从本模块 re-export，兼容旧引用。
 """
 
 from __future__ import annotations
 
-import os
 import re
-import subprocess
-import tempfile
 from pathlib import Path
 
 import pymupdf
 
-
-def soffice_exe() -> Path | None:
-    env = os.environ.get("ZHIBIAO_SOFFICE")
-    if env and Path(env).exists():
-        return Path(env)
-    root = Path(__file__).resolve().parents[2]
-    candidate = root / "tools" / "libreoffice" / "extracted" / "program" / "soffice.exe"
-    return candidate if candidate.exists() else None
-
-
-def convert_to_pdf(docx_path: str | Path, out_dir: str | Path | None = None) -> Path:
-    exe = soffice_exe()
-    if exe is None:
-        raise RuntimeError("找不到 LibreOffice：设置环境变量 ZHIBIAO_SOFFICE 指向 soffice.exe")
-    docx_path = Path(docx_path)
-    out_dir = Path(out_dir or docx_path.parent)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    profile = Path(tempfile.gettempdir()) / "zhibiao_lo_profile"
-    subprocess.run(
-        [
-            str(exe),
-            f"-env:UserInstallation=file:///{profile.as_posix()}",
-            "--headless",
-            "--norestore",
-            "--convert-to",
-            "pdf",
-            "--outdir",
-            str(out_dir),
-            str(docx_path),
-        ],
-        check=True,
-        capture_output=True,
-        timeout=180,
-    )
-    pdf = out_dir / (docx_path.stem + ".pdf")
-    if not pdf.exists():
-        raise RuntimeError(f"LibreOffice 没有产出 PDF：{pdf}")
-    return pdf
+from app.export.render import convert_to_pdf  # noqa: F401 - 兼容旧引用
+from app.export.render import libreoffice_exe as soffice_exe  # noqa: F401 - 兼容旧引用
 
 
 def _norm(text: str) -> str:
@@ -109,9 +70,9 @@ def footer_numbers(pdf_path: str | Path) -> list[int | None]:
 def scan_footer_pages(pdf_path: str | Path) -> dict:
     """扫描渲染后 PDF 的页脚页码，核对编号是否从 1 起、是否连续。
 
-    Word 的 PAGE 域在 LibreOffice 里会渲染成「第 N 页 共 M 页」文本，可直接读；
-    但 NUMPAGES 在 LO 里常见 N+1（打开 Word 会重算正确），所以这里只校 N，
-    不校 M。封面按设计不编页码，允许第 1 页没有页码。
+    Word 的 PAGE 域渲染成「第 N 页 共 M 页」文本，可直接读；
+    LibreOffice 里 NUMPAGES 常见 N+1（打开 Word 会重算正确），所以这里只校 N，不校 M。
+    封面按设计不编页码，允许第 1 页没有页码。
     """
     numbers = footer_numbers(pdf_path)
     with pymupdf.open(str(pdf_path)) as doc:
@@ -122,15 +83,15 @@ def scan_footer_pages(pdf_path: str | Path) -> dict:
 def locate_toc_pages(pdf_path: str | Path, gen: dict) -> list[int]:
     """找每个标题所在页，返回与 plan_headings 对齐的页码（正文页码，从 1 起）。
 
-    LibreOffice 渲染出的中文有时按字符拆散，直接搜文本不可靠；优先用 PDF 书签（Word 的
-    Heading 样式会转成 outline），匹配不上再退回全文搜索。
+    渲染出的中文有时按字符拆散，直接搜文本不可靠；优先用 PDF 书签（Word 的
+    Heading 样式会转成 outline），匹配不上再退回全文搜索（按位置排序取文本）。
     """
     from app.export.docx import plan_headings
 
     plan = plan_headings(gen.get("sections", []))
     with pymupdf.open(str(pdf_path)) as doc:
         toc = doc.get_toc(simple=True)
-        pages_text = [_norm(page.get_text("text")) for page in doc]
+        pages_text = [_norm(page.get_text("text", sort=True)) for page in doc]
 
     raw: list[int] = []
     cursor = 0

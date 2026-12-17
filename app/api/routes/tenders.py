@@ -629,8 +629,8 @@ def regenerate_section(
 @router.post("/{tender_id}/export/jobs", response_model=JobOut, status_code=202)
 def export_job(
     tender_id: UUID,
-    toc: bool = Query(False, description="是否先渲染一遍写入目录页码（需要 LibreOffice）"),
-    verify: bool = Query(False, description="导出后渲染成品并核对页码（需要 LibreOffice，较慢）"),
+    toc: bool = Query(False, description="是否先渲染一遍写入目录页码（需要 Word 或 LibreOffice）"),
+    verify: bool = Query(False, description="导出后渲染成品并核对页码（需要 Word 或 LibreOffice，较慢）"),
     session: Session = Depends(get_session),
 ) -> JobOut:
     """把导出丢进任务队列：页面不用干等一次 20 秒以上的请求。"""
@@ -768,8 +768,8 @@ def export_download(
 @router.get("/{tender_id}/export")
 def export_docx(
     tender_id: UUID,
-    toc: bool = Query(False, description="是否先渲染一遍写入目录页码（需要 LibreOffice）"),
-    verify: bool = Query(False, description="导出后渲染成品并核对页码（需要 LibreOffice，较慢）"),
+    toc: bool = Query(False, description="是否先渲染一遍写入目录页码（需要 Word 或 LibreOffice）"),
+    verify: bool = Query(False, description="导出后渲染成品并核对页码（需要 Word 或 LibreOffice，较慢）"),
     session: Session = Depends(get_session),
 ) -> FileResponse:
     tender = _get_tender(session, tender_id)

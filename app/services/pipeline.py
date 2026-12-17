@@ -986,7 +986,8 @@ def export_tender(
 
     toc_pages = None
     if with_toc:
-        from app.export.soffice import convert_to_pdf, locate_toc_pages
+        from app.export.render import convert_to_pdf
+        from app.export.soffice import locate_toc_pages
 
         with tempfile.TemporaryDirectory(prefix="zhibiao_toc_") as tmp:
             draft = Path(tmp) / (out_path.stem + "_draft.docx")
@@ -1145,7 +1146,8 @@ def _recompute_checks(tender_id: UUID) -> None:
 
 def _record_export_check(tender_id: UUID, docx_path: Path) -> dict:
     """把成品 docx 渲染成 PDF，扫页脚页码，结果写进 tender.meta 并重算检查。"""
-    from app.export.soffice import convert_to_pdf, scan_footer_pages
+    from app.export.render import convert_to_pdf
+    from app.export.soffice import scan_footer_pages
 
     with tempfile.TemporaryDirectory(prefix="zhibiao_verify_") as tmp:
         pdf = convert_to_pdf(docx_path, tmp)
