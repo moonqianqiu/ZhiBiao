@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, type Fact, type Reject, type Score, type SelfCheckReport } from "../api";
+import { IconAlert, IconBook, IconChart, IconShield } from "../components/Icons";
 import TenderHeader from "../components/TenderHeader";
 import { useJob } from "../useJob";
 import { useTender } from "../useTender";
@@ -90,6 +91,15 @@ export default function Facts() {
 
   const kw = keyword.trim();
   const hit = (text: string) => !kw || text.includes(kw);
+  const okFacts = facts.filter((f) => f.state === "ok").length;
+  const scoreCount = scores.filter((s) => s.kind === "score").length;
+  const vetoCount = scores.filter((s) => s.kind === "veto").length;
+  const ruleCount = scores.filter((s) => s.kind === "rule").length;
+  const scoreTotal = scores.reduce(
+    (sum, s) => sum + (s.kind === "score" && s.max_score ? s.max_score : 0),
+    0,
+  );
+  const openingRejects = rejects.filter((r) => r.stage === "opening").length;
 
   return (
     <div className="page">
@@ -97,6 +107,51 @@ export default function Facts() {
 
       {error && <div className="alert bad">{error}</div>}
       {note && <div className="alert info">{note}</div>}
+
+      <section className="facts-overview" aria-label="读标概览">
+        <div className="ov-card">
+          <span className="ov-icon blue">
+            <IconBook />
+          </span>
+          <div>
+            <small>台账事实</small>
+            <strong>{facts.length}</strong>
+            <em>{okFacts} 条已核验原文</em>
+          </div>
+        </div>
+        <div className="ov-card">
+          <span className="ov-icon green">
+            <IconChart />
+          </span>
+          <div>
+            <small>评审因素</small>
+            <strong>{scores.length}</strong>
+            <em>
+              {scoreCount} 项评分 · 合计 {scoreTotal || "—"} 分
+            </em>
+          </div>
+        </div>
+        <div className="ov-card">
+          <span className="ov-icon red">
+            <IconShield />
+          </span>
+          <div>
+            <small>否决条款</small>
+            <strong>{rejects.length}</strong>
+            <em>{openingRejects} 条开标判无效</em>
+          </div>
+        </div>
+        <div className="ov-card">
+          <span className={`ov-icon ${sc && sc.findings.length ? "warn" : "green"}`}>
+            <IconAlert />
+          </span>
+          <div>
+            <small>读标自检</small>
+            <strong>{sc ? sc.findings.length : "—"}</strong>
+            <em>{sc && sc.findings.length ? "处前后矛盾待确认" : "未见前后矛盾"}</em>
+          </div>
+        </div>
+      </section>
 
       <div className="subbar">
         <div className="segmented">
@@ -218,6 +273,33 @@ export default function Facts() {
           )}
 
           {tab === "scores" && (
+            <>
+            {scores.length > 0 && (
+              <div className="kind-dist">
+                <div className="kind-bar">
+                  {scoreCount > 0 && (
+                    <span className="seg score" style={{ width: `${(scoreCount / scores.length) * 100}%` }} />
+                  )}
+                  {vetoCount > 0 && (
+                    <span className="seg veto" style={{ width: `${(vetoCount / scores.length) * 100}%` }} />
+                  )}
+                  {ruleCount > 0 && (
+                    <span className="seg rule" style={{ width: `${(ruleCount / scores.length) * 100}%` }} />
+                  )}
+                </div>
+                <div className="legend">
+                  <span>
+                    <i className="dot score" /> 评分项 {scoreCount} 条（合计 {scoreTotal || "—"} 分）
+                  </span>
+                  <span>
+                    <i className="dot veto" /> 否决项 {vetoCount} 条
+                  </span>
+                  <span>
+                    <i className="dot rule" /> 规则项 {ruleCount} 条
+                  </span>
+                </div>
+              </div>
+            )}
             <table className="table">
               <thead>
                 <tr>
@@ -254,6 +336,7 @@ export default function Facts() {
                   ))}
               </tbody>
             </table>
+            </>
           )}
 
           {tab === "rejects" && (

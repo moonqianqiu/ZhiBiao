@@ -153,6 +153,12 @@ export interface Placeholder {
   row: number | null;
   col: number | null;
   version: number;
+  /** 同一段里相同 pattern 的第几处（0 起） */
+  occurrence: number;
+  /** text | sign | date */
+  kind: "text" | "sign" | "date" | string;
+  /** 占位符所在段落/单元格的完整文本 */
+  context: string;
 }
 
 export interface Quote {
@@ -350,6 +356,7 @@ export const api = {
       value: string;
       row?: number | null;
       col?: number | null;
+      occurrence?: number;
     },
   ) =>
     fetch(`${BASE}/tenders/${id}/placeholders/fill`, {

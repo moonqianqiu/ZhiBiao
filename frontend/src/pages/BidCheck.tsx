@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type BidDoc, type BidDocIssue, type Tender } from "../api";
+import Donut from "../components/Donut";
 import { STATE_TEXT, fmtTime } from "../format";
 
 type Filter = "all" | "must_fix" | "unverifiable";
@@ -82,9 +83,10 @@ export default function BidCheck() {
 
   return (
     <div className="page">
-      <section className="hero">
+      <section className="page-intro">
+        <p className="eyebrow">合规体检 · 24 条规则 · 页码与红章定位</p>
         <h1>标书体检</h1>
-        <p>
+        <p className="lede">
           把已经做好的标书（.docx）传上来，用同一套 24 条规则查一遍。不关联招标文件时只查标书自己能查的项；
           关联之后才查必备章节、评分项覆盖、资质业绩、超限价这些要对着招标文件才能判的项。
         </p>
@@ -221,6 +223,39 @@ export default function BidCheck() {
                   ))}
                 </div>
               </header>
+              <div className="bid-overview">
+                <Donut
+                  size={108}
+                  thickness={11}
+                  center={String(Number(current.stats.pass ?? 0) + Number(current.stats.must_fix ?? 0) + Number(current.stats.unverifiable ?? 0))}
+                  sub="条规则"
+                  segments={[
+                    { value: Number(current.stats.pass ?? 0), color: "#12805c" },
+                    { value: Number(current.stats.must_fix ?? 0), color: "#c0392b" },
+                    { value: Number(current.stats.unverifiable ?? 0), color: "#b45309" },
+                  ]}
+                />
+                <div className="bid-overview-cards">
+                  <div className="mini-card ok">
+                    <small>通过</small>
+                    <strong>{Number(current.stats.pass ?? 0)}</strong>
+                  </div>
+                  <div className="mini-card bad">
+                    <small>必须修</small>
+                    <strong>{Number(current.stats.must_fix ?? 0)}</strong>
+                  </div>
+                  <div className="mini-card warn">
+                    <small>无法核验</small>
+                    <strong>{Number(current.stats.unverifiable ?? 0)}</strong>
+                  </div>
+                  <div className="mini-card">
+                    <small>章节 / 字数</small>
+                    <strong>
+                      {current.sections} <em>/ {current.chars.toLocaleString()}</em>
+                    </strong>
+                  </div>
+                </div>
+              </div>
               <p className="muted">
                 {current.sections} 章 · {current.chars} 字 ·{" "}
                 {current.stats.by_style ? "按标题样式切章" : "按编号行切章"} ·{" "}

@@ -83,7 +83,10 @@ def suggest(
             continue
         value = profile.get(field) or facts.get(field) or ""
         if not value and field == "date":
-            value = today.isoformat()
+            if getattr(item, "kind", "") == "date":
+                value = f"{today.year}年{today.month}月{today.day}日"
+            else:
+                value = today.isoformat()
         if not value:
             continue
 

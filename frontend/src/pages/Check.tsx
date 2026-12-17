@@ -1,12 +1,30 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type ExportRecord, type Issue, type IssueReport, type Placeholder, type Section, type TechParamItem } from "../api";
+import Donut from "../components/Donut";
+import { IconAlert, IconCheck, IconHelp, IconShield } from "../components/Icons";
+import PlaceholderWorkbench from "../components/PlaceholderWorkbench";
 import TenderHeader from "../components/TenderHeader";
 import { STATE_TEXT } from "../format";
 import { useJob } from "../useJob";
 import { useTender } from "../useTender";
 
 type Filter = "all" | "must_fix" | "unverifiable" | "pass";
+
+const RULE_FAMILIES: Array<{ name: string; from: number; to: number }> = [
+  { name: "完整性", from: 1, to: 3 },
+  { name: "一致性", from: 4, to: 8 },
+  { name: "资格", from: 9, to: 11 },
+  { name: "响应", from: 12, to: 14 },
+  { name: "报价", from: 15, to: 17 },
+  { name: "格式", from: 18, to: 21 },
+  { name: "文本", from: 22, to: 24 },
+];
+
+function ruleNumber(ruleId: string) {
+  const n = Number(ruleId.replace(/\D/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
 
 export default function Check() {
   const { id } = useParams();
@@ -20,9 +38,6 @@ export default function Check() {
   const [filling, setFilling] = useState(false);
   const [toc, setToc] = useState(false);
   const [verify, setVerify] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
   const [quoteTotal, setQuoteTotal] = useState("");
   const [quoteItems, setQuoteItems] = useState("");
   const [savingQuote, setSavingQuote] = useState(false);
@@ -177,9 +192,6 @@ export default function Check() {
     return s ? `第 ${s.seq} 章《${s.title}》` : `章节 #${sectionId}`;
   };
 
-  const keyOf = (t: Placeholder) =>
-    `${t.section_id}:${t.block_index}:${t.row ?? "-"}:${t.col ?? "-"}:${t.pattern}`;
-
   async function refreshAfterFill() {
     if (!id) return;
     const [nextReport, nextTodos, nextHistory] = await Promise.all([
@@ -192,32 +204,6 @@ export default function Check() {
     setTodoTotal(nextTodos.total);
     setHistory(nextHistory.items || []);
     reload();
-  }
-
-  async function saveTodo(t: Placeholder) {
-    if (!id) return;
-    setSaving(true);
-    setError(null);
-    setNote(null);
-    try {
-      await api.fillPlaceholder(id, {
-        section_id: t.section_id,
-        version: t.version,
-        block_index: t.block_index,
-        pattern: t.pattern,
-        value: draft,
-        row: t.row,
-        col: t.col,
-      });
-      setEditing(null);
-      setDraft("");
-      await refreshAfterFill();
-      setNote("已填入并重算检查；待填清单已更新。");
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
   }
 
   useEffect(() => {
@@ -242,6 +228,23 @@ export default function Check() {
   const items = report?.items ?? [];
   const filtered = items.filter((i: Issue) => filter === "all" || i.state === filter);
   const canExport = !!tender?.can_export || !!stats?.can_export;
+  const passN = stats?.pass_ ?? 0;
+  const mustN = stats?.must_fix ?? 0;
+  const unvN = stats?.unverifiable ?? 0;
+  const ruleTotal = stats?.total ?? passN + mustN + unvN;
+  const familyRows = RULE_FAMILIES.map((f) => {
+    const rows = items.filter((i) => {
+      const n = ruleNumber(i.rule_id);
+      return n >= f.from && n <= f.to;
+    });
+    return {
+      ...f,
+      total: rows.length,
+      pass: rows.filter((r) => r.state === "pass").length,
+      must: rows.filter((r) => r.state === "must_fix").length,
+      unv: rows.filter((r) => r.state === "unverifiable").length,
+    };
+  });
 
   async function saveQuote() {
     if (!id) return;
@@ -336,22 +339,42 @@ export default function Check() {
 
       <div className="stat-row">
         <div className="stat">
-          <span>通过</span>
+          <div className="stat-top">
+            <span>通过</span>
+            <span className="stat-ico ok">
+              <IconCheck width={16} height={16} />
+            </span>
+          </div>
           <strong className="ok-text">{stats?.pass_ ?? "—"}</strong>
           <small>规则未发现问题</small>
         </div>
         <div className="stat">
-          <span>必须修</span>
+          <div className="stat-top">
+            <span>必须修</span>
+            <span className="stat-ico bad">
+              <IconAlert width={16} height={16} />
+            </span>
+          </div>
           <strong className="bad-text">{stats?.must_fix ?? "—"}</strong>
           <small>建议导出前处理；只有 blocker 才拦导出</small>
         </div>
         <div className="stat">
-          <span>无法核验</span>
+          <div className="stat-top">
+            <span>无法核验</span>
+            <span className="stat-ico warn">
+              <IconHelp width={16} height={16} />
+            </span>
+          </div>
           <strong className="warn-text">{stats?.unverifiable ?? "—"}</strong>
           <small>规则拿不到足够信息</small>
         </div>
         <div className="stat">
-          <span>交付闸门</span>
+          <div className="stat-top">
+            <span>交付闸门</span>
+            <span className={`stat-ico ${canExport ? "ok" : "bad"}`}>
+              <IconShield width={16} height={16} />
+            </span>
+          </div>
           <strong className={canExport ? "ok-text" : "bad-text"}>
             {canExport ? "允许导出" : "禁止导出"}
           </strong>
@@ -364,6 +387,55 @@ export default function Check() {
           </small>
         </div>
       </div>
+
+      <section className="panel check-overview">
+        <div className="co-left">
+          <Donut
+            size={120}
+            thickness={12}
+            center={String(ruleTotal)}
+            sub="条规则"
+            segments={[
+              { value: passN, color: "#12805c" },
+              { value: mustN, color: "#c0392b" },
+              { value: unvN, color: "#b45309" },
+            ]}
+          />
+          <div className="co-legend">
+            <h3>检查总览</h3>
+            <p className="muted small">每条规则只给三种结论：通过 / 必须修 / 无法核验，拿不准就写明原因。</p>
+            <div className="legend-list">
+              <span><i className="dot ok" /> 通过 <b>{passN}</b></span>
+              <span><i className="dot bad" /> 必须修 <b>{mustN}</b></span>
+              <span><i className="dot warn" /> 无法核验 <b>{unvN}</b></span>
+            </div>
+          </div>
+        </div>
+        <div className="co-families">
+          <h4>规则族分布</h4>
+          {familyRows.map((f) => (
+            <div className="family-row" key={f.name}>
+              <span className="family-name">{f.name}</span>
+              <div className="kind-bar">
+                {f.pass > 0 && (
+                  <span className="seg pass" style={{ width: `${(f.pass / Math.max(f.total, 1)) * 100}%` }} />
+                )}
+                {f.must > 0 && (
+                  <span className="seg must" style={{ width: `${(f.must / Math.max(f.total, 1)) * 100}%` }} />
+                )}
+                {f.unv > 0 && (
+                  <span className="seg unv" style={{ width: `${(f.unv / Math.max(f.total, 1)) * 100}%` }} />
+                )}
+              </div>
+              <span className="family-count">
+                {f.must > 0 ? <em className="bad-text">{f.must} 修</em> : null}
+                {f.unv > 0 ? <em className="warn-text">{f.unv} 待核</em> : null}
+                {f.must === 0 && f.unv === 0 ? <em className="ok-text">{f.pass} 通过</em> : null}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <section className="panel">
         <header className="panel-head">
@@ -491,93 +563,27 @@ export default function Check() {
           <div>
             <h2>待填清单</h2>
             <p className="muted small">
-              {todoTotal
-                ? `正文和表格里还有 ${todoTotal} 处占位符（${todos.length} 个位置），去大纲页逐章补齐后再导出。`
+              {todos.length
+                ? `正文和表格里还有 ${todos.length} 个空位：左侧按章节选择，右侧看完整上下文并直接填写。`
                 : "没有扫描到占位符；导出前仍建议通读一遍。"}
             </p>
           </div>
-          {id && todoTotal > 0 && (
+          {id && todos.length > 0 && (
             <div className="export-actions">
               <button className="primary" disabled={filling} onClick={() => void runAutofill()}>
                 {filling ? "回填中…" : "填入已知项"}
               </button>
-              <Link className="button ghost" to={`/tenders/${id}/outline`}>
-                去大纲页补齐
-              </Link>
             </div>
           )}
         </header>
-        {todos.length > 0 && (
-          <table className="table">
-            <thead>
-              <tr>
-                <th style={{ width: 220 }}>章节</th>
-                <th style={{ width: 140 }}>位置</th>
-                <th style={{ width: 60 }}>次数</th>
-                <th>片段</th>
-                <th style={{ width: 230 }}>处理</th>
-              </tr>
-            </thead>
-            <tbody>
-              {todos.map((t, index) => {
-                const key = keyOf(t);
-                const active = editing === key;
-                return (
-                  <tr key={`${t.section_id}-${index}`}>
-                    <td>
-                      {id ? (
-                        <Link to={`/tenders/${id}/outline`}>
-                          第 {t.seq} 章《{t.title}》
-                        </Link>
-                      ) : (
-                        `第 ${t.seq} 章《${t.title}》`
-                      )}
-                    </td>
-                    <td className="muted">{t.location}</td>
-                    <td className="num muted">{t.count > 1 ? `×${t.count}` : "1"}</td>
-                    <td className="muted pre">{t.snippet}</td>
-                    <td>
-                      {active ? (
-                        <div className="fill-inline">
-                          <input
-                            autoFocus
-                            value={draft}
-                            placeholder={`替换「${t.pattern}」`}
-                            onChange={(e) => setDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" && !saving) void saveTodo(t);
-                              if (e.key === "Escape") setEditing(null);
-                            }}
-                          />
-                          <button
-                            className="primary small"
-                            disabled={saving || !draft.trim()}
-                            onClick={() => void saveTodo(t)}
-                          >
-                            {saving ? "保存中…" : "保存"}
-                          </button>
-                          <button className="ghost small" onClick={() => setEditing(null)}>
-                            取消
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          className="ghost small"
-                          onClick={() => {
-                            setEditing(key);
-                            setDraft("");
-                            setError(null);
-                          }}
-                        >
-                          填入
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        {id && (
+          <PlaceholderWorkbench
+            tenderId={id}
+            todos={todos}
+            total={todoTotal}
+            onRefresh={refreshAfterFill}
+            onNote={setNote}
+          />
         )}
       </section>
 

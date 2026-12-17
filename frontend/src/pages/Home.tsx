@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type Tender } from "../api";
 import { STATUS_TEXT, STATUS_TONE, fmtTime } from "../format";
+import { IconBook, IconChart, IconDoc, IconShield, IconSpark, IconText } from "../components/Icons";
+import Pipeline from "../components/Pipeline";
 import { useJob } from "../useJob";
 
 export default function Home() {
@@ -75,15 +77,34 @@ export default function Home() {
     }
   }
 
+  const totalPages = tenders.reduce((s, t) => s + (t.page_count || 0), 0);
+  const totalScores = tenders.reduce((s, t) => s + (t.counts.scores || 0), 0);
+  const totalWords = tenders.reduce((s, t) => s + (t.counts.words || 0), 0);
+  const readyCount = tenders.filter((t) => t.status === "ready").length;
+
   return (
     <div className="page">
       <section className="hero">
         <div>
-          <p className="eyebrow">招标文件 → 标书草稿</p>
+          <p className="eyebrow">招标文件 → 标书草稿 → 合规体检</p>
           <h1>把招标文件交给智标</h1>
           <p className="lede">
             上传 PDF，自动读出项目台账、评分项和否决条款，按模板写出整本标书，再逐条自查能不能交。
           </p>
+          <div className="feature-pills">
+            <span>
+              <IconSpark width={14} height={14} /> 六阶段流水线
+            </span>
+            <span>
+              <IconShield width={14} height={14} /> 24 条规则三态检查
+            </span>
+            <span>
+              <IconBook width={14} height={14} /> 结论回溯到原文页码
+            </span>
+            <span>
+              <IconChart width={14} height={14} /> 标书体检与红章定位
+            </span>
+          </div>
         </div>
         <div
           className={`dropzone ${dragging ? "dragging" : ""}`}
@@ -136,6 +157,49 @@ export default function Home() {
         </div>
       )}
 
+      <section className="overview-grid" aria-label="总览">
+        <div className="ov-card">
+          <span className="ov-icon accent">
+            <IconDoc />
+          </span>
+          <div>
+            <small>项目</small>
+            <strong>{tenders.length}</strong>
+            <em>{readyCount} 个已就绪</em>
+          </div>
+        </div>
+        <div className="ov-card">
+          <span className="ov-icon blue">
+            <IconBook />
+          </span>
+          <div>
+            <small>招标原文</small>
+            <strong>{totalPages.toLocaleString()}</strong>
+            <em>页已解析入台账</em>
+          </div>
+        </div>
+        <div className="ov-card">
+          <span className="ov-icon green">
+            <IconChart />
+          </span>
+          <div>
+            <small>评审因素</small>
+            <strong>{totalScores}</strong>
+            <em>含评分 / 否决 / 规则</em>
+          </div>
+        </div>
+        <div className="ov-card">
+          <span className="ov-icon purple">
+            <IconText />
+          </span>
+          <div>
+            <small>已生成正文</small>
+            <strong>{totalWords.toLocaleString()}</strong>
+            <em>字（可编辑草稿）</em>
+          </div>
+        </div>
+      </section>
+
       <section className="panel">
         <header className="panel-head">
           <h2>项目列表</h2>
@@ -155,6 +219,7 @@ export default function Home() {
                 <th className="num">页数</th>
                 <th className="num">章节</th>
                 <th className="num">问题</th>
+                <th>流水线</th>
                 <th>创建</th>
                 <th />
               </tr>
@@ -183,6 +248,9 @@ export default function Home() {
                     ) : (
                       "—"
                     )}
+                  </td>
+                  <td>
+                    <Pipeline tender={t} compact />
                   </td>
                   <td className="muted">{fmtTime(t.created_at)}</td>
                   <td className="actions">

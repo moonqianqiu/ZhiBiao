@@ -432,6 +432,9 @@ def list_placeholders(
                 row=p.row,
                 col=p.col,
                 version=p.version,
+                occurrence=p.occurrence,
+                kind=p.kind,
+                context=p.context,
             )
             for p in items
         ],
@@ -529,6 +532,7 @@ def fill_one_placeholder(
             body.value,
             row=body.row,
             col=body.col,
+            occurrence=body.occurrence,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

@@ -143,6 +143,9 @@ class PlaceholderOut(BaseModel):
     row: int | None = None
     col: int | None = None
     version: int = 1
+    occurrence: int = 0
+    kind: str = "text"
+    context: str = ""
 
 
 class PlaceholderFillIn(BaseModel):
@@ -153,6 +156,7 @@ class PlaceholderFillIn(BaseModel):
     value: str
     row: int | None = None
     col: int | None = None
+    occurrence: int = 0
 
 
 class PlaceholdersOut(BaseModel):

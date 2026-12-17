@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from app.services.placeholders import find_placeholders
+from app.services.placeholders import find_placeholders, replace_occurrence
 
 
 def _section(blocks, section_id=7, seq=3, title="服务方案"):
@@ -48,5 +48,52 @@ def test_ignores_clean_content_and_respects_limit() -> None:
 
     repeated = [_section([{"type": "text", "text": "签字：____ 日期：____"}])]
     got = find_placeholders(repeated)
-    assert len(got) == 1
-    assert got[0].count == 2
+    # 每个空独立成一条，序号区分同一 pattern 的第几处
+    assert [p.occurrence for p in got] == [0, 1]
+    assert [p.kind for p in got] == ["sign", "date"]
+
+
+def test_date_template_is_one_slot() -> None:
+    sections = [_section([{"type": "text", "text": "日期：_____年______月______日"}])]
+    found = find_placeholders(sections)
+
+    assert len(found) == 1
+    assert found[0].kind == "date"
+    assert found[0].pattern == "_____年______月______日"
+    assert found[0].context == "日期：_____年______月______日"
+
+
+def test_multiple_blanks_in_same_paragraph_are_independent() -> None:
+    sections = [_section([{"type": "text", "text": "本人____（姓名）系____公司的法定代表人"}])]
+    found = find_placeholders(sections)
+
+    assert [(p.pattern, p.occurrence) for p in found] == [("____", 0), ("____", 1)]
+    assert all(p.kind == "text" for p in found)
+
+
+def test_contiguous_underscores_are_one_blank() -> None:
+    sections = [
+        _section(
+            [
+                {"type": "text", "text": "投标人名称（加盖公章）：_________"},
+                {"type": "text", "text": "日期：_____年______月______日"},
+            ]
+        )
+    ]
+    found = find_placeholders(sections)
+
+    assert [p.pattern for p in found] == ["_________", "_____年______月______日"]
+    assert [p.kind for p in found] == ["sign", "date"]
+
+
+def test_replace_occurrence_only_touches_target() -> None:
+    text = "甲方____，乙方____，丙方____"
+    once = replace_occurrence(text, "____", "甲", 0)
+    twice = replace_occurrence(once, "____", "乙", 1)
+    assert twice == "甲方甲，乙方____，丙方乙"
+    try:
+        replace_occurrence(twice, "____", "不存在", 5)
+    except RuntimeError as exc:
+        assert "已不存在" in str(exc)
+    else:
+        raise AssertionError("越界 occurrence 应报错")

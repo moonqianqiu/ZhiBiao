@@ -123,6 +123,36 @@ def test_fill_placeholder_replaces_single_pattern(section) -> None:
     assert rev.blocks == _blocks("原始内容【待填写：名称】")
 
 
+def test_fill_placeholder_replaces_only_target_occurrence(section) -> None:
+    section_id, tender_id = section
+    pipeline.update_section(tender_id, section_id, _blocks("甲方____，乙方____"), 1)
+    out = pipeline.fill_placeholder(tender_id, section_id, 2, 0, "____", "甲公司", occurrence=0)
+
+    assert out["version"] == 3
+    with SessionLocal() as session:
+        assert session.get(Section, section_id).body == "甲方甲公司，乙方____"
+
+
+def test_fill_placeholder_multiline_splits_paragraphs(section) -> None:
+    section_id, tender_id = section
+    pipeline.update_section(tender_id, section_id, _blocks("方案： 【待填写：方案】"), 1)
+    pipeline.fill_placeholder(tender_id, section_id, 2, 0, "【待填写：方案】", "第一段\n第二段")
+
+    with SessionLocal() as session:
+        row = session.get(Section, section_id)
+        assert [b["text"] for b in row.blocks] == ["方案： 第一段", "第二段"]
+        assert row.body == "方案： 第一段\n第二段"
+
+
+def test_fill_placeholder_replaces_date_template(section) -> None:
+    section_id, tender_id = section
+    pipeline.update_section(tender_id, section_id, _blocks("日期：_____年______月______日"), 1)
+    pipeline.fill_placeholder(tender_id, section_id, 2, 0, "_____年______月______日", "2026年12月17日")
+
+    with SessionLocal() as session:
+        assert session.get(Section, section_id).body == "日期：2026年12月17日"
+
+
 def test_fill_placeholder_rejects_stale_version(section) -> None:
     section_id, tender_id = section
     with pytest.raises(RuntimeError, match="已被修改"):

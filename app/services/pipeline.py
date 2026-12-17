@@ -43,6 +43,7 @@ from app.outline import build_outline
 from app.outline.builder import ScoreItemBrief
 from app.outline.dto import OutlineSection
 from app.outline.forms import FormItem
+from app.services.placeholders import replace_occurrence
 from app.parsing import parse_tender
 from app.parsing.dto import ParsedTender
 from app.rules._text import parse_money
@@ -487,13 +488,18 @@ def fill_placeholder(
     value: str,
     row: int | None = None,
     col: int | None = None,
+    occurrence: int = 0,
 ) -> dict:
-    """逐条填入：只改待填清单里指到的那一个位置，其余内容不动。"""
-    clean_value = value.strip()
+    """逐条填入：只改待填清单里指到的那一个空，其余内容不动。
+
+    同一个 pattern 在一段里出现多次时用 occurrence 指定第几处（0 起）；
+    多行文本（段落块）会按换行拆成多个段落，表格单元格里的换行压成空格。
+    """
+    clean_value = value.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not clean_value:
         raise RuntimeError("填入内容不能为空")
-    if len(clean_value) > 200:
-        raise RuntimeError("填入内容过长（最多 200 字）")
+    if len(clean_value) > 2000:
+        raise RuntimeError("填入内容过长（最多 2000 字）")
 
     with SessionLocal() as session:
         section = session.get(Section, section_id)
@@ -513,18 +519,23 @@ def fill_placeholder(
         if row is None or col is None or row >= len(rows) or col >= len(rows[row]):
             raise RuntimeError("表格位置已变化，请刷新待填清单")
         current = str(rows[row][col] or "")
+        if clean_value == pattern:
+            raise RuntimeError("填入内容与原占位符相同")
+        rows[row][col] = replace_occurrence(current, pattern, " ".join(clean_value.split("\n")), occurrence)
     else:
         current = str(block.get("text") or "")
-
-    if pattern not in current:
-        raise RuntimeError("这个占位符已不存在，请刷新待填清单")
-    if current.replace(pattern, clean_value) == current:
-        raise RuntimeError("填入内容与原占位符相同")
-
-    if block.get("type") == "table":
-        rows[row][col] = current.replace(pattern, clean_value)
-    else:
-        block["text"] = current.replace(pattern, clean_value)
+        if clean_value == pattern:
+            raise RuntimeError("填入内容与原占位符相同")
+        replaced = replace_occurrence(current, pattern, clean_value, occurrence)
+        if "\n" in clean_value:
+            new_blocks = [
+                {"type": "text", "text": line.strip()}
+                for line in replaced.split("\n")
+                if line.strip()
+            ]
+            blocks[block_index : block_index + 1] = new_blocks or [{"type": "text", "text": replaced}]
+        else:
+            block["text"] = replaced
 
     return update_section(tender_id, section_id, blocks, expected_version=version, source="fill")
 
@@ -672,29 +683,32 @@ def apply_fills(tender_id: UUID, items: list[dict]) -> dict:
                 continue
             blocks = copy.deepcopy(row.blocks or [])
             changed = 0
-            for item in group:
+            # 同一个 pattern 的多处按 occurrence 从大到小替换，避免前面的替换让后面的序号偏移
+            for item in sorted(group, key=lambda it: -int(it.get("occurrence") or 0)):
                 index = item.get("block_index")
                 pattern = str(item.get("pattern") or "")
                 value = str(item.get("value") or "")
+                occurrence = int(item.get("occurrence") or 0)
                 if index is None or not pattern or not value:
                     continue
                 if index < 0 or index >= len(blocks):
                     continue
                 block = blocks[index]
-                if block.get("type") == "text":
-                    text = str(block.get("text") or "")
-                    if pattern in text:
-                        block["text"] = text.replace(pattern, value)
+                try:
+                    if block.get("type") == "text":
+                        text = str(block.get("text") or "")
+                        block["text"] = replace_occurrence(text, pattern, value, occurrence)
                         changed += 1
-                elif block.get("type") == "table":
-                    r, c = item.get("row"), item.get("col")
-                    rows = block.get("rows") or []
-                    if r is None or c is None or r >= len(rows) or c >= len(rows[r]):
-                        continue
-                    cell = str(rows[r][c] or "")
-                    if pattern in cell:
-                        rows[r][c] = cell.replace(pattern, value)
+                    elif block.get("type") == "table":
+                        r, c = item.get("row"), item.get("col")
+                        rows = block.get("rows") or []
+                        if r is None or c is None or r >= len(rows) or c >= len(rows[r]):
+                            continue
+                        cell = str(rows[r][c] or "")
+                        rows[r][c] = replace_occurrence(cell, pattern, value, occurrence)
                         changed += 1
+                except RuntimeError:
+                    continue
             if not changed:
                 continue
 

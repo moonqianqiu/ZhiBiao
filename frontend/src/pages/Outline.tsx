@@ -231,6 +231,18 @@ export default function Outline() {
   }
 
   const editingSection = sections.find((s) => s.id === editing) ?? null;
+  const strategyRows = Object.entries(
+    sections.reduce<Record<string, number>>((acc, s) => {
+      acc[s.strategy] = (acc[s.strategy] || 0) + 1;
+      return acc;
+    }, {}),
+  );
+  const STRATEGY_DESC: Record<string, string> = {
+    quoted: "格式页原文照录",
+    template: "模板 + 台账字段",
+    placeholder: "插图 / 证照占位",
+    llm: "模型写正文",
+  };
 
   return (
     <div className="page">
@@ -287,6 +299,36 @@ export default function Outline() {
         </button>
       </div>
 
+      <section className="panel structure-panel">
+        <header className="panel-head">
+          <div>
+            <h2>写作策略与篇幅</h2>
+            <p className="muted small">
+              大纲由否决条款与评分项确定性拼装；每章按策略决定是照录、套模板、留占位还是模型撰写。
+            </p>
+          </div>
+          <span className="muted small">
+            目标 {target.toLocaleString()} 字 · 已成稿 {actual.toLocaleString()} 字
+          </span>
+        </header>
+        <div className="word-progress">
+          <div
+            className="word-progress-bar"
+            style={{ width: `${target ? Math.min(100, Math.round((actual / target) * 100)) : 0}%` }}
+          />
+        </div>
+        <div className="strategy-grid">
+          {strategyRows.map(([key, count]) => (
+            <div className="strategy-card" key={key}>
+              <span className={`tag ${key}`}>{STRATEGY_TEXT[key] ?? key}</span>
+              <strong>{count}</strong>
+              <small>{STRATEGY_DESC[key] ?? "其他策略"}</small>
+            </div>
+          ))}
+          {strategyRows.length === 0 && <p className="empty">生成后显示各策略章节数量。</p>}
+        </div>
+      </section>
+
       <section className="panel">
         {sections.length === 0 ? (
           <p className="empty">还没有章节。点“生成标书”跑完整流程。</p>
@@ -298,6 +340,13 @@ export default function Outline() {
                   <span className="seq">{String(s.seq).padStart(2, "0")}</span>
                   <span className="outline-title">{s.title}</span>
                   <span className={`tag ${s.strategy}`}>{STRATEGY_TEXT[s.strategy] ?? s.strategy}</span>
+                  <span className="word-bar" title={`${s.word_count} / ${s.target_words || "—"} 字`}>
+                    <i
+                      style={{
+                        width: `${s.target_words ? Math.min(100, Math.round((s.word_count / s.target_words) * 100)) : 0}%`,
+                      }}
+                    />
+                  </span>
                   <span className="words">
                     {s.word_count}
                     <em> / {s.target_words || "—"} 字</em>
