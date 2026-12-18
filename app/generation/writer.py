@@ -48,13 +48,20 @@ def _facts_block(facts: dict[str, FactView]) -> str:
     return "\n".join(lines) or "- （台账信息缺失，正文中用【待填写】占位）"
 
 
-def _user_prompt(sec: OutlineSection, facts: dict[str, FactView], factors: list[str]) -> str:
+def _user_prompt(
+    sec: OutlineSection,
+    facts: dict[str, FactView],
+    factors: list[str],
+    material_block: str = "",
+) -> str:
     wants = "\n".join(f"- {x}" for x in factors) if factors else "- （本章不对应具体评分项，按招标文件常规要求写）"
+    material = f"\n\n{material_block}" if material_block.strip() else ""
     return (
         f"【项目信息】\n{_facts_block(facts)}\n\n"
         f"【本章标题】{sec.title}\n\n"
         f"【本章要应答的评审因素】\n{wants}\n\n"
-        f"【目标字数】约 {sec.target_words} 字\n\n"
+        f"【目标字数】约 {sec.target_words} 字"
+        f"{material}\n\n"
         "请开始写正文。"
     )
 
@@ -66,9 +73,10 @@ def _llm_body(
     llm: LLMClient,
     cfg: Settings,
     extra: str = "",
+    material_block: str = "",
 ) -> tuple[str, list[str], str]:
     system = PROMPT_PATH.read_text(encoding="utf-8")
-    user = _user_prompt(sec, facts, factors)
+    user = _user_prompt(sec, facts, factors, material_block)
     if extra:
         user = f"{user}\n\n{extra}"
     try:
@@ -95,6 +103,8 @@ def write_section(
     cfg: Settings | None = None,
     source_blocks: list[dict] | None = None,
     factors: list[str] | None = None,
+    material_block: str = "",
+    citations: list[dict] | None = None,
 ) -> SectionDraft:
     cfg = cfg or get_settings()
     factors = factors or []
@@ -102,6 +112,7 @@ def write_section(
     warnings: list[str] = []
     status = "ok"
     blocks: list[dict] = []
+    draft_citations: list[dict] = list(citations or []) if sec.strategy == "llm" else []
 
     if sec.strategy == "heading":
         warnings = ["格式汇编总标题，正文由下属表单组成"]
@@ -124,7 +135,9 @@ def write_section(
     else:
         if llm is None:
             raise ValueError("llm 分支需要 LLMClient")
-        body, warnings, status = _llm_body(sec, facts, factors, llm, cfg)
+        body, warnings, status = _llm_body(
+            sec, facts, factors, llm, cfg, material_block=material_block
+        )
         body, more, processed = postprocess(body, sec.target_words, cfg)
         warnings += more
         # 命中禁用词时重写一次：把"废标/无效投标"这类词从正文里拿掉
@@ -136,6 +149,7 @@ def write_section(
                 llm,
                 cfg,
                 extra="上一版正文出现了“废标/无效投标”这类词，本版严禁出现，改用“未通过评审”以外的中性表述或直接删句。",
+                material_block=material_block,
             )
             body3, more2, processed2 = postprocess(body2, sec.target_words, cfg)
             if processed2 != "failed":
@@ -152,6 +166,7 @@ def write_section(
     draft.status = status  # type: ignore[assignment]
     draft.warnings = warnings
     draft.blocks = blocks
+    draft.citations = draft_citations
     draft.elapsed_ms = int((time.perf_counter() - started) * 1000)
     return draft
 
@@ -167,10 +182,14 @@ def write_all(
     factors_by_section: dict[int, list[str]] | None = None,
     pages: dict[int, dict] | None = None,
     tables: dict[int, dict] | None = None,
+    material_blocks: dict[int, str] | None = None,
+    citations_by_section: dict[int, list[dict]] | None = None,
     progress=None,
 ) -> GenerateResult:
     cfg = cfg or get_settings()
     factors_by_section = factors_by_section or {}
+    material_blocks = material_blocks or {}
+    citations_by_section = citations_by_section or {}
     picked = [s for s in sections if only is None or s.seq in only][: limit or None]
 
     drafts: list[SectionDraft] = []
@@ -185,6 +204,8 @@ def write_all(
             cfg=cfg,
             source_blocks=source_blocks,
             factors=factors_by_section.get(sec.seq, []),
+            material_block=material_blocks.get(sec.seq, ""),
+            citations=citations_by_section.get(sec.seq, []),
         )
         drafts.append(draft)
         if progress:

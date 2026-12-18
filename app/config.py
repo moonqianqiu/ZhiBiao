@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     upload_dir: Path = PROJECT_ROOT / "data" / "uploads"
     export_dir: Path = PROJECT_ROOT / "data" / "exports"
     template_dir: Path = PROJECT_ROOT / "data" / "templates"
+    knowledge_dir: Path = PROJECT_ROOT / "data" / "knowledge"
     # 体检渲染缓存：同一个 docx 只让 LibreOffice 渲一次（S2 那种 210 页的要 20 秒）
     render_cache_dir: Path = PROJECT_ROOT / "data" / "cache" / "render"
 
@@ -130,6 +131,7 @@ class Settings(BaseSettings):
             self.upload_dir,
             self.export_dir,
             self.template_dir,
+            self.knowledge_dir,
             self.render_cache_dir,
         ):
             p.mkdir(parents=True, exist_ok=True)

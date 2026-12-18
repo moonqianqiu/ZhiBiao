@@ -8,7 +8,7 @@ import pytest
 
 from app.core.db import SessionLocal
 from app.core.models import Run, Tender
-from app.services.usage import UsageRecorder, summary
+from app.services.usage import UsageRecorder, dashboard, summary
 
 
 @pytest.fixture()
@@ -50,3 +50,27 @@ def test_recorder_keeps_error_text(tender_id) -> None:
         row = session.query(Run).filter(Run.tender_id == tender_id).one()
     assert row.error is not None
     assert "timeout" in row.error
+
+
+def test_dashboard_aggregates_runs(tender_id) -> None:
+    recorder = UsageRecorder(tender_id)
+    recorder("extract", "test-model-a", 100, 20, 500, None)
+    recorder("generate", "test-model-b", 200, 80, 1500, None)
+    recorder("generate", "test-model-b", 0, 0, 50, "timeout")
+
+    with SessionLocal() as session:
+        got = dashboard(session, days=7)
+
+    assert got["days"] == 7
+    assert len(got["daily"]) == 7
+    assert got["totals"]["calls"] >= 3
+    assert got["totals"]["tokens"] >= 400
+    assert got["totals"]["errors"] >= 1
+    by_model = {x["model"]: x for x in got["by_model"]}
+    assert by_model["test-model-b"]["calls"] >= 2
+    by_stage = {x["stage"]: x for x in got["by_stage"]}
+    assert by_stage["generate"]["calls"] >= 2
+    by_tender = {x["tender_id"]: x for x in got["by_tender"]}
+    assert str(tender_id) in {str(k) for k in by_tender}
+    today = got["daily"][-1]
+    assert today["date"] and today["calls"] >= 3

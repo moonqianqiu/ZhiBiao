@@ -12,7 +12,7 @@ from app.api.schemas import BidDocOut
 from app.config import get_settings
 from app.core.db import get_session
 from app.core.models import BidDoc, Tender
-from app.services import bidcheck
+from app.services import audit, bidcheck
 
 router = APIRouter(prefix="/bidcheck", tags=["bidcheck"])
 
@@ -54,6 +54,14 @@ async def upload_bid_doc(
             status_code=422,
             detail={"code": "parse_failed", "message": f"读不出这份 docx：{type(exc).__name__}: {exc}"},
         ) from exc
+    audit.record(
+        session,
+        "bidcheck.upload",
+        object_type="bid_doc",
+        object_id=row.id,
+        tender_id=tender_id,
+        detail={"filename": name, "bytes": len(data), "sections": row.sections, "allow_ai_egress": allow_ai_egress},
+    )
     session.commit()
     return BidDocOut.model_validate(row)
 
@@ -92,5 +100,13 @@ def delete_bid_doc(doc_id: UUID, session: Session = Depends(get_session)) -> Non
     row = session.get(BidDoc, doc_id)
     if row is None:
         raise HTTPException(status_code=404, detail={"code": "not_found", "message": "没有这份体检记录"})
+    audit.record(
+        session,
+        "bidcheck.delete",
+        object_type="bid_doc",
+        object_id=doc_id,
+        tender_id=row.tender_id,
+        detail={"filename": row.filename},
+    )
     session.delete(row)
     session.commit()

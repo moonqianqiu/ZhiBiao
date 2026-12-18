@@ -17,6 +17,7 @@ from app.core.models import (
     Issue,
     Page,
     RejectItem,
+    RewriteSuggestion,
     Run,
     ScoreItem,
     Section,
@@ -46,7 +47,7 @@ def upsert_tender(session: Session, filename: str, page_count: int, meta: dict[s
 
 def reset_pipeline(session: Session, tender_id: UUID) -> None:
     """重跑某个招标文件前清掉全部阶段产物，保留 tender 本身（id 不变）。"""
-    for model in (Page, DocSection, Extraction, TenderFact, ScoreItem, RejectItem, Issue, SectionRevision, Section, Run):
+    for model in (Page, DocSection, Extraction, TenderFact, ScoreItem, RejectItem, Issue, RewriteSuggestion, SectionRevision, Section, Run):
         session.execute(delete(model).where(model.tender_id == tender_id))
     session.flush()
 
@@ -146,6 +147,7 @@ def store_generation(session: Session, tender_id: UUID, gen: dict[str, Any]) -> 
                 word_count=int(sec.get("word_count") or 0),
                 blocking_issues=sec.get("warnings") or [],
                 blocks=sec.get("blocks") or [],
+                citations=sec.get("citations") or [],
             )
         )
     session.flush()

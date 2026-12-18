@@ -16,7 +16,7 @@ from uuid import UUID
 from app.config import get_settings
 from app.core.db import SessionLocal
 from app.core.models import Job, Tender
-from app.services import jobs, pipeline
+from app.services import audit, jobs, pipeline
 
 log = logging.getLogger("zhibiao.worker")
 
@@ -78,6 +78,17 @@ class Worker:
                     raise RuntimeError("extract 任务缺少 module")
                 pipeline.rerun_extract(tender_id, module, cfg, report)
                 report(95, "重算检查")
+            elif kind == "rewrite":
+                report(5, "准备改写段落")
+                result = pipeline.rewrite_block(tender_id, payload, cfg, report)
+                with SessionLocal() as session, session.begin():
+                    job_row = session.get(Job, job_id)
+                    if job_row is not None:
+                        job_row.payload = {
+                            **(job_row.payload or {}),
+                            "rewrite_id": result["rewrite_id"],
+                        }
+                    jobs.heartbeat(session, job_id, 98)
             elif kind == "export":
                 with_toc = bool(payload.get("toc"))
                 do_verify = bool(payload.get("verify"))
@@ -126,7 +137,22 @@ class Worker:
         touch_tender: bool = True,
     ) -> None:
         with SessionLocal() as session, session.begin():
+            job = session.get(Job, job_id)
+            kind = job.kind if job else "unknown"
             jobs.finish(session, job_id, status, error)
+            audit.record(
+                session,
+                f"job.{status}",
+                object_type="job",
+                object_id=job_id,
+                tender_id=tender_id,
+                result="error" if status == "failed" else "ok",
+                detail={
+                    "kind": kind,
+                    "elapsed_ms": elapsed_ms,
+                    "error": (error or "")[:500] or None,
+                },
+            )
             if tender_id is None or not touch_tender:
                 return
             tender = session.get(Tender, tender_id)

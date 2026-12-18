@@ -5,11 +5,13 @@ import TenderHeader from "../components/TenderHeader";
 import { fmtTime, STRATEGY_TEXT } from "../format";
 import { useJob } from "../useJob";
 import { useTender } from "../useTender";
+import RewriteModal from "./RewriteModal";
 
 const REVISION_SOURCE: Record<string, string> = {
   manual: "手工保存",
   regenerate: "重跑本章",
   restore: "恢复版本",
+  rewrite: "AI 改写",
 };
 
 function previewText(blocks: Block[]): string {
@@ -39,6 +41,9 @@ export default function Outline() {
   const [revisions, setRevisions] = useState<Revision[]>([]);
   const [revLoading, setRevLoading] = useState(false);
   const [preview, setPreview] = useState<number | null>(null);
+  const [rewriteTarget, setRewriteTarget] = useState<{ section: Section; blockIndex: number } | null>(
+    null,
+  );
 
   const refresh = () => {
     if (!id) return;
@@ -230,6 +235,19 @@ export default function Outline() {
     }
   }
 
+  function handleRewriteApplied(saved: Section) {
+    setSections((list) => list.map((s) => (s.id === saved.id ? saved : s)));
+    setDraft(structuredClone(saved.blocks ?? []));
+    setDraftTitle(saved.title);
+    setNote(
+      `第 ${saved.seq} 章已应用 AI 改写：${saved.word_count} 字，检查结果已重算；可在版本历史中查看或恢复旧版。`,
+    );
+    if (id) {
+      void api.runs(id).then((r) => setUsage(r.summary));
+      if (historyFor === saved.id) void api.revisions(id, saved.id).then(setRevisions);
+    }
+  }
+
   const editingSection = sections.find((s) => s.id === editing) ?? null;
   const strategyRows = Object.entries(
     sections.reduce<Record<string, number>>((acc, s) => {
@@ -334,7 +352,11 @@ export default function Outline() {
           <p className="empty">还没有章节。点“生成标书”跑完整流程。</p>
         ) : (
           <ol className="outline-list">
-            {sections.map((s) => (
+            {sections.map((s) => {
+              const unsavedDraft =
+                editing === s.id &&
+                (draftTitle !== s.title || JSON.stringify(draft) !== JSON.stringify(s.blocks ?? []));
+              return (
               <li key={s.id} id={`section-${s.id}`} className={open === s.id ? "open" : ""}>
                 <button className="outline-row" onClick={() => setOpen(open === s.id ? null : s.id)}>
                   <span className="seq">{String(s.seq).padStart(2, "0")}</span>
@@ -466,9 +488,23 @@ export default function Outline() {
                                 下移
                               </button>
                               {block.type === "text" ? (
-                                <button className="ghost mini" onClick={() => addParagraph(index)}>
-                                  下方加段落
-                                </button>
+                                <>
+                                  <button
+                                    className="ghost mini ai"
+                                    disabled={unsavedDraft}
+                                    title={
+                                      unsavedDraft
+                                        ? "当前有未保存的修改，请先保存后再使用 AI 改写"
+                                        : "对这一段落进行扩写 / 润色 / 缩写 / 重写，先预览再应用"
+                                    }
+                                    onClick={() => setRewriteTarget({ section: s, blockIndex: index })}
+                                  >
+                                    ✨ AI 改写
+                                  </button>
+                                  <button className="ghost mini" onClick={() => addParagraph(index)}>
+                                    下方加段落
+                                  </button>
+                                </>
                               ) : (
                                 <>
                                   <button
@@ -537,14 +573,31 @@ export default function Outline() {
                         </button>
                       </div>
                     ) : s.body ? (
-                      <p>{s.body.length > 1200 ? `${s.body.slice(0, 1200)}…` : s.body}</p>
+                      <>
+                        <p>{s.body.length > 1200 ? `${s.body.slice(0, 1200)}…` : s.body}</p>
+                        {s.citations && s.citations.length > 0 && (
+                          <div className="section-citations">
+                            <span className="edit-label">生成引用素材</span>
+                            <div className="rewrite-citation-list">
+                              {s.citations.map((c, idx) => (
+                                <span className="know-tag" key={`${c.chunk_id ?? idx}-${idx}`}>
+                                  《{c.title ?? c.filename ?? "企业素材"}》
+                                  {c.heading ? ` · ${c.heading}` : ""}
+                                  {c.page ? ` · 第 ${c.page} 页` : ""}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </>
                     ) : (
                       <p className="muted">这一章没有正文（可能是空壳总标题）。</p>
                     )}
                   </div>
                 )}
               </li>
-            ))}
+            );
+            })}
           </ol>
         )}
       </section>
@@ -553,6 +606,16 @@ export default function Outline() {
         <p className="muted">
           正在编辑第 {editingSection.seq} 章《{editingSection.title}》，共 {draft.length} 个内容块。
         </p>
+      )}
+
+      {rewriteTarget && id && (
+        <RewriteModal
+          tenderId={id}
+          section={rewriteTarget.section}
+          blockIndex={rewriteTarget.blockIndex}
+          onClose={() => setRewriteTarget(null)}
+          onApplied={handleRewriteApplied}
+        />
       )}
     </div>
   );

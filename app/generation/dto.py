@@ -28,6 +28,8 @@ class SectionDraft(BaseModel):
     elapsed_ms: int = 0
     # 结构化内容：段落与表格按顺序排列，docx 导出只认这个
     blocks: list[dict] = Field(default_factory=list)
+    # 写作时引用的企业素材快照，供页面展示来源
+    citations: list[dict] = Field(default_factory=list)
 
 
 class GenerateResult(BaseModel):

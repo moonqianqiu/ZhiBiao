@@ -107,6 +107,7 @@ class SectionOut(BaseModel):
     word_count: int
     body: str = ""
     blocks: list[dict] = []
+    citations: list[dict[str, Any]] = []
     version: int = 1
 
 
@@ -320,6 +321,131 @@ class RunOut(BaseModel):
     completion_tokens: int
     ms: int
     error: str | None
+    created_at: datetime | None = None
+
+
+class AuditLogOut(BaseModel):
+    id: int
+    created_at: datetime
+    actor_id: UUID | None = None
+    actor_name: str = "local"
+    action: str
+    object_type: str = ""
+    object_id: str | None = None
+    tender_id: UUID | None = None
+    tender_filename: str = ""
+    result: str = "ok"
+    detail: dict[str, Any] = {}
+
+
+class AuditOut(BaseModel):
+    items: list[AuditLogOut]
+    total: int
+    limit: int
+    offset: int
+    actions: list[str] = []
+
+
+class KnowledgeDocOut(BaseModel):
+    id: UUID
+    title: str
+    filename: str
+    doc_type: str
+    doc_type_label: str
+    tags: list[str] = []
+    expiry_date: str = ""
+    enabled: bool = True
+    chunk_count: int = 0
+    char_count: int = 0
+    embedded_chunks: int = 0
+    meta: dict[str, Any] = {}
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class KnowledgeChunkOut(BaseModel):
+    id: int
+    chunk_index: int
+    heading: str = ""
+    page: int | None = None
+    text: str
+    char_count: int = 0
+    has_embedding: bool = False
+
+
+class KnowledgeDetailOut(KnowledgeDocOut):
+    chunks: list[KnowledgeChunkOut] = []
+
+
+class KnowledgeUpdateIn(BaseModel):
+    title: str | None = None
+    doc_type: str | None = None
+    tags: str | list[str] | None = None
+    expiry_date: str | None = None
+    enabled: bool | None = None
+
+
+class KnowledgeSearchIn(BaseModel):
+    query: str
+    top_k: int = 5
+    doc_type: str = ""
+    semantic: bool = False
+
+
+class KnowledgeSearchItem(BaseModel):
+    chunk_id: int
+    document_id: UUID
+    document_title: str
+    filename: str
+    doc_type: str
+    doc_type_label: str
+    tags: list[str] = []
+    heading: str = ""
+    page: int | None = None
+    text: str
+    snippet: str
+    score: float
+    keyword_score: float
+    semantic_score: float
+
+
+class KnowledgeSearchOut(BaseModel):
+    query: str
+    mode: str
+    semantic_used: bool = False
+    semantic_note: str = ""
+    total_scanned: int = 0
+    items: list[KnowledgeSearchItem] = []
+
+
+class KnowledgeTypesOut(BaseModel):
+    types: list[dict[str, str]]
+
+
+class RewriteIn(BaseModel):
+    block_index: int
+    mode: str = "expand"  # expand | polish | shorten | rewrite
+    target_words: int | None = None
+    instruction: str = ""
+    use_materials: bool = True
+
+
+class RewriteOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    tender_id: UUID
+    section_id: int
+    section_version: int
+    block_index: int
+    mode: str
+    instruction: str = ""
+    original_text: str
+    proposed_text: str
+    citations: list[dict[str, Any]] = []
+    meta: dict[str, Any] = {}
+    status: str = "pending"
+    created_at: datetime | None = None
 
 
 class RunsOut(BaseModel):

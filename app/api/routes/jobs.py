@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.api.schemas import JobOut
 from app.core.db import SessionLocal, get_session
 from app.core.models import Job
-from app.services import jobs
+from app.services import audit, jobs
 from fastapi import Depends
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -26,6 +26,7 @@ def _payload(job: Job) -> dict:
         "id": str(job.id),
         "tender_id": str(job.tender_id) if job.tender_id else None,
         "kind": job.kind,
+        "payload": job.payload or {},
         "status": job.status,
         "progress": job.progress,
         "attempt": job.attempt,
@@ -45,9 +46,18 @@ def get_job(job_id: UUID, session: Session = Depends(get_session)) -> JobOut:
 @router.post("/{job_id}/cancel")
 def cancel_job(job_id: UUID, session: Session = Depends(get_session)) -> dict:
     """取消任务：排队中的直接取消；运行中的置中止标记，worker 在阶段边界停下。"""
+    job = session.get(Job, job_id)
     status = jobs.request_cancel(session, job_id)
     if status == "missing":
         raise HTTPException(status_code=404, detail="任务不存在")
+    audit.record(
+        session,
+        "job.cancel",
+        object_type="job",
+        object_id=job_id,
+        tender_id=job.tender_id if job else None,
+        detail={"status": status, "kind": job.kind if job else ""},
+    )
     session.commit()
     return {
         "status": status,

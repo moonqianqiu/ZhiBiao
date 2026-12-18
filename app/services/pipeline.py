@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import tempfile
 import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select
 
@@ -28,6 +29,7 @@ from app.core.models import (
     Issue,
     Job,
     RejectItem,
+    RewriteSuggestion,
     ScoreItem,
     Section,
     SectionRevision,
@@ -38,11 +40,12 @@ from app.extraction import extract_all
 from app.extraction.runner import MODULES
 from app.generation import write_all
 from app.generation.blocks import blocks_to_text
-from app.llm.client import LLMClient
+from app.llm.client import LLMClient, LLMUnavailable
 from app.outline import build_outline
 from app.outline.builder import ScoreItemBrief
 from app.outline.dto import OutlineSection
 from app.outline.forms import FormItem
+from app.services import knowledge
 from app.services.placeholders import replace_occurrence
 from app.parsing import parse_tender
 from app.parsing.dto import ParsedTender
@@ -53,6 +56,13 @@ from app.services.usage import UsageRecorder, summary as usage_summary
 Report = Callable[[int, str], None]
 
 EXPORT_HISTORY_KEEP = 10
+REWRITE_PROMPT_PATH = Path(__file__).resolve().parent.parent / "generation" / "prompts" / "rewrite.md"
+REWRITE_MODES = {
+    "expand": "扩写",
+    "polish": "润色",
+    "shorten": "缩写",
+    "rewrite": "重写",
+}
 
 STAGE_LABELS = {
     "parse": "解析 PDF",
@@ -214,6 +224,18 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
         done += 1
         report(57 + int(28 * done / total), f"写作：{d.seq:02d} {d.title[:24]}（{d.word_count} 字）")
 
+    material_blocks: dict[int, str] = {}
+    citations_by_section: dict[int, list[dict]] = {}
+    with SessionLocal() as session:
+        for sec in sections:
+            if sec.strategy != "llm":
+                continue
+            query = knowledge.build_query(sec.title, factors_by_section.get(sec.seq, []))
+            block, citations = knowledge.search_for_generation(session, query, top_k=3, cfg=cfg)
+            if block:
+                material_blocks[sec.seq] = block
+                citations_by_section[sec.seq] = citations
+
     result = write_all(
         sections,
         _facts(extract_json),
@@ -222,6 +244,8 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
         factors_by_section=factors_by_section,
         pages=pages_map,
         tables=tables,
+        material_blocks=material_blocks,
+        citations_by_section=citations_by_section,
         progress=on_section,
     )
     gen_json = json.loads(result.model_dump_json())
@@ -306,6 +330,7 @@ def _gen_from_session(session, tender_id: UUID) -> dict:
                 "word_count": s.word_count,
                 "target_words": s.target_words,
                 "blocks": s.blocks or [],
+                "citations": s.citations or [],
             }
             for s in rows
         ]
@@ -429,6 +454,7 @@ def update_section(
     expected_version: int | None = None,
     title: str | None = None,
     source: str = "manual",
+    citations: list[dict] | None = None,
 ) -> dict:
     """手工编辑一章（段落与表格单元格），保存后重算整份检查。"""
     extract_json = read_artifact(tender_id, "extract")
@@ -462,6 +488,8 @@ def update_section(
         row.body = body
         row.word_count = word_count
         row.blocking_issues = []
+        if citations is not None:
+            row.citations = citations
         row.version += 1
         session.flush()
 
@@ -919,6 +947,15 @@ def regenerate_section(tender_id: UUID, section_id: int, cfg: Settings) -> dict:
     for p in parse_json.get("pages", []):
         for t in p.get("tables", []):
             tables[t["index"]] = t
+    target_factors = [factor_of[i] for i in target.score_item_ids if i in factor_of]
+    material_block = ""
+    citations: list[dict] = []
+    if target.strategy == "llm":
+        with SessionLocal() as session:
+            query = knowledge.build_query(target.title, target_factors)
+            material_block, citations = knowledge.search_for_generation(
+                session, query, top_k=3, cfg=cfg
+            )
 
     facts_view = {
         f["fact_key"]: FactView(
@@ -936,9 +973,11 @@ def regenerate_section(tender_id: UUID, section_id: int, cfg: Settings) -> dict:
         llm=llm,
         cfg=cfg,
         only={seq},
-        factors_by_section={seq: [factor_of[i] for i in target.score_item_ids if i in factor_of]},
+        factors_by_section={seq: target_factors},
         pages=pages_map,
         tables=tables,
+        material_blocks={seq: material_block} if material_block else {},
+        citations_by_section={seq: citations} if citations else {},
     )
     draft = result.sections[0]
 
@@ -951,6 +990,7 @@ def regenerate_section(tender_id: UUID, section_id: int, cfg: Settings) -> dict:
         row.blocks = draft.blocks
         row.word_count = draft.word_count
         row.blocking_issues = draft.warnings
+        row.citations = draft.citations
         row.version += 1
         session.flush()
 
@@ -967,6 +1007,208 @@ def regenerate_section(tender_id: UUID, section_id: int, cfg: Settings) -> dict:
         "status": draft.status,
         "warnings": draft.warnings,
     }
+
+
+def _clean_rewrite(text: str) -> str:
+    clean = (text or "").strip()
+    clean = re.sub(r"^```(?:text|markdown)?\s*|\s*```$", "", clean, flags=re.S).strip()
+    clean = re.sub(r"^(?:改写后|改写结果|正文|新文)\s*[:：]\s*", "", clean)
+    clean = re.sub(r"\n{3,}", "\n\n", clean)
+    return clean.strip()
+
+
+def rewrite_block(
+    tender_id: UUID,
+    payload: dict,
+    cfg: Settings,
+    report: Report = _noop,
+) -> dict:
+    """生成单段改写建议并落库，不直接改正文；用户预览确认后再 apply。"""
+    started = time.time()
+    report(5, "读取原段落")
+    section_id = int(payload.get("section_id") or 0)
+    block_index = int(payload.get("block_index") or 0)
+    mode = str(payload.get("mode") or "expand")
+    if mode not in REWRITE_MODES:
+        raise RuntimeError(f"不支持的改写模式：{mode}")
+    instruction = str(payload.get("instruction") or "").strip()[:500]
+    use_materials = bool(payload.get("use_materials", True))
+    target_raw = payload.get("target_words")
+
+    extract_json = read_artifact(tender_id, "extract") or {}
+    outline_json = read_artifact(tender_id, "outline") or {}
+    with SessionLocal() as session:
+        row = session.get(Section, section_id)
+        if row is None or row.tender_id != tender_id:
+            raise RuntimeError("章节不存在")
+        blocks = row.blocks or []
+        if block_index < 0 or block_index >= len(blocks):
+            raise RuntimeError("段落位置已变化，请刷新章节后重试")
+        block = blocks[block_index]
+        if block.get("type") != "text":
+            raise RuntimeError("目前只支持改写文本段落，表格请手工编辑")
+        original = str(block.get("text") or "").strip()
+        if not original:
+            raise RuntimeError("这一段是空的，请先输入内容再改写")
+        section_title = row.title
+        section_version = row.version
+        seq = row.seq
+    if len(original) > 3000:
+        raise RuntimeError("原段落过长（最多 3000 字）")
+
+    try:
+        target = int(target_raw) if target_raw not in (None, "") else None
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("目标字数不合法") from exc
+    if target is None:
+        if mode == "expand":
+            target = max(len(original) * 2, len(original) + 120)
+        elif mode == "shorten":
+            target = max(40, int(len(original) * 0.6))
+        else:
+            target = len(original)
+    target = max(40, min(int(target), 4000))
+
+    factors: list[str] = []
+    target_outline = next(
+        (s for s in outline_json.get("sections", []) if s.get("seq") == seq), None
+    )
+    if target_outline:
+        factor_of = _factor_of(extract_json)
+        factors = [
+            factor_of[i] for i in (target_outline.get("score_item_ids") or []) if i in factor_of
+        ]
+
+    report(25, "检索企业素材")
+    material_block = ""
+    citations: list[dict] = []
+    if use_materials:
+        with SessionLocal() as session:
+            query = knowledge.build_query(section_title, factors, original[:800])
+            material_block, citations = knowledge.search_for_generation(
+                session, query, top_k=3, cfg=cfg
+            )
+
+    report(45, "调用模型改写")
+    llm = LLMClient(cfg, on_usage=UsageRecorder(tender_id))
+    llm.stage = "rewrite"
+    if not llm.available:
+        raise RuntimeError("LLM 未配置：请检查 .env 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL")
+    system = REWRITE_PROMPT_PATH.read_text(encoding="utf-8")
+    factor_text = "\n".join(f"- {x}" for x in factors) or "- （本章不对应具体评分项，按常规写法）"
+    lower = max(40, int(target * 0.8))
+    upper = max(lower, int(target * 1.2))
+    user = (
+        f"【字数硬约束】全文控制在 {lower}–{upper} 个汉字之间（目标约 {target} 字，按汉字个数统计，明显超出上限视为不合格）。\n\n"
+        f"【章节标题】{section_title}\n\n"
+        f"【评审/评分要求】\n{factor_text}\n\n"
+        f"【改写模式】{REWRITE_MODES[mode]}（原文 {len(original)} 个汉字）\n"
+        f"【补充要求】{instruction or '无'}\n\n"
+        f"【原文段落】\n{original}"
+    )
+    if material_block:
+        user = f"{user}\n\n{material_block}"
+    user = f"{user}\n\n请直接输出改写后的正文，并确保汉字数不超过 {upper} 字。"
+    try:
+        raw = llm.call_text(
+            system,
+            user,
+            max_tokens=min(6000, max(cfg.gen_max_tokens, int(target * 1.8) + 500)),
+        )
+    except LLMUnavailable as exc:
+        raise RuntimeError(f"改写失败：{exc}") from exc
+    proposed = _clean_rewrite(raw)
+    if not proposed:
+        raise RuntimeError("模型没有返回改写内容")
+
+    report(85, "保存改写建议")
+    elapsed_ms = int((time.time() - started) * 1000)
+    with SessionLocal() as session, session.begin():
+        suggestion = RewriteSuggestion(
+            id=uuid4(),
+            tender_id=tender_id,
+            section_id=section_id,
+            section_version=section_version,
+            block_index=block_index,
+            mode=mode,
+            instruction=instruction,
+            original_text=original,
+            proposed_text=proposed,
+            citations=citations,
+            meta={
+                "word_before": len(original),
+                "word_after": len(proposed),
+                "target_words": target,
+                "use_materials": use_materials,
+                "elapsed_ms": elapsed_ms,
+            },
+            status="pending",
+        )
+        session.add(suggestion)
+        session.flush()
+        rewrite_id = str(suggestion.id)
+    return {
+        "rewrite_id": rewrite_id,
+        "section_id": section_id,
+        "block_index": block_index,
+        "mode": mode,
+        "word_before": len(original),
+        "word_after": len(proposed),
+        "citations": citations,
+    }
+
+
+def apply_rewrite(tender_id: UUID, rewrite_id: UUID) -> dict:
+    """应用改写建议：替换段落块（可扩成多段），走版本历史并重算检查。"""
+    with SessionLocal() as session:
+        suggestion = session.get(RewriteSuggestion, rewrite_id)
+        if suggestion is None or suggestion.tender_id != tender_id:
+            raise RuntimeError("改写建议不存在")
+        if suggestion.status != "pending":
+            raise RuntimeError("这条改写建议已处理")
+        row = session.get(Section, suggestion.section_id)
+        if row is None or row.tender_id != tender_id:
+            raise RuntimeError("章节不存在")
+        if row.version != suggestion.section_version:
+            raise RuntimeError(
+                f"这一章已被修改（当前 v{row.version}，建议基于 v{suggestion.section_version}），请重新生成改写"
+            )
+        blocks = copy.deepcopy(row.blocks or [])
+        idx = suggestion.block_index
+        if idx < 0 or idx >= len(blocks) or blocks[idx].get("type") != "text":
+            raise RuntimeError("段落位置已变化，请重新生成改写")
+        if str(blocks[idx].get("text") or "").strip() != suggestion.original_text.strip():
+            raise RuntimeError("原段落内容已变化，请重新生成改写")
+        paragraphs = [p.strip() for p in re.split(r"\n+", suggestion.proposed_text) if p.strip()]
+        if not paragraphs:
+            raise RuntimeError("改写结果为空")
+        blocks[idx : idx + 1] = [{"type": "text", "text": p} for p in paragraphs]
+        section_id = suggestion.section_id
+        expected_version = suggestion.section_version
+        citations = list(suggestion.citations or [])
+    saved = update_section(
+        tender_id,
+        section_id,
+        blocks,
+        expected_version=expected_version,
+        source="rewrite",
+        citations=citations if citations else None,
+    )
+    with SessionLocal() as session, session.begin():
+        suggestion = session.get(RewriteSuggestion, rewrite_id)
+        if suggestion is not None:
+            suggestion.status = "applied"
+    return saved
+
+
+def discard_rewrite(tender_id: UUID, rewrite_id: UUID) -> bool:
+    with SessionLocal() as session, session.begin():
+        suggestion = session.get(RewriteSuggestion, rewrite_id)
+        if suggestion is None or suggestion.tender_id != tender_id:
+            return False
+        if suggestion.status == "pending":
+            suggestion.status = "discarded"
+        return True
 
 
 def build_export_payload(tender_id: UUID) -> tuple[dict, dict[str, str]]:

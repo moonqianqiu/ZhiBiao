@@ -130,6 +130,15 @@ export interface Section {
   body: string;
   blocks: Block[];
   version: number;
+  citations?: Array<{
+    chunk_id?: number;
+    document_id?: string;
+    title?: string;
+    filename?: string;
+    heading?: string;
+    page?: number | null;
+    score?: number;
+  }>;
 }
 
 export interface Revision {
@@ -326,6 +335,131 @@ export interface RecycleItem {
   size_bytes: number;
 }
 
+export interface UsageBucket {
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  tokens: number;
+  ms: number;
+  errors: number;
+}
+
+export interface UsageDaily extends UsageBucket {
+  date: string;
+}
+
+export interface UsageDashboard {
+  days: number;
+  totals: UsageBucket;
+  daily: UsageDaily[];
+  by_model: Array<UsageBucket & { model: string }>;
+  by_stage: Array<UsageBucket & { stage: string }>;
+  by_tender: Array<UsageBucket & { tender_id: string; filename: string }>;
+}
+
+export interface AuditLog {
+  id: number;
+  created_at: string;
+  actor_id: string | null;
+  actor_name: string;
+  action: string;
+  object_type: string;
+  object_id: string | null;
+  tender_id: string | null;
+  tender_filename: string;
+  result: string;
+  detail: Record<string, unknown>;
+}
+
+export interface AuditResult {
+  items: AuditLog[];
+  total: number;
+  limit: number;
+  offset: number;
+  actions: string[];
+}
+
+export interface KnowledgeDoc {
+  id: string;
+  title: string;
+  filename: string;
+  doc_type: string;
+  doc_type_label: string;
+  tags: string[];
+  expiry_date: string;
+  enabled: boolean;
+  chunk_count: number;
+  char_count: number;
+  embedded_chunks: number;
+  meta: Record<string, unknown>;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface KnowledgeChunk {
+  id: number;
+  chunk_index: number;
+  heading: string;
+  page: number | null;
+  text: string;
+  char_count: number;
+  has_embedding: boolean;
+}
+
+export interface KnowledgeDetail extends KnowledgeDoc {
+  chunks: KnowledgeChunk[];
+}
+
+export interface KnowledgeSearchItem {
+  chunk_id: number;
+  document_id: string;
+  document_title: string;
+  filename: string;
+  doc_type: string;
+  doc_type_label: string;
+  tags: string[];
+  heading: string;
+  page: number | null;
+  text: string;
+  snippet: string;
+  score: number;
+  keyword_score: number;
+  semantic_score: number;
+}
+
+export interface KnowledgeSearchResult {
+  query: string;
+  mode: string;
+  semantic_used: boolean;
+  semantic_note: string;
+  total_scanned: number;
+  items: KnowledgeSearchItem[];
+}
+
+export interface RewriteSuggestion {
+  id: string;
+  tender_id: string;
+  section_id: number;
+  section_version: number;
+  block_index: number;
+  mode: string;
+  instruction: string;
+  original_text: string;
+  proposed_text: string;
+  citations: Array<{
+    chunk_id: number;
+    document_id: string;
+    title: string;
+    filename?: string;
+    heading?: string;
+    page?: number | null;
+    score?: number;
+  }>;
+  meta: Record<string, unknown>;
+  status: string;
+  created_at: string | null;
+}
+
 export interface RecycleBin {
   items: RecycleItem[];
   total_bytes: number;
@@ -506,4 +640,78 @@ export const api = {
     fetch(`${BASE}/tenders/${id}/restore`, { method: "POST" }).then((r) => json<Tender>(r)),
   purgeTender: (id: string) =>
     fetch(`${BASE}/tenders/${id}/purge`, { method: "POST" }).then((r) => json<{ purged: boolean }>(r)),
+  usage: (days = 30) =>
+    fetch(`${BASE}/usage/summary?days=${days}`).then((r) => json<UsageDashboard>(r)),
+  audit: (params: {
+    action?: string;
+    result?: string;
+    limit?: number;
+    offset?: number;
+  } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.action) sp.set("action", params.action);
+    if (params.result) sp.set("result", params.result);
+    if (params.limit !== undefined) sp.set("limit", String(params.limit));
+    if (params.offset !== undefined) sp.set("offset", String(params.offset));
+    return fetch(`${BASE}/audit?${sp.toString()}`).then((r) => json<AuditResult>(r));
+  },
+  knowledgeDocs: () => fetch(`${BASE}/knowledge`).then((r) => json<KnowledgeDoc[]>(r)),
+  knowledgeTypes: () =>
+    fetch(`${BASE}/knowledge/types`).then((r) => json<{ types: Array<{ value: string; label: string }> }>(r)),
+  uploadKnowledge: (file: File, meta: { title?: string; doc_type?: string; tags?: string; expiry_date?: string }) => {
+    const data = new FormData();
+    data.append("file", file);
+    data.append("title", meta.title ?? "");
+    data.append("doc_type", meta.doc_type ?? "other");
+    data.append("tags", meta.tags ?? "");
+    data.append("expiry_date", meta.expiry_date ?? "");
+    return fetch(`${BASE}/knowledge`, { method: "POST", body: data }).then((r) => json<KnowledgeDoc>(r));
+  },
+  knowledgeDetail: (id: string) =>
+    fetch(`${BASE}/knowledge/${id}`).then((r) => json<KnowledgeDetail>(r)),
+  updateKnowledge: (
+    id: string,
+    patch: { title?: string; doc_type?: string; tags?: string[]; expiry_date?: string; enabled?: boolean },
+  ) =>
+    fetch(`${BASE}/knowledge/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }).then((r) => json<KnowledgeDoc>(r)),
+  deleteKnowledge: (id: string) =>
+    fetch(`${BASE}/knowledge/${id}`, { method: "DELETE" }).then((r) => json<{ deleted: boolean }>(r)),
+  embedKnowledge: (id: string) =>
+    fetch(`${BASE}/knowledge/${id}/embed`, { method: "POST" }).then((r) => json<{ embedded: number }>(r)),
+  searchKnowledge: (payload: { query: string; top_k?: number; doc_type?: string; semantic?: boolean }) =>
+    fetch(`${BASE}/knowledge/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<KnowledgeSearchResult>(r)),
+  rewriteSection: (
+    tenderId: string,
+    sectionId: number,
+    payload: {
+      block_index: number;
+      mode: "expand" | "polish" | "shorten" | "rewrite";
+      target_words?: number | null;
+      instruction?: string;
+      use_materials?: boolean;
+    },
+  ) =>
+    fetch(`${BASE}/tenders/${tenderId}/sections/${sectionId}/rewrite`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<Job>(r)),
+  rewriteSuggestion: (tenderId: string, rewriteId: string) =>
+    fetch(`${BASE}/tenders/${tenderId}/rewrites/${rewriteId}`).then((r) => json<RewriteSuggestion>(r)),
+  applyRewrite: (tenderId: string, rewriteId: string) =>
+    fetch(`${BASE}/tenders/${tenderId}/rewrites/${rewriteId}/apply`, { method: "POST" }).then((r) =>
+      json<Section>(r),
+    ),
+  discardRewrite: (tenderId: string, rewriteId: string) =>
+    fetch(`${BASE}/tenders/${tenderId}/rewrites/${rewriteId}/discard`, { method: "POST" }).then((r) =>
+      json<{ discarded: boolean }>(r),
+    ),
 };

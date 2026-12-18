@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, type BidderProfile, type Materials, type PerformanceItem, type PersonItem } from "../api";
 import Donut from "../components/Donut";
-import { IconFolder, IconLayers, IconSpark, IconStamp, IconUsers } from "../components/Icons";
+import { IconBook, IconFolder, IconLayers, IconSpark, IconStamp, IconUsers } from "../components/Icons";
 import { fmtTime } from "../format";
+import KnowledgeTab from "./KnowledgeTab";
 
 const EMPTY_PROFILE: BidderProfile = {
   company_name: "",
@@ -37,7 +38,7 @@ const EMPTY_PERF: PerformanceItem = { name: "", amount: "", completed_at: "", pr
 const EMPTY_PERSON: PersonItem = { name: "", role: "", cert_no: "", cert_expiry: "" };
 
 type FieldKey = Exclude<keyof BidderProfile, "extra" | "updated_at">;
-type Tab = "profile" | "performances" | "personnel";
+type Tab = "profile" | "performances" | "personnel" | "knowledge";
 
 interface FieldDef {
   key: FieldKey;
@@ -105,6 +106,7 @@ const TABS: Array<{ key: Tab; label: string; desc: string; icon: ReactNode }> = 
   { key: "profile", label: "基本信息", desc: "企业概况与资质证照", icon: <IconLayers width={16} height={16} /> },
   { key: "performances", label: "业绩", desc: "R10 业绩核对底稿", icon: <IconFolder width={16} height={16} /> },
   { key: "personnel", label: "人员", desc: "R11 证书核对底稿", icon: <IconUsers width={16} height={16} /> },
+  { key: "knowledge", label: "素材库", desc: "文档型知识库 · 写作引用", icon: <IconBook width={16} height={16} /> },
 ];
 
 const KEY_ROLES = ["项目经理", "技术负责人", "安全管理人员"];
@@ -137,12 +139,19 @@ export default function Bidder() {
   const [materialsDirty, setMaterialsDirty] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [knowledgeCount, setKnowledgeCount] = useState<number | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
-  const tab: Tab = tabParam === "performances" || tabParam === "personnel" ? tabParam : "profile";
+  const tab: Tab =
+    tabParam === "performances" || tabParam === "personnel" || tabParam === "knowledge"
+      ? tabParam
+      : "profile";
 
   useEffect(() => {
     let alive = true;
+    api.knowledgeDocs()
+      .then((list) => alive && setKnowledgeCount(list.length))
+      .catch(() => undefined);
     Promise.all([api.bidder(), api.materials()])
       .then(([p, m]) => {
         if (!alive) return;
@@ -255,7 +264,7 @@ export default function Bidder() {
           <p className="eyebrow">企业资料库 · 全项目复用</p>
           <h1>投标人资料</h1>
           <p className="lede">
-            统一管理企业概况、资质证照、开户授权，以及业绩和人员两类检查底稿。基础信息用于待填清单自动回填，业绩与人员用于 R10 / R11 合规核对。
+            统一管理企业概况、资质证照、开户授权、业绩和人员，以及文档型企业素材库。基础信息用于待填清单自动回填，业绩与人员用于 R10 / R11 合规核对，素材库在写作与段落扩写时按需检索引用。
           </p>
         </div>
         <div className="bidder-save-box">
@@ -326,6 +335,18 @@ export default function Bidder() {
             <small className="muted">更新于 {fmtTime(profile.updated_at ?? null)}</small>
           </div>
         </div>
+        <div className="ov-card">
+          <span className="ov-icon">
+            <IconBook width={20} height={20} />
+          </span>
+          <div>
+            <span className="ov-label">企业素材库</span>
+            <strong>
+              {knowledgeCount === null ? "—" : knowledgeCount} <small>份</small>
+            </strong>
+            <small className="muted">历史标书 / 方案 / 手册 / 案例</small>
+          </div>
+        </div>
       </div>
 
       <div className="bidder-tabs" role="tablist" aria-label="投标人资料分区">
@@ -346,7 +367,9 @@ export default function Bidder() {
                   ? `${completeness.filled}/${completeness.total} 项`
                   : t.key === "performances"
                     ? `${materials.performances.length} 条`
-                    : `${materials.personnel.length} 名`}
+                    : t.key === "personnel"
+                      ? `${materials.personnel.length} 名`
+                      : `${knowledgeCount ?? "—"} 份`}
               </small>
             </span>
           </button>
@@ -494,6 +517,8 @@ export default function Bidder() {
             </table>
           )}
         </section>
+      ) : tab === "knowledge" ? (
+        <KnowledgeTab onCountChange={setKnowledgeCount} />
       ) : (
         <section className="panel">
           <header className="panel-head">
@@ -585,7 +610,7 @@ export default function Bidder() {
       )}
 
       <p className="muted small bidder-foot">
-        <IconStamp width={13} height={13} /> 资料只保存在本机 PostgreSQL，不会主动上传给模型；基础信息仅用于生成待填建议，业绩和人员仅用于 R10 / R11 规则核对，不会自动写入正文，也不能替代盖章证明材料。
+        <IconStamp width={13} height={13} /> 资料只保存在本机 PostgreSQL；基础信息仅用于生成待填建议，业绩和人员仅用于 R10 / R11 规则核对，不会自动写入正文，也不能替代盖章证明材料。素材库在写作时会按检索结果截取相关内容交给模型引用；手动点击“向量化”会把切片发送到已配置的 AI 服务。
       </p>
     </div>
   );

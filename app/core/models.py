@@ -131,6 +131,8 @@ class Section(Base):
     word_count: Mapped[int] = mapped_column(Integer, default=0)
     blocking_issues: Mapped[list[Any]] = mapped_column(JSONB, default=list)
     blocks: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    # 生成/扩写时引用的企业素材快照：[{document_id,title,heading,page,chunk_id}]
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
 
@@ -232,6 +234,9 @@ class Run(Base):
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
     ms: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
 
 
 class Asset(Base):
@@ -261,4 +266,89 @@ class BidDoc(Base):
     chars: Mapped[int] = mapped_column(Integer, default=0)
     stats: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     issues: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AuditLog(Base):
+    """操作审计：只追加不更新；tender_id 不设外键，项目彻底删除后记录仍保留。"""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+    # 多用户上线后接 users.id；单机阶段为 NULL（展示为 local）。
+    actor_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    actor_name: Mapped[str] = mapped_column(Text, default="local")
+    action: Mapped[str] = mapped_column(Text, index=True)
+    object_type: Mapped[str] = mapped_column(Text, default="")
+    object_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tender_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True, index=True)
+    result: Mapped[str] = mapped_column(Text, default="ok")
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
+class KnowledgeDocument(Base):
+    """企业素材库的文档级记录，存原文文件与可检索元数据。"""
+
+    __tablename__ = "knowledge_documents"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    title: Mapped[str] = mapped_column(Text)
+    filename: Mapped[str] = mapped_column(Text)
+    doc_type: Mapped[str] = mapped_column(Text, default="other", index=True)
+    sha256: Mapped[str] = mapped_column(Text, unique=True)
+    file_path: Mapped[str] = mapped_column(Text)
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    expiry_date: Mapped[str] = mapped_column(Text, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    char_count: Mapped[int] = mapped_column(Integer, default=0)
+    meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class KnowledgeChunk(Base):
+    """素材切片：检索和生成引用都落到这一层，保留来源页码/章节。"""
+
+    __tablename__ = "knowledge_chunks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    document_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("knowledge_documents.id", ondelete="CASCADE"), index=True
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, default=0)
+    heading: Mapped[str] = mapped_column(Text, default="")
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    text: Mapped[str] = mapped_column(Text)
+    char_count: Mapped[int] = mapped_column(Integer, default=0)
+    embedding: Mapped[list[float] | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RewriteSuggestion(Base):
+    """段落改写建议：先生成预览，用户确认后再写回章节，避免直接覆盖正文。"""
+
+    __tablename__ = "rewrite_suggestions"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    tender_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("tenders.id"), index=True
+    )
+    section_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("sections.id", ondelete="CASCADE"), index=True
+    )
+    section_version: Mapped[int] = mapped_column(Integer, default=1)
+    block_index: Mapped[int] = mapped_column(Integer, default=0)
+    mode: Mapped[str] = mapped_column(Text, default="expand")
+    instruction: Mapped[str] = mapped_column(Text, default="")
+    original_text: Mapped[str] = mapped_column(Text, default="")
+    proposed_text: Mapped[str] = mapped_column(Text, default="")
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    status: Mapped[str] = mapped_column(Text, default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

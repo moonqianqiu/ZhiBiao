@@ -30,6 +30,8 @@ from app.api.schemas import (
     RejectOut,
     RerunIn,
     RevisionOut,
+    RewriteIn,
+    RewriteOut,
     RunOut,
     RunsOut,
     RunSummary,
@@ -51,13 +53,14 @@ from app.core.models import (
     Job,
     Page,
     RejectItem,
+    RewriteSuggestion,
     Run,
     ScoreItem,
     Section,
     Tender,
     TenderFact,
 )
-from app.services import checkreport, fill, jobs, pipeline, selfcheck, tenders as tender_admin, usage
+from app.services import audit, checkreport, fill, jobs, pipeline, selfcheck, tenders as tender_admin, usage
 from app.services.placeholders import find_placeholders
 from app.selfcheck.scanner import SelfCheckResult
 
@@ -175,6 +178,14 @@ async def upload_tender(
 
     session.flush()
     job = jobs.enqueue(session, tender.id, "full")
+    audit.record(
+        session,
+        "tender.upload",
+        object_type="tender",
+        object_id=tender.id,
+        tender_id=tender.id,
+        detail={"filename": filename, "size": len(data), "job_id": job.id},
+    )
     session.commit()
 
     return UploadOut(tender=_tender_out(session, tender), job=JobOut.model_validate(job))
@@ -228,6 +239,14 @@ def rerun_extract_module(
         raise HTTPException(status_code=409, detail="有任务在跑，等它结束再重跑本段")
 
     job = jobs.enqueue(session, tender_id, "extract", {"module": module})
+    audit.record(
+        session,
+        "tender.extract_rerun",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"module": module, "job_id": job.id},
+    )
     session.commit()
     return JobOut.model_validate(job)
 
@@ -255,6 +274,14 @@ def rerun(
     if active is not None:
         raise HTTPException(status_code=409, detail="已有任务在跑，等它结束再重跑")
     job = jobs.enqueue(session, tender.id, "full")
+    audit.record(
+        session,
+        "tender.rerun",
+        object_type="tender",
+        object_id=tender.id,
+        tender_id=tender.id,
+        detail={"filename": tender.filename, "job_id": job.id},
+    )
     session.commit()
     return JobOut.model_validate(job)
 
@@ -362,6 +389,13 @@ def update_section(
     row = session.get(Section, section_id)
     if row is None:
         raise HTTPException(status_code=404, detail="章节不存在")
+    audit.log_action(
+        "section.update",
+        object_type="section",
+        object_id=section_id,
+        tender_id=tender_id,
+        detail={"seq": row.seq, "title": row.title, "version": row.version, "word_count": row.word_count},
+    )
     return SectionOut.model_validate(row)
 
 
@@ -405,6 +439,13 @@ def restore_section_revision(
     row = session.get(Section, section_id)
     if row is None:
         raise HTTPException(status_code=404, detail="章节不存在")
+    audit.log_action(
+        "section.restore_revision",
+        object_type="section",
+        object_id=section_id,
+        tender_id=tender_id,
+        detail={"seq": row.seq, "revision_id": revision_id, "version": row.version},
+    )
     return SectionOut.model_validate(row)
 
 
@@ -471,6 +512,13 @@ def save_quote(
         result = pipeline.set_quote(tender_id, body.total, body.items)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit.log_action(
+        "quote.save",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"total": body.total, "items": len(body.items)},
+    )
     return QuoteOut(**result)
 
 
@@ -504,6 +552,13 @@ def save_tech_params(
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit.log_action(
+        "tech_params.save",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"items": len(body.items)},
+    )
     return TechParamsOut(**result)
 
 
@@ -541,6 +596,13 @@ def fill_one_placeholder(
     row = session.get(Section, body.section_id)
     if row is None:
         raise HTTPException(status_code=404, detail="章节不存在")
+    audit.log_action(
+        "placeholder.fill",
+        object_type="section",
+        object_id=body.section_id,
+        tender_id=tender_id,
+        detail={"pattern": body.pattern, "seq": row.seq, "version": row.version},
+    )
     return SectionOut.model_validate(row)
 
 
@@ -621,6 +683,13 @@ def autofill(
         suggestions = [s for s in suggestions if s["confidence"] == "high"]
 
     result = pipeline.apply_fills(tender_id, suggestions)
+    audit.log_action(
+        "autofill.apply",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"applied": result["replaced"], "sections": result["sections"]},
+    )
     return FillOut(items=[], applied=result["replaced"], sections=result["sections"])
 
 
@@ -650,8 +719,158 @@ def regenerate_section(
     job = jobs.enqueue(
         session, tender_id, "section", {"section_id": section_id, "seq": row.seq}
     )
+    audit.record(
+        session,
+        "section.regenerate",
+        object_type="section",
+        object_id=section_id,
+        tender_id=tender_id,
+        detail={"seq": row.seq, "title": row.title, "job_id": job.id},
+    )
     session.commit()
     return JobOut.model_validate(job)
+
+
+@router.post(
+    "/{tender_id}/sections/{section_id}/rewrite",
+    response_model=JobOut,
+    status_code=202,
+)
+def rewrite_section_block(
+    tender_id: UUID,
+    section_id: int,
+    body: RewriteIn,
+    session: Session = Depends(get_session),
+) -> JobOut:
+    """提交段落改写任务（扩写/润色/缩写/重写），先出预览，再决定是否应用。"""
+    _get_tender(session, tender_id)
+    row = session.get(Section, section_id)
+    if row is None or row.tender_id != tender_id:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id,
+            Job.status.in_(("pending", "running")),
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再改写段落")
+    blocks = row.blocks or []
+    if body.block_index < 0 or body.block_index >= len(blocks):
+        raise HTTPException(status_code=409, detail="段落位置已变化，请刷新章节后重试")
+    block = blocks[body.block_index]
+    if block.get("type") != "text":
+        raise HTTPException(status_code=400, detail="目前只支持改写文本段落，表格请手工编辑")
+    if not str(block.get("text") or "").strip():
+        raise HTTPException(status_code=400, detail="这一段是空的，请先输入内容再改写")
+    if body.mode not in pipeline.REWRITE_MODES:
+        raise HTTPException(status_code=400, detail=f"不支持的改写模式：{body.mode}")
+    if body.target_words is not None and not (40 <= body.target_words <= 4000):
+        raise HTTPException(status_code=400, detail="目标字数需在 40–4000 之间")
+
+    job = jobs.enqueue(
+        session,
+        tender_id,
+        "rewrite",
+        {
+            "section_id": section_id,
+            "block_index": body.block_index,
+            "mode": body.mode,
+            "target_words": body.target_words,
+            "instruction": body.instruction.strip()[:500],
+            "use_materials": body.use_materials,
+        },
+    )
+    audit.record(
+        session,
+        "section.rewrite_request",
+        object_type="section",
+        object_id=section_id,
+        tender_id=tender_id,
+        detail={
+            "seq": row.seq,
+            "title": row.title,
+            "block_index": body.block_index,
+            "mode": body.mode,
+            "job_id": job.id,
+        },
+    )
+    session.commit()
+    return JobOut.model_validate(job)
+
+
+@router.get("/{tender_id}/rewrites/{rewrite_id}", response_model=RewriteOut)
+def get_rewrite_suggestion(
+    tender_id: UUID,
+    rewrite_id: UUID,
+    session: Session = Depends(get_session),
+) -> RewriteOut:
+    _get_tender(session, tender_id)
+    suggestion = session.get(RewriteSuggestion, rewrite_id)
+    if suggestion is None or suggestion.tender_id != tender_id:
+        raise HTTPException(status_code=404, detail="改写建议不存在")
+    return RewriteOut.model_validate(suggestion)
+
+
+@router.post("/{tender_id}/rewrites/{rewrite_id}/apply", response_model=SectionOut)
+def apply_rewrite_suggestion(
+    tender_id: UUID,
+    rewrite_id: UUID,
+    session: Session = Depends(get_session),
+) -> SectionOut:
+    _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id,
+            Job.status.in_(("pending", "running")),
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再应用改写")
+    suggestion = session.get(RewriteSuggestion, rewrite_id)
+    if suggestion is None or suggestion.tender_id != tender_id:
+        raise HTTPException(status_code=404, detail="改写建议不存在")
+    section_id = suggestion.section_id
+    try:
+        pipeline.apply_rewrite(tender_id, rewrite_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    session.expire_all()
+    row = session.get(Section, section_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    audit.log_action(
+        "section.rewrite_apply",
+        object_type="section",
+        object_id=section_id,
+        tender_id=tender_id,
+        detail={
+            "seq": row.seq,
+            "rewrite_id": str(rewrite_id),
+            "version": row.version,
+            "word_count": row.word_count,
+        },
+    )
+    return SectionOut.model_validate(row)
+
+
+@router.post("/{tender_id}/rewrites/{rewrite_id}/discard")
+def discard_rewrite_suggestion(
+    tender_id: UUID,
+    rewrite_id: UUID,
+    session: Session = Depends(get_session),
+) -> dict:
+    _get_tender(session, tender_id)
+    ok = pipeline.discard_rewrite(tender_id, rewrite_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="改写建议不存在")
+    audit.log_action(
+        "section.rewrite_discard",
+        object_type="section",
+        tender_id=tender_id,
+        detail={"rewrite_id": str(rewrite_id)},
+    )
+    return {"discarded": True}
 
 
 @router.post("/{tender_id}/export/jobs", response_model=JobOut, status_code=202)
@@ -671,6 +890,14 @@ def export_job(
     if active is not None:
         raise HTTPException(status_code=409, detail="有任务在跑，等它结束再导出")
     job = jobs.enqueue(session, tender_id, "export", {"toc": toc, "verify": verify})
+    audit.record(
+        session,
+        "export.request",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"toc": toc, "verify": verify, "job_id": job.id},
+    )
     session.commit()
     return JobOut.model_validate(job)
 
@@ -694,6 +921,13 @@ async def upload_template(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     pipeline.mark_export_evidence_stale(tender_id, "公司模板已更换，分页可能变化")
     session.refresh(tender)
+    audit.log_action(
+        "template.upload",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"filename": name, "size": len(data)},
+    )
     return _tender_out(session, tender)
 
 
@@ -703,6 +937,12 @@ def remove_template(tender_id: UUID, session: Session = Depends(get_session)) ->
     if delete_template(tender_id):
         pipeline.mark_export_evidence_stale(tender_id, "公司模板已移除，分页可能变化")
     session.refresh(tender)
+    audit.log_action(
+        "template.delete",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+    )
     return _tender_out(session, tender)
 
 
@@ -723,9 +963,17 @@ def delete_export_history_item(
     """删掉一条历史成品：登记与文件一起删；删到最新一份时 last_export 顺位。"""
     _get_tender(session, tender_id)
     try:
-        return pipeline.remove_export(tender_id, file)
+        result = pipeline.remove_export(tender_id, file)
     except RuntimeError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    audit.log_action(
+        "export.delete",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"file": file},
+    )
+    return result
 
 
 @router.delete("/{tender_id}/export/history/prune")
@@ -737,9 +985,17 @@ def prune_export_history_route(
     """一键清理旧成品，默认只留最新一份。"""
     _get_tender(session, tender_id)
     try:
-        return pipeline.prune_export_history(tender_id, keep=keep)
+        result = pipeline.prune_export_history(tender_id, keep=keep)
     except RuntimeError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    audit.log_action(
+        "export.prune",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"keep": keep, "removed": result.get("removed") if isinstance(result, dict) else None},
+    )
+    return result
 
 
 @router.get("/{tender_id}/check/report")
@@ -759,6 +1015,13 @@ def check_report(
         path = checkreport.build_and_save(tender_id)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit.log_action(
+        "checkreport.export",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"filename": path.name},
+    )
     stem = Path(tender.filename).stem or "投标文件"
     return FileResponse(
         path,
@@ -810,6 +1073,13 @@ def export_docx(
         pipeline.export_tender(tender_id, out, with_toc=toc, verify=verify)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit.log_action(
+        "export.sync",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"file": out.name, "toc": toc, "verify": verify},
+    )
 
     download_name = f"{stem}_投标文件.docx"
     return FileResponse(
@@ -826,7 +1096,8 @@ def delete_tender(
     session: Session = Depends(get_session),
 ) -> dict:
     """默认把项目放进回收站，产物文件保留；``purge=true`` 才真正清库清盘。"""
-    _get_any_tender(session, tender_id)
+    tender = _get_any_tender(session, tender_id)
+    filename = tender.filename
     try:
         if purge:
             tender_admin.purge_tender(tender_id)
@@ -835,6 +1106,13 @@ def delete_tender(
     except tender_admin.TenderBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session.commit()
+    audit.log_action(
+        "tender.purge" if purge else "tender.delete",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"filename": filename},
+    )
     return {"deleted": True, "purged": purge}
 
 
@@ -844,17 +1122,26 @@ def restore_tender(tender_id: UUID, session: Session = Depends(get_session)) -> 
     if not tender_admin.restore_tender(tender_id):
         raise HTTPException(status_code=409, detail="项目不在回收站里")
     session.expire_all()
+    audit.log_action("tender.restore", object_type="tender", object_id=tender_id, tender_id=tender_id)
     return _tender_out(session, _get_tender(session, tender_id))
 
 
 @router.post("/{tender_id}/purge")
 def purge_tender(tender_id: UUID, session: Session = Depends(get_session)) -> dict:
     """彻底删除：库行、任务、上传 PDF、成品、artifacts、公司模板一起清。"""
-    _get_any_tender(session, tender_id)
+    tender = _get_any_tender(session, tender_id)
+    filename = tender.filename
     try:
         tender_admin.purge_tender(tender_id)
     except tender_admin.TenderBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session.commit()
+    audit.log_action(
+        "tender.purge",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"filename": filename},
+    )
     return {"purged": True}
 

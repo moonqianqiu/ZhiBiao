@@ -129,6 +129,16 @@ def test_enqueue_keeps_payload(tender_id) -> None:
     assert row.payload == {"section_id": 7, "seq": 3}
 
 
+def test_sse_payload_includes_job_payload(tender_id) -> None:
+    from app.api.routes.jobs import _payload
+
+    with SessionLocal() as session, session.begin():
+        job = jobs.enqueue(session, tender_id, "rewrite", {"section_id": 1, "rewrite_id": "r-1"})
+        data = _payload(job)
+    assert data["kind"] == "rewrite"
+    assert data["payload"] == {"section_id": 1, "rewrite_id": "r-1"}
+
+
 def test_cancel_pending_job_is_not_claimed(tender_id) -> None:
     with SessionLocal() as session, session.begin():
         job = jobs.enqueue(session, tender_id, "export")

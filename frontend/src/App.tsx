@@ -1,5 +1,6 @@
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes } from "react-router-dom";
 import {
+  IconChart,
   IconCode,
   IconExternal,
   IconHome,
@@ -13,6 +14,7 @@ import BidCheck from "./pages/BidCheck";
 import Check from "./pages/Check";
 import Facts from "./pages/Facts";
 import Home from "./pages/Home";
+import Monitor from "./pages/Monitor";
 import Outline from "./pages/Outline";
 import Recycle from "./pages/Recycle";
 
@@ -46,6 +48,10 @@ export default function App() {
                 <IconUsers width={16} height={16} />
                 <span>投标人资料</span>
               </NavLink>
+              <NavLink to="/monitor" className={navClass}>
+                <IconChart width={16} height={16} />
+                <span>用量与审计</span>
+              </NavLink>
               <NavLink to="/recycle" className={navClass}>
                 <IconTrash width={16} height={16} />
                 <span>回收站</span>
@@ -73,6 +79,7 @@ export default function App() {
             <Route path="/bidder" element={<Bidder />} />
             <Route path="/bidcheck" element={<BidCheck />} />
             <Route path="/materials" element={<Navigate to="/bidder?tab=performances" replace />} />
+            <Route path="/monitor" element={<Monitor />} />
             <Route path="/recycle" element={<Recycle />} />
             <Route path="/tenders/:id" element={<Navigate to="facts" replace />} />
             <Route path="/tenders/:id/facts" element={<Facts />} />

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml/badge.svg)](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml)
 
-招投标文档智能处理平台：**招标文件解读 → 标书生成 → 合规检查 → docx 输出**。
+招投标文档智能处理平台：**招标文件解读 → 标书生成 → 企业素材库（RAG）→ 合规检查 → 段落级改写 → docx 输出**。
 
 核心主张只有一条：**每条结论都能回到原文第几页、引哪条规则**。检查结果分 `pass / must_fix / unverifiable` 三态，判不准就写"无法判定"，不猜测、不美化。
 
@@ -16,15 +16,17 @@
   → ② extract   六模块抽取 → 台账 / 评审因素（带类型：评分、否决、规则）/ 格式清单（带页码与原文）
   → ②' selfcheck 读标自检：限价／工期／截止时间／项目名前后不一致的地方单独列出来
   → ③ outline   否决条款定骨架 + 评分项映射章节
-  → ④ generate  逐章四分支写作（照录 / 模板 / 占位 / 模型）
+  → ④ generate  逐章四分支写作（照录 / 模板 / 占位 / 模型），模型分支自动检索企业素材库并记录引用
   → ④' edit     页面补占位、改段落与表格，保存即重算检查
+  → ④'' rewrite 段落级扩写 / 润色 / 缩写 / 重写：先出原文 vs 新文 diff，确认后写回并存入版本历史
+  → ④''' ops    用量看板（按天 / 模型 / 阶段 / 项目）与审计日志（谁在什么时候改了什么）
   → ⑤ check     24 条规则三态检查，有 blocker 不许导出
   → ⑥ export    docx（封面、目录页码、页眉页脚、表格还原）
   → ⑥' report   自查表 docx（三态结论、必须修、无法核验原因、待填清单）
   → ⑦ bidcheck  标书体检：传一份别人做好的 docx，同一套规则跑一遍（可选对照招标文件）
 ```
 
-本期**不做**：扫描件 OCR、多 Agent 协商、向量库检索、条款知识图谱、多租户 RBAC、暗标脱敏、围串标识别、移动端。
+本期**不做**：扫描件 OCR、全网/跨投标人查重、多人实时协作、在线 Word 编辑器、多标段/附件/澄清答疑；后续路线见 `docs/plans/2026-12-18-功能路线图与实施计划.md`。
 
 ## 2. 技术栈
 
@@ -34,8 +36,9 @@
 | 数据 | PostgreSQL 17.5 便携版（JSONB），端口 5433，库 `zhibiao` |
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx；需要真实分页时渲染 PDF（Windows 优先 Word COM，其次 LibreOffice headless） |
-| 前端 | React 19 + Vite + TypeScript（八页面，无 UI 库） |
-| 测试 | pytest，251 条离线单测（任务队列、计量、版本、取消、导出历史、项目删除与回收站用真实 PG，其余不打网络） |
+| 前端 | React 19 + Vite + TypeScript（首页 / 台账 / 大纲与段落改写 / 检查 / 投标人资料与素材库 / 用量与审计 / 标书体检 / 回收站，无 UI 库） |
+| 知识库 | 文档入库切块（PDF/DOCX/TXT/MD）、关键词检索；可选 bge-m3 向量语义检索（默认不调用第三方） |
+| 测试 | pytest（任务队列、计量、版本、取消、导出历史、项目删除与回收站、审计、知识库、段落改写用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
 
 ## 3. 目录结构
@@ -45,9 +48,9 @@ app/
   main.py            FastAPI 实例、静态页托管
   cli.py             parse / extract / outline / gen / load / check / export / serve / worker
   config.py          pydantic-settings，路径锚定项目根
-  core/              db、models（12 张表）、repo（落库）
-  api/               routes/tenders、routes/jobs、routes/bidder、schemas
-  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/回填）、worker、usage、placeholders、fill、tenders（回收站软删/恢复/彻底删除）
+  core/              db、models（业务表、审计、知识库、改写建议）、repo（落库）
+  api/               routes/tenders、routes/jobs、routes/bidder、routes/bidcheck、routes/monitor、routes/knowledge、schemas
+  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/段落改写/回填）、worker、usage、audit、knowledge、placeholders、fill、tenders
   parsing/           pdf、tables、clean、sections、blocks
   extraction/        六模块路由、提示词、校验
   outline/           否决条款骨架 + 评分项映射
@@ -55,10 +58,11 @@ app/
   rules/             base / registry / catalog（r01–r24）
   checks/            runner、build_context、report
   export/            docx 版式、公司模板（只继承样式）、渲染后端（render：Word COM / LibreOffice）、目录页码、自查表（report_docx）
-frontend/            Vite + React 七页面（首页/上传 / 台账 / 大纲编辑 / 检查 / 投标人资料（含业绩与人员）/ 标书体检 / 回收站）
+frontend/            Vite + React 页面（含用量与审计、素材库、段落改写弹窗）
 tests/               单测（parsing / extraction / rules / outline / generation / export / checks / services）
 eval/                离线评测脚本与报告（run_eval.py、reports/）
-demo/                成品 docx、自查表、预览 PDF/PNG、界面截图
+demo/                成品 docx、自查表、预览 PDF/PNG、界面截图、knowledge/ 演示素材
+tools/               seed_demo_knowledge.py（导入演示素材，可重复执行）
 samples/             2 份真实招标文件
 e2e/                 页面级冒烟（Playwright：只读 35 项 / --bidcheck 体检链路 54 项 / --full 全链路 39 项）
 docs/                范围、模块设计、决策记录、阶段验收
@@ -112,6 +116,9 @@ deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 | T44 | 体检链路进无人值守冒烟（`--bidcheck` 17 项，跑完删记录）；LibreOffice 渲染按内容哈希缓存，S1 体检 17.8s → 0.6s | 完成 |
 | T45 | R03 按分值过滤：没抽到分值的评分项（多半是否决条款/评审规则）不再判“缺章节”，降为“无法核验”并写明原因；S1 三态 17/5/4 → 17/2/7，零漏报 | 完成 |
 | T46 | 抽取侧给评审因素分类型（`kind`：评分 / 否决 / 规则）+ 迁移 + 台账「类型」列；R03、大纲、R10–R12 只看评分项，否决条款不再出「无法核验」行，S1 体检三态 17/2/7 → 18/2/4 | 完成 |
+| T47 | 审计日志 + 用量看板：关键操作写入 `audit_logs`（项目删除后日志仍保留）；`/monitor` 页面展示调用量、token、耗时、按模型/阶段/项目分布与审计筛选分页 | 完成 |
+| T48 | 企业知识库/RAG：素材上传入库（PDF/DOCX/TXT/MD）→ 切块保留标题页码 → 默认本地关键词检索、可选 bge-m3 语义检索；写作与段落改写自动引用并保存来源快照；投标人资料页新增「素材库」tab | 完成 |
+| T49 | 段落级 AI 改写：大纲编辑页对单段做扩写/润色/缩写/重写，支持目标字数、补充要求与素材引用；任务队列 + SSE 生成预览，diff 确认后应用，写入版本历史（`source=rewrite`）并重算检查 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -133,6 +140,9 @@ Copy-Item .env.example .env   # 填 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
 #   配好后用 uv run python -m app.cli ai-probe --pdf <招标文件> --page 3 自检一遍
 
 uv run python -m app.cli migrate   # Alembic 升级到最新（空库也能建全表）
+
+# 可选：导入演示素材（历史标书 / 技术方案 / 售后 / 产品手册 / 案例 / 资质模板，均为演示占位）
+uv run python tools/seed_demo_knowledge.py
 
 # 前端：构建后由 API 直接托管
 cd frontend; npm install; npm run build; cd ..
@@ -193,7 +203,9 @@ pwsh deploy/local/check.ps1 -SkipFrontend
   印章用本地像素识别（红章、章页区间、两章挤一页不抵扣），只作证据不判真伪；黑白扫描、蓝色章会漏。
   扫描件仍不 OCR：`PaddleOCR-VL` 实测拿不到印章判断、表格错字多，客户端与 `ai-probe` 留着待用。
 - 一次只处理一个招标文件；单章与抽取模块都可以单独重跑。
-- `runs` 记录 token 与耗时，但没有费用字段，多模型价格表未接。
+- `runs` 记录 token 与耗时，但没有费用字段，多模型价格表未接。用量看板按 `Asia/Shanghai` 时区按天聚合，空日期补零；审计日志覆盖上传、重跑、章节编辑/恢复、填入、自动回填、导出、模板、体检、知识库上传/更新/删除/向量化、任务完成/失败/取消等操作，项目彻底删除后日志仍保留。
+- 企业素材库（「投标人资料」页 →「素材库」tab）：只收文本型 PDF / DOCX / TXT / MD，单文件 ≤ 32 MB、最多 2000 片，按 sha256 去重；扫描件不 OCR，会提示无法提取文本。检索默认走本地关键词 + 中文二元组匹配，不会把素材内容发给第三方；只有手动点击「向量化」或勾选「语义检索」且部署允许 `AI_ALLOW_TEXT_EGRESS` 时，才调用 `bge-m3`，向量以 JSONB 存在 `knowledge_chunks.embedding`（未引入 pgvector），失败自动退回关键词检索。写作与段落改写只做本地关键词召回，可能关键词未命中而不引用素材，不会编造来源；引用快照保存在 `sections.citations`。
+- 段落级 AI 改写（大纲编辑页文本段落 →「✨ AI 改写」）：仅支持文本段落，表格需手工编辑；扩写/缩写可指定 40–4000 字目标字数，润色/重写保持篇幅；生成结果先展示原文 vs 建议 diff，应用时才替换段落并写入版本历史（`source=rewrite`）和 `sections.citations`，保存旧版快照并重算检查；章节版本已变化（`version` 不一致）或原段落内容已变化时应用返回 409，需重新生成。有未保存的手工编辑时按钮会禁用，避免覆盖本地草稿。改写依赖 LLM 配置，任务队列 + SSE 执行，同一项目同时只允许一个任务。
 - 单章重跑、抽取分段、导出都走任务队列 + SSE；同一招标文件同时只允许一个任务；排队中的任务可以直接取消；运行中的任务可以请求停止，worker 在阶段边界（一次模型调用、一章、一次导出）生效，导出已经写完时不再响应取消、照常登记成品。
 - 章节编辑支持增删段落、调整顺序、表格加减行列和改标题；不能插入/删除整章，也不能合并单元格。
 - 章节保存用 `version` 乐观锁，冲突返回 409；历史保留最近 20 版，整体重跑会清空历史。
@@ -213,6 +225,18 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 **大纲：逐章正文，可直接改段落与表格**
 
 ![大纲编辑](docs/screenshots/ui-outline.png)
+
+**段落级 AI 改写：扩写 / 润色 / 缩写 / 重写，先看原文与建议 diff，确认后写回并留版本**
+
+![段落改写](docs/screenshots/ui-rewrite.png)
+
+**企业素材库：文档上传切块、启停、切片详情与检索测试（投标人资料 → 素材库）**
+
+![企业素材库](docs/screenshots/ui-knowledge.png)
+
+**用量与审计：模型调用次数、token、耗时、按模型/阶段/项目分布与关键操作日志**
+
+![用量与审计](docs/screenshots/ui-monitor.png)
 
 **待填清单：占位符逐条定位到章节与段落，「填入已知项」批量回填**
 
