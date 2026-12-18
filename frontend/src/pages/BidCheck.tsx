@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type BidDoc, type BidDocIssue, type Tender } from "../api";
+import { api, type AnonymityReport, type BidDoc, type BidDocIssue, type Tender } from "../api";
+import AnonymityPanel from "../components/AnonymityPanel";
 import Donut from "../components/Donut";
 import { STATE_TEXT, fmtTime } from "../format";
 
@@ -185,9 +186,9 @@ export default function BidCheck() {
                     </td>
                     <td className="num">{d.sections}</td>
                     <td className="num">{d.chars}</td>
-                    <td className="num ok-text">{d.stats.pass ?? 0}</td>
-                    <td className="num bad-text">{d.stats.must_fix ?? 0}</td>
-                    <td className="num warn-text">{d.stats.unverifiable ?? 0}</td>
+                    <td className="num ok-text">{Number(d.stats.pass ?? 0)}</td>
+                    <td className="num bad-text">{Number(d.stats.must_fix ?? 0)}</td>
+                    <td className="num warn-text">{Number(d.stats.unverifiable ?? 0)}</td>
                     <td className="muted">{fmtTime(d.created_at)}</td>
                     <td>
                       <button
@@ -316,6 +317,13 @@ export default function BidCheck() {
               </table>
             </section>
           )}
+
+          {current && current.stats.anonymity ? (
+            <AnonymityPanel
+              title="暗标元数据与内部重复自检（上传时已扫描）"
+              report={current.stats.anonymity as AnonymityReport}
+            />
+          ) : null}
         </>
       )}
     </div>

@@ -48,6 +48,7 @@ export interface Fact {
   unit: string | null;
   page: number | null;
   state: string;
+  source_quote?: string | null;
 }
 
 export interface Score {
@@ -111,7 +112,7 @@ export interface BidDoc {
   tender_id: string | null;
   sections: number;
   chars: number;
-  stats: Record<string, number | boolean | string | string[]>;
+  stats: Record<string, number | boolean | string | string[] | AnonymityReport>;
   issues: BidDocIssue[];
   created_at: string;
 }
@@ -465,6 +466,198 @@ export interface RecycleBin {
   total_bytes: number;
 }
 
+export interface AnonymityLocation {
+  where: string;
+  snippet: string;
+}
+
+export interface AnonymityItem {
+  key: string;
+  label: string;
+  risk: "high" | "medium" | "low" | "pass" | string;
+  count: number;
+  message: string;
+  suggestion: string;
+  locations: AnonymityLocation[];
+}
+
+export interface DuplicateGroup {
+  kind: "exact" | "similar" | string;
+  similarity: number;
+  count: number;
+  preview: string;
+  locations: AnonymityLocation[];
+}
+
+export interface AnonymityReport {
+  items: AnonymityItem[];
+  duplicates: DuplicateGroup[];
+  stats: {
+    high: number;
+    medium: number;
+    low: number;
+    pass: number;
+    duplicate_groups: number;
+    paragraphs: number;
+    truncated: boolean;
+  };
+  meta: {
+    company_names_checked?: string[];
+    comment_count?: number;
+    revision_count?: number;
+    [key: string]: unknown;
+  };
+  error?: string;
+}
+
+export interface MatrixRelatedRule {
+  rule_id: string;
+  state: string;
+  message: string;
+  suggestion: string;
+  reason: string;
+  section_id: number | null;
+  page: number | null;
+}
+
+export interface MatrixSection {
+  section_id: number;
+  seq: number;
+  title: string;
+  word_count: number;
+  coverage: number;
+}
+
+export interface ScoreMatrixItem {
+  seq: number;
+  factor: string;
+  standard: string;
+  max_score: number | null;
+  page: number | null;
+  status: "responded" | "partial" | "must_fix" | "unverifiable" | "not_required" | string;
+  status_label: string;
+  reason: string;
+  coverage: number;
+  matched_keywords: string[];
+  keywords: string[];
+  sections: MatrixSection[];
+  primary_section_id: number | null;
+  primary_section_seq: number | null;
+  primary_section_title: string;
+  related_rules: MatrixRelatedRule[];
+}
+
+export interface ScoreMatrix {
+  items: ScoreMatrixItem[];
+  stats: {
+    total: number;
+    required: number;
+    responded: number;
+    partial: number;
+    must_fix: number;
+    unverifiable: number;
+    not_required: number;
+    score_total: number;
+    missing_score: number;
+    responded_value: number;
+    partial_value: number;
+    coverage_rate: number;
+    value_coverage: number;
+    hundred_scale_ok: boolean | null;
+    error?: string;
+  };
+  status_labels: Record<string, string>;
+}
+
+export interface DecisionRisk {
+  level: "high" | "medium" | "low" | string;
+  source: string;
+  kind: string;
+  title: string;
+  detail: string;
+  page: number | null;
+  section_id: number | null;
+  hint: string;
+}
+
+export interface DecisionSheet {
+  tender: { id: string; filename: string; page_count: number; status: string };
+  generated_at: string;
+  verdict: string;
+  export: { can_export: boolean; blockers: number };
+  three_state: { total: number; pass: number; must_fix: number; unverifiable: number };
+  countdown: {
+    deadline: string;
+    parsed: boolean;
+    expired: boolean;
+    days: number | null;
+    hours: number | null;
+    minutes: number | null;
+    total_hours: number | null;
+    urgent: boolean;
+    note: string;
+  };
+  facts: Array<{
+    key: string;
+    label: string;
+    value: string;
+    page: number | null;
+    state: string;
+    source_quote: string;
+  }>;
+  redlines: {
+    total: number;
+    opening: number;
+    evaluation: number;
+    items: Array<{
+      id: number;
+      clause: string;
+      stage: string;
+      stage_label: string;
+      page: number | null;
+      source_quote: string;
+    }>;
+  };
+  score_matrix: {
+    stats: ScoreMatrix["stats"];
+    unresolved: Array<{
+      seq: number;
+      factor: string;
+      standard: string;
+      max_score: number | null;
+      page: number | null;
+      status: string;
+      status_label: string;
+      reason: string;
+      primary_section_id: number | null;
+      primary_section_seq: number | null;
+      primary_section_title: string;
+    }>;
+    resolved_rate: number;
+  };
+  selfcheck: { findings: number; checked_pages: number };
+  anonymity: {
+    stats: Record<string, number>;
+    items: Array<{
+      key: string;
+      label: string;
+      risk: string;
+      count: number;
+      message: string;
+    }>;
+    duplicate_groups: number;
+    error?: string | null;
+  };
+  risks: DecisionRisk[];
+  risk_counts: { high: number; medium: number; low: number };
+}
+
+export interface PageContent {
+  page_no: number;
+  text: string;
+  tables: unknown[];
+}
+
 const BASE = "/api";
 
 async function json<T>(res: Response): Promise<T> {
@@ -714,4 +907,14 @@ export const api = {
     fetch(`${BASE}/tenders/${tenderId}/rewrites/${rewriteId}/discard`, { method: "POST" }).then((r) =>
       json<{ discarded: boolean }>(r),
     ),
+  anonymity: (tenderId: string) =>
+    fetch(`${BASE}/tenders/${tenderId}/anonymity`).then((r) => json<AnonymityReport>(r)),
+  scoreMatrix: (tenderId: string) =>
+    fetch(`${BASE}/tenders/${tenderId}/score-matrix`).then((r) => json<ScoreMatrix>(r)),
+  decisionSheet: (tenderId: string) =>
+    fetch(`${BASE}/tenders/${tenderId}/decision-sheet`).then((r) => json<DecisionSheet>(r)),
+  page: (tenderId: string, pageNo: number) =>
+    fetch(`${BASE}/tenders/${tenderId}/pages/${pageNo}`).then((r) => json<PageContent>(r)),
+  pdfUrl: (tenderId: string, pageNo?: number | null) =>
+    `${BASE}/tenders/${tenderId}/pdf${pageNo ? `#page=${pageNo}` : ""}`,
 };

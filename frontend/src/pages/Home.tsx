@@ -259,6 +259,7 @@ export default function Home() {
                         <Link to={`/tenders/${t.id}/facts`}>台账</Link>
                         <Link to={`/tenders/${t.id}/outline`}>大纲</Link>
                         <Link to={`/tenders/${t.id}/check`}>检查</Link>
+                        <Link to={`/tenders/${t.id}/decision`}>决策单</Link>
                       </>
                     )}
                     {t.job && (t.job.status === "running" || t.job.status === "pending") && (

@@ -1,0 +1,697 @@
+"""暗标元数据自检 + 文档内部重复段落检查。
+
+这是独立于 24 条合规规则的检查包：不占用 R01–R24 编号，也不拦截导出。
+只在本地读取 docx 的 zip 结构与 XML，不调用模型、不把内容发到第三方。
+
+覆盖项：
+- 文档属性：作者 / 最后修改人 / 文档内记录的公司与管理者；
+- 正文、封面：是否出现投标人公司名；
+- 页眉页脚：公司名与图片（可能是 Logo）；
+- 隐藏文字（``w:vanish``）、白色字体；
+- 批注（``comments.xml``）、修订痕迹（插入 / 删除 / 属性变更）；
+- 文档内部完全重复与高相似段落（只查同一份文档，不做外部查重）。
+"""
+
+from __future__ import annotations
+
+import re
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+from collections import OrderedDict
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+from docx import Document
+from docx.oxml.ns import qn
+from docx.table import Table
+from docx.text.paragraph import Paragraph
+
+from app.rules._text import squash
+
+W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+W = f"{{{W_NS}}}"
+_PIC_NS = "http://schemas.openxmlformats.org/drawingml/2006/picture"
+_HEADING_STYLE = re.compile(r"^(Heading|标题)\s*(\d+)$", re.IGNORECASE)
+_CHAPTER_TITLE = re.compile(r"^\s*第[一二三四五六七八九十百]+(?:章|部分)")
+_HEADER_FOOTER_RE = re.compile(r"^word/(header|footer)\d*\.xml$")
+_REVISION_TAGS = {
+    "ins": "插入",
+    "del": "删除",
+    "moveFrom": "移出",
+    "moveTo": "移入",
+    "rPrChange": "字体属性变更",
+    "pPrChange": "段落属性变更",
+    "tblPrChange": "表格属性变更",
+    "trPrChange": "行属性变更",
+    "tcPrChange": "单元格属性变更",
+    "sectPrChange": "节属性变更",
+}
+_DUP_MIN_CHARS = 40
+_DUP_MAX_PARAGRAPHS = 700
+_DUP_SIMILARITY = 0.72
+_DUP_MAX_GROUPS = 20
+
+# 内部重复检测去掉空白与常见标点后比较，不改动原始展示文本。
+_DUP_PUNCT = re.compile(r"[\s　，。,.；;：:、！!？?（）()【】\[\]\"'“”‘’《》<>—\-_~·]")
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _read_props(zf: zipfile.ZipFile) -> tuple[dict[str, str], dict[str, str]]:
+    core: dict[str, str] = {}
+    app: dict[str, str] = {}
+    names = set(zf.namelist())
+    if "docProps/core.xml" in names:
+        try:
+            root = ET.fromstring(zf.read("docProps/core.xml"))
+        except ET.ParseError:
+            root = None
+        if root is not None:
+            keep = {
+                "creator": "author",
+                "lastModifiedBy": "last_modified_by",
+                "title": "title",
+                "subject": "subject",
+                "description": "comments",
+                "keywords": "keywords",
+                "category": "category",
+                "language": "language",
+                "revision": "revision",
+                "created": "created",
+                "modified": "modified",
+                "lastPrinted": "last_printed",
+            }
+            for el in root:
+                key = keep.get(_local(el.tag))
+                text = (el.text or "").strip()
+                if key and text:
+                    core[key] = text
+    if "docProps/app.xml" in names:
+        try:
+            root = ET.fromstring(zf.read("docProps/app.xml"))
+        except ET.ParseError:
+            root = None
+        if root is not None:
+            keep_app = {"Company": "company", "Manager": "manager", "Application": "application"}
+            for el in root:
+                key = keep_app.get(_local(el.tag))
+                text = (el.text or "").strip()
+                if key and text:
+                    app[key] = text
+    return core, app
+
+
+def _run_text(run_el) -> str:
+    return "".join(t.text or "" for t in run_el.iter(qn("w:t")))
+
+
+def _is_on(value: str | None) -> bool:
+    return (value or "").strip().lower() not in {"0", "false", "off", "none"}
+
+
+def _inspect_runs(container_el, where: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """返回 (隐藏文字命中, 白色字体命中)；where 为章节 / 页眉页脚标识。"""
+    hidden: list[dict[str, Any]] = []
+    white: list[dict[str, Any]] = []
+    for run in container_el.iter(qn("w:r")):
+        text = _run_text(run).strip()
+        if not text:
+            continue
+        rpr = run.find(qn("w:rPr"))
+        if rpr is None:
+            continue
+        vanish = rpr.find(qn("w:vanish"))
+        if vanish is not None and _is_on(vanish.get(qn("w:val"))):
+            hidden.append({"where": where, "snippet": text[:120]})
+        color = rpr.find(qn("w:color"))
+        if color is not None and (color.get(qn("w:val")) or "").strip().upper() in {"FFFFFF", "WHITE"}:
+            white.append({"where": where, "snippet": text[:120]})
+    return hidden, white
+
+
+def _header_footer_scan(
+    zf: zipfile.ZipFile, company_names: list[str]
+) -> dict[str, Any]:
+    texts: list[tuple[str, str]] = []
+    image_parts: list[str] = []
+    hidden: list[dict[str, Any]] = []
+    white: list[dict[str, Any]] = []
+    for name in sorted(zf.namelist()):
+        if not _HEADER_FOOTER_RE.match(name):
+            continue
+        try:
+            root = ET.fromstring(zf.read(name))
+        except ET.ParseError:
+            continue
+        kind = "页眉" if "/header" in name else "页脚"
+        lines = []
+        for p in root.iter(W + "p"):
+            line = "".join(t.text or "" for t in p.iter(W + "t")).strip()
+            if line:
+                lines.append(line)
+        joined = "\n".join(lines)
+        if joined:
+            texts.append((kind, joined))
+        images = len(list(root.iter(W + "drawing"))) + len(list(root.iter(W + "pict")))
+        if images:
+            image_parts.append(f"{kind}（{name.rsplit('/', 1)[-1]}）")
+        h, w = _inspect_runs(root, kind)
+        hidden.extend(h)
+        white.extend(w)
+    company_hits: list[dict[str, Any]] = []
+    for kind, text in texts:
+        comp = squash(text)
+        for cname in company_names:
+            key = squash(cname)
+            if key and key in comp:
+                company_hits.append({"where": kind, "snippet": _snippet(text, cname)})
+    return {
+        "company_hits": company_hits,
+        "images": image_parts,
+        "image_count": len(image_parts),
+        "hidden": hidden,
+        "white": white,
+    }
+
+
+def _snippet(text: str, needle: str, width: int = 36) -> str:
+    compact = re.sub(r"\s+", " ", text).strip()
+    idx = compact.find(needle)
+    if idx < 0:
+        return compact[: width * 2]
+    a = max(0, idx - width)
+    b = min(len(compact), idx + len(needle) + width)
+    return ("…" if a > 0 else "") + compact[a:b] + ("…" if b < len(compact) else "")
+
+
+def _dup_norm(text: str) -> str:
+    return _DUP_PUNCT.sub("", text).lower()
+
+
+def _shingles(text: str) -> set[str]:
+    if len(text) < 2:
+        return {text} if text else set()
+    return {text[i : i + 2] for i in range(len(text) - 1)}
+
+
+def _scan_document_body(
+    doc: Document, company_names: list[str]
+) -> dict[str, Any]:
+    """遍历正文与表格，收集重复段落、公司名与隐藏/白色文字、修订痕迹。"""
+    entries: list[dict[str, Any]] = []
+    hidden: list[dict[str, Any]] = []
+    white: list[dict[str, Any]] = []
+    revisions: list[dict[str, Any]] = []
+    company_hits: list[dict[str, Any]] = []
+    section_title = "封面 / 未编号内容"
+    section_seq = 0
+
+    def scan_element(el, where: str) -> None:
+        nonlocal hidden, white, revisions
+        h, w = _inspect_runs(el, where)
+        hidden.extend(h)
+        white.extend(w)
+        for tag, label in _REVISION_TAGS.items():
+            for node in el.iter(qn(f"w:{tag}")):
+                text = "".join(t.text or "" for t in node.iter(qn("w:t"))).strip()
+                if text or tag.endswith("Change"):
+                    revisions.append(
+                        {
+                            "where": where,
+                            "kind": label,
+                            "snippet": text[:120] or label,
+                        }
+                    )
+
+    def check_company(text: str, where: str) -> None:
+        if not company_names:
+            return
+        comp = squash(text)
+        for cname in company_names:
+            key = squash(cname)
+            if key and key in comp:
+                company_hits.append({"where": where, "snippet": _snippet(text, cname)})
+
+    for element in doc.element.body.iterchildren():
+        tag = _local(element.tag)
+        if tag == "p":
+            par = Paragraph(element, doc)
+            text = (par.text or "").strip()
+            style = (par.style.name or "").strip() if par.style is not None else ""
+            if text and (
+                _HEADING_STYLE.match(style)
+                or (len(text) <= 60 and _CHAPTER_TITLE.match(text))
+            ):
+                section_seq += 1
+                section_title = text
+                scan_element(element, f"第 {section_seq} 章《{text[:24]}》")
+                continue
+            where = f"第 {section_seq} 章《{section_title[:24]}》" if section_seq else section_title
+            if text:
+                check_company(text, where)
+                entries.append({"where": where, "text": text, "kind": "paragraph"})
+            scan_element(element, where)
+        elif tag == "tbl":
+            table = Table(element, doc)
+            for row_idx, row in enumerate(table.rows, start=1):
+                for cell in row.cells:
+                    cell_text = (cell.text or "").strip().replace("\n", " ")
+                    if not cell_text:
+                        continue
+                    where = (
+                        f"第 {section_seq} 章《{section_title[:24]}》· 表格第 {row_idx} 行"
+                        if section_seq
+                        else f"{section_title} · 表格第 {row_idx} 行"
+                    )
+                    check_company(cell_text, where)
+                    if len(cell_text) >= _DUP_MIN_CHARS:
+                        entries.append({"where": where, "text": cell_text, "kind": "table"})
+            scan_element(element, f"第 {section_seq} 章《{section_title[:24]}》")
+
+    return {
+        "entries": entries,
+        "hidden": hidden,
+        "white": white,
+        "revisions": revisions,
+        "company_hits": company_hits,
+    }
+
+
+def find_duplicates(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    """同文档完全重复 + 高相似段落，返回 (分组, 是否因数量截断)。"""
+    candidate = []
+    seen_norm: set[str] = set()
+    for entry in entries:
+        norm = _dup_norm(entry.get("text") or "")
+        if len(norm) < _DUP_MIN_CHARS or norm in seen_norm:
+            continue
+        seen_norm.add(norm)
+        candidate.append({**entry, "_norm": norm})
+    truncated = len(candidate) > _DUP_MAX_PARAGRAPHS
+    candidate = candidate[:_DUP_MAX_PARAGRAPHS]
+
+    groups: list[dict[str, Any]] = []
+    # 1) 完全重复：按归一化文本分组
+    by_norm: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
+    for entry in entries:
+        norm = _dup_norm(entry.get("text") or "")
+        if len(norm) < _DUP_MIN_CHARS:
+            continue
+        by_norm.setdefault(norm, []).append(entry)
+    for rows in by_norm.values():
+        if len(rows) < 2:
+            continue
+        rows = rows[:8]
+        groups.append(
+            {
+                "kind": "exact",
+                "similarity": 1.0,
+                "count": len(rows),
+                "preview": rows[0]["text"][:180],
+                "locations": [
+                    {"where": r["where"], "snippet": r["text"][:160]} for r in rows
+                ],
+            }
+        )
+        if len(groups) >= _DUP_MAX_GROUPS:
+            break
+
+    # 2) 高相似：字符二元组 Jaccard；与完全重复组不重复报
+    shingle_cache: dict[str, set[str]] = {}
+    grouped_norms = {n for n, rows in by_norm.items() if len(rows) >= 2}
+    if len(groups) < _DUP_MAX_GROUPS:
+        for i, first in enumerate(candidate):
+            if first["_norm"] in grouped_norms:
+                continue
+            a = first["_norm"]
+            sa = shingle_cache.setdefault(a, _shingles(a))
+            for second in candidate[i + 1 :]:
+                if second["_norm"] in grouped_norms:
+                    continue
+                b = second["_norm"]
+                if abs(len(a) - len(b)) > max(len(a), len(b)) * 0.35:
+                    continue
+                sb = shingle_cache.setdefault(b, _shingles(b))
+                if not sa or not sb:
+                    continue
+                inter = len(sa & sb)
+                if not inter:
+                    continue
+                score = inter / len(sa | sb)
+                if score < _DUP_SIMILARITY:
+                    continue
+                groups.append(
+                    {
+                        "kind": "similar",
+                        "similarity": round(score, 3),
+                        "count": 2,
+                        "preview": first["text"][:180],
+                        "locations": [
+                            {"where": first["where"], "snippet": first["text"][:160]},
+                            {"where": second["where"], "snippet": second["text"][:160]},
+                        ],
+                    }
+                )
+                if len(groups) >= _DUP_MAX_GROUPS:
+                    break
+            if len(groups) >= _DUP_MAX_GROUPS:
+                break
+    return groups, truncated
+
+
+def _item(
+    key: str,
+    label: str,
+    risk: str,
+    count: int,
+    message: str,
+    *,
+    suggestion: str,
+    locations: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return {
+        "key": key,
+        "label": label,
+        "risk": risk,  # high | medium | low | pass
+        "count": count,
+        "message": message,
+        "suggestion": suggestion,
+        "locations": (locations or [])[:12],
+    }
+
+
+def scan_docx(data: bytes, *, company_names: list[str] | None = None) -> dict[str, Any]:
+    """扫描一份 docx 字节流，返回可直接落 JSONB / 给页面渲染的结构。"""
+    names = [n.strip() for n in (company_names or []) if n and n.strip()]
+    with zipfile.ZipFile(BytesIO(data)) as zf:
+        core, app = _read_props(zf)
+        header_footer = _header_footer_scan(zf, names)
+        names_set = set(zf.namelist())
+        comments: list[dict[str, Any]] = []
+        if "word/comments.xml" in names_set:
+            try:
+                root = ET.fromstring(zf.read("word/comments.xml"))
+            except ET.ParseError:
+                root = None
+            if root is not None:
+                for c in root.iter(W + "comment"):
+                    text = "".join(t.text or "" for t in c.iter(W + "t")).strip()
+                    comments.append(
+                        {
+                            "author": c.get(W + "author") or "",
+                            "date": c.get(W + "date") or "",
+                            "snippet": text[:120],
+                        }
+                    )
+    doc = Document(BytesIO(data))
+    body = _scan_document_body(doc, names)
+    hidden = body["hidden"] + header_footer["hidden"]
+    white = body["white"] + header_footer["white"]
+    revisions = body["revisions"]
+    duplicates, truncated = find_duplicates(body["entries"])
+
+    items: list[dict[str, Any]] = []
+
+    author = core.get("author") or ""
+    last_by = core.get("last_modified_by") or ""
+    if author or last_by:
+        bits = []
+        if author:
+            bits.append(f"作者：{author}")
+        if last_by:
+            bits.append(f"最后修改人：{last_by}")
+        items.append(
+            _item(
+                "core_author",
+                "文档作者 / 最后修改人",
+                "high",
+                len(bits),
+                "文档属性仍保留个人信息（" + "；".join(bits) + "）",
+                suggestion="在 Word「文件 → 信息 → 检查问题」中清除作者与最后修改人，或用导出时重置元数据",
+                locations=[{"where": "文档属性", "snippet": "；".join(bits)}],
+            )
+        )
+    else:
+        items.append(
+            _item(
+                "core_author",
+                "文档作者 / 最后修改人",
+                "pass",
+                0,
+                "未发现作者或最后修改人",
+                suggestion="保持为空；导出后再次确认",
+            )
+        )
+
+    comp_meta = app.get("company") or ""
+    manager = app.get("manager") or ""
+    if comp_meta or manager:
+        bits = []
+        if comp_meta:
+            bits.append(f"公司：{comp_meta}")
+        if manager:
+            bits.append(f"管理者：{manager}")
+        items.append(
+            _item(
+                "doc_company",
+                "文档属性中的单位 / 管理者",
+                "high",
+                len(bits),
+                "文档属性仍记录单位信息（" + "；".join(bits) + "）",
+                suggestion="清除文档属性中的 Company / Manager 字段",
+                locations=[{"where": "文档属性", "snippet": "；".join(bits)}],
+            )
+        )
+    else:
+        items.append(
+            _item(
+                "doc_company",
+                "文档属性中的单位 / 管理者",
+                "pass",
+                0,
+                "文档属性未记录单位或管理者",
+                suggestion="保持为空",
+            )
+        )
+
+    if names:
+        hits = body["company_hits"]
+        if hits:
+            items.append(
+                _item(
+                    "company_name",
+                    "正文 / 封面出现公司名",
+                    "high",
+                    len(hits),
+                    f"正文中命中投标人公司名 {len(hits)} 处，暗标场景可能暴露身份",
+                    suggestion="暗标要求匿名时，删除或替换正文与封面中的公司名称",
+                    locations=hits,
+                )
+            )
+        else:
+            items.append(
+                _item(
+                    "company_name",
+                    "正文 / 封面出现公司名",
+                    "pass",
+                    0,
+                    f"未在正文 / 封面发现配置的公司名（{names[0]}）",
+                    suggestion="若项目为暗标，仍需人工通读封面与落款",
+                )
+            )
+    else:
+        items.append(
+            _item(
+                "company_name",
+                "正文 / 封面出现公司名",
+                "pass",
+                0,
+                "未配置投标人公司名称，跳过正文公司名比对",
+                suggestion="先在「投标人资料」填写公司名称后重新扫描",
+            )
+        )
+
+    hf_company = header_footer["company_hits"]
+    hf_images = header_footer["images"]
+    if hf_company or hf_images:
+        count = len(hf_company) + len(hf_images)
+        bits = []
+        if hf_company:
+            bits.append(f"公司名 {len(hf_company)} 处")
+        if hf_images:
+            bits.append(f"图片 {len(hf_images)} 处（可能是 Logo）")
+        risk = "high" if hf_company else "medium"
+        locs = list(hf_company) + [
+            {"where": "页眉 / 页脚", "snippet": f"含图片：{part}"} for part in hf_images
+        ]
+        items.append(
+            _item(
+                "header_footer_identity",
+                "页眉页脚公司名 / Logo",
+                risk,
+                count,
+                "页眉或页脚可能带出投标人身份：" + "，".join(bits),
+                suggestion="暗标专用模板请去掉页眉页脚的 Logo 与公司名，只保留项目名称",
+                locations=locs,
+            )
+        )
+    else:
+        items.append(
+            _item(
+                "header_footer_identity",
+                "页眉页脚公司名 / Logo",
+                "pass",
+                0,
+                "页眉页脚未发现公司名或图片",
+                suggestion="保持页眉页脚只含项目信息",
+            )
+        )
+
+    items.append(
+        _item(
+            "hidden_text",
+            "隐藏文字",
+            "high" if hidden else "pass",
+            len(hidden),
+            f"发现 {len(hidden)} 处隐藏文字（w:vanish），评委看不到但文件里仍在" if hidden else "未发现隐藏文字",
+            suggestion="取消隐藏并删除隐藏内容后再导出",
+            locations=hidden,
+        )
+    )
+    items.append(
+        _item(
+            "white_text",
+            "白色字体",
+            "high" if white else "pass",
+            len(white),
+            f"发现 {len(white)} 处白色字体，可能被用来藏匿信息" if white else "未发现白色字体",
+            suggestion="检查白色字体的来源，确认无隐藏内容后改为正文颜色或删除",
+            locations=white,
+        )
+    )
+    if comments:
+        locs = [
+            {
+                "where": c.get("author") or "批注",
+                "snippet": (f"{c.get('date', '')} " + c.get("snippet", "")).strip(),
+            }
+            for c in comments
+        ]
+        items.append(
+            _item(
+                "comments",
+                "批注",
+                "medium",
+                len(comments),
+                f"文档里还留有 {len(comments)} 条批注",
+                suggestion="导出前在 Word 中删除全部批注",
+                locations=locs,
+            )
+        )
+    else:
+        items.append(
+            _item("comments", "批注", "pass", 0, "未发现批注", suggestion="保持无批注")
+        )
+
+    if revisions:
+        locs = [
+            {"where": r["where"], "snippet": f"{r['kind']}：{r['snippet']}"} for r in revisions[:12]
+        ]
+        items.append(
+            _item(
+                "revisions",
+                "修订痕迹",
+                "medium",
+                len(revisions),
+                f"发现 {len(revisions)} 处修订 / 属性变更痕迹（插入、删除等）",
+                suggestion="在 Word「审阅 → 接受所有更改」并关闭修订后再导出",
+                locations=locs,
+            )
+        )
+    else:
+        items.append(
+            _item("revisions", "修订痕迹", "pass", 0, "未发现修订痕迹", suggestion="保持修订已接受")
+        )
+
+    if duplicates:
+        exact_n = sum(1 for g in duplicates if g["kind"] == "exact")
+        similar_n = len(duplicates) - exact_n
+        locs = [
+            {"where": g["locations"][0]["where"], "snippet": g["preview"]} for g in duplicates[:8]
+        ]
+        items.append(
+            _item(
+                "duplicates",
+                "文档内部重复段落",
+                "medium",
+                len(duplicates),
+                f"发现 {len(duplicates)} 组重复/高相似段落（完全重复 {exact_n} 组，高相似 {similar_n} 组）",
+                suggestion="逐组核对是否为复制粘贴冗余；保留一处或改写其中一处",
+                locations=locs,
+            )
+        )
+    else:
+        items.append(
+            _item(
+                "duplicates",
+                "文档内部重复段落",
+                "pass",
+                0,
+                "未发现重复或高相似段落",
+                suggestion="保持段落独立表述",
+            )
+        )
+
+    counts = {level: sum(1 for i in items if i["risk"] == level) for level in ("high", "medium", "low", "pass")}
+    return {
+        "items": items,
+        "duplicates": duplicates,
+        "stats": {
+            "high": counts["high"],
+            "medium": counts["medium"],
+            "low": counts["low"],
+            "pass": counts["pass"],
+            "duplicate_groups": len(duplicates),
+            "paragraphs": len(body["entries"]),
+            "truncated": truncated,
+        },
+        "meta": {
+            "core": core,
+            "app": app,
+            "company_names_checked": names,
+            "comment_count": len(comments),
+            "revision_count": len(revisions),
+        },
+    }
+
+
+def company_names(session) -> list[str]:
+    """取投标人资料里的公司名称；没填就只做结构扫描。"""
+    from sqlalchemy import select
+
+    from app.core.models import BidderProfile
+
+    row = session.scalar(select(BidderProfile).order_by(BidderProfile.id).limit(1))
+    if row is None:
+        return []
+    return [row.company_name.strip()] if (row.company_name or "").strip() else []
+
+
+def scan_tender(session, tender_id) -> dict[str, Any]:
+    """按当前库里的正文与模板即时生成 docx，再跑暗标 + 内部重复扫描。"""
+    from app.export.template_store import has_template, template_path
+    from app.services import pipeline
+
+    gen, meta = pipeline.build_export_payload(tender_id)
+    tpl = template_path(tender_id) if has_template(tender_id) else None
+    from app.export import export_docx
+
+    with tempfile.TemporaryDirectory(prefix="zhibiao_anonymity_") as tmp:
+        out = Path(tmp) / "scan.docx"
+        export_docx(gen, meta, out, None, template=tpl)
+        data = out.read_bytes()
+    return scan_docx(data, company_names=company_names(session))

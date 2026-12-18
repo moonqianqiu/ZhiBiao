@@ -1,17 +1,35 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
-import { api, type Fact, type Reject, type Score, type SelfCheckReport } from "../api";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import {
+  api,
+  type Fact,
+  type Reject,
+  type Score,
+  type ScoreMatrix,
+  type SelfCheckReport,
+} from "../api";
 import { IconAlert, IconBook, IconChart, IconShield } from "../components/Icons";
+import SourcePageLink from "../components/SourcePageLink";
 import TenderHeader from "../components/TenderHeader";
 import { useJob } from "../useJob";
 import { useTender } from "../useTender";
 
-type Tab = "facts" | "scores" | "rejects";
+type Tab = "facts" | "scores" | "matrix" | "rejects";
+type MatrixFilter = "all" | "must_fix" | "unverifiable" | "partial" | "responded";
 
 const MODULE_OF_TAB: Record<Tab, { module: string; label: string }> = {
   facts: { module: "basic", label: "项目信息" },
   scores: { module: "scoring", label: "评分" },
+  matrix: { module: "scoring", label: "评分" },
   rejects: { module: "reject", label: "否决" },
+};
+
+const MATRIX_STATUS_TONE: Record<string, string> = {
+  responded: "ok",
+  partial: "warn",
+  must_fix: "bad",
+  unverifiable: "warn",
+  not_required: "muted",
 };
 
 const FACT_STATE: Record<string, string> = {
@@ -28,12 +46,25 @@ const SCORE_KIND: Record<string, string> = {
 
 export default function Facts() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
   const { tender, reload } = useTender(id);
-  const [tab, setTab] = useState<Tab>("facts");
+  const requestedTab = searchParams.get("tab");
+  const [tab, setTab] = useState<Tab>(
+    requestedTab === "matrix" || requestedTab === "scores" || requestedTab === "rejects"
+      ? requestedTab
+      : "facts",
+  );
+  useEffect(() => {
+    if (requestedTab === "matrix" || requestedTab === "scores" || requestedTab === "rejects") {
+      setTab(requestedTab);
+    }
+  }, [requestedTab]);
   const [facts, setFacts] = useState<Fact[]>([]);
   const [scores, setScores] = useState<Score[]>([]);
   const [rejects, setRejects] = useState<Reject[]>([]);
   const [sc, setSc] = useState<SelfCheckReport | null>(null);
+  const [matrixData, setMatrixData] = useState<ScoreMatrix | null>(null);
+  const [matrixFilter, setMatrixFilter] = useState<MatrixFilter>("all");
   const [keyword, setKeyword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -43,12 +74,19 @@ export default function Facts() {
 
   const reloadData = () => {
     if (!id) return Promise.resolve();
-    return Promise.all([api.facts(id), api.scores(id), api.rejects(id), api.selfcheck(id)])
-      .then(([f, s, r, selfcheck]) => {
+    return Promise.all([
+      api.facts(id),
+      api.scores(id),
+      api.rejects(id),
+      api.selfcheck(id),
+      api.scoreMatrix(id).catch(() => null),
+    ])
+      .then(([f, s, r, selfcheck, m]) => {
         setFacts(f);
         setScores(s);
         setRejects(r);
         setSc(selfcheck);
+        setMatrixData(m);
       })
       .catch((e) => setError((e as Error).message));
   };
@@ -100,6 +138,12 @@ export default function Facts() {
     0,
   );
   const openingRejects = rejects.filter((r) => r.stage === "opening").length;
+  const matrixItems = matrixData?.items ?? [];
+  const mstats = matrixData?.stats;
+  const matrixShown = matrixItems.filter((i) => {
+    if (matrixFilter !== "all" && i.status !== matrixFilter) return false;
+    return !kw || hit(i.factor) || hit(i.standard) || hit(i.primary_section_title) || hit(i.reason);
+  });
 
   return (
     <div className="page">
@@ -160,6 +204,9 @@ export default function Facts() {
           </button>
           <button className={tab === "scores" ? "on" : ""} onClick={() => setTab("scores")}>
             评审因素 <span>{scores.length}</span>
+          </button>
+          <button className={tab === "matrix" ? "on" : ""} onClick={() => setTab("matrix")}>
+            响应矩阵 <span>{scoreCount}</span>
           </button>
           <button className={tab === "rejects" ? "on" : ""} onClick={() => setTab("rejects")}>
             否决清单 <span>{rejects.length}</span>
@@ -260,7 +307,9 @@ export default function Facts() {
                         {f.value}
                         {f.unit && <span className="muted"> {f.unit}</span>}
                       </td>
-                      <td className="num muted">{f.page ?? "—"}</td>
+                      <td className="num muted">
+                        {id ? <SourcePageLink tenderId={id} page={f.page} quote={f.source_quote ?? f.value} /> : (f.page ?? "—")}
+                      </td>
                       <td>
                         <span className={`badge ${f.state === "ok" ? "ok" : "warn"}`}>
                           {FACT_STATE[f.state] ?? f.state}
@@ -331,11 +380,166 @@ export default function Facts() {
                       <td>{s.factor}</td>
                       <td className="pre">{s.standard}</td>
                       <td className="num">{s.max_score ?? "—"}</td>
-                      <td className="num muted">{s.page ?? "—"}</td>
+                      <td className="num muted">
+                        {id ? <SourcePageLink tenderId={id} page={s.page} quote={s.standard || s.factor} /> : (s.page ?? "—")}
+                      </td>
                     </tr>
                   ))}
               </tbody>
             </table>
+            </>
+          )}
+
+          {tab === "matrix" && (
+            <>
+              {!matrixData ? (
+                <p className="empty">响应矩阵加载失败，稍后重试喵。</p>
+              ) : matrixItems.length === 0 ? (
+                <p className="empty">还没有 kind=score 的评分项，无法生成响应矩阵。</p>
+              ) : (
+                <>
+                  <div className="matrix-stats">
+                    <div className="matrix-stat">
+                      <small>评分项合计</small>
+                      <strong>{mstats?.score_total ?? 0} 分</strong>
+                      <em>
+                        {mstats?.missing_score ? `${mstats.missing_score} 项缺分值` : "分值已全部抽到"}
+                        {mstats?.hundred_scale_ok === false ? " · 非百分制，请核对" : ""}
+                      </em>
+                    </div>
+                    <div className="matrix-stat ok">
+                      <small>已响应覆盖</small>
+                      <strong>{Math.round((mstats?.coverage_rate ?? 0) * 100)}%</strong>
+                      <em>
+                        {mstats?.responded ?? 0} / {mstats?.required ?? 0} 项有对应章节
+                      </em>
+                    </div>
+                    <div className="matrix-stat">
+                      <small>已响应分值</small>
+                      <strong>
+                        {mstats?.responded_value ?? 0}
+                        <span className="muted small"> / {mstats?.score_total ?? 0}</span>
+                      </strong>
+                      <em>覆盖偏低 {mstats?.partial ?? 0} 项 · {mstats?.partial_value ?? 0} 分</em>
+                    </div>
+                    <div className={`matrix-stat ${mstats?.must_fix ? "bad" : "ok"}`}>
+                      <small>必须修 / 无法核验</small>
+                      <strong>
+                        {mstats?.must_fix ?? 0} <span className="muted">/</span> {mstats?.unverifiable ?? 0}
+                      </strong>
+                      <em>程序说明 {mstats?.not_required ?? 0} 项不需应答</em>
+                    </div>
+                  </div>
+                  <div className="matrix-toolbar">
+                    <div className="segmented small">
+                      {(
+                        [
+                          ["all", "全部", matrixItems.length],
+                          ["must_fix", "必须修", mstats?.must_fix ?? 0],
+                          ["unverifiable", "无法核验", mstats?.unverifiable ?? 0],
+                          ["partial", "覆盖偏低", mstats?.partial ?? 0],
+                          ["responded", "已响应", mstats?.responded ?? 0],
+                        ] as [MatrixFilter, string, number][]
+                      ).map(([key, label, count]) => (
+                        <button
+                          key={key}
+                          className={matrixFilter === key ? "on" : ""}
+                          onClick={() => setMatrixFilter(key)}
+                        >
+                          {label} <span>{count}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <span className="muted small">
+                      关键词覆盖只提示正文是否答到评分点上，不等同于评委打分；关联规则取 R03 / R10–R12。
+                    </span>
+                  </div>
+                  {matrixShown.length === 0 ? (
+                    <p className="empty">当前筛选下没有评分项。</p>
+                  ) : (
+                    <table className="table matrix-table">
+                      <thead>
+                        <tr>
+                          <th className="num" style={{ width: 44 }}>#</th>
+                          <th style={{ width: 190 }}>评分因素 / 标准</th>
+                          <th className="num" style={{ width: 54 }}>分值</th>
+                          <th style={{ width: 190 }}>对应章节</th>
+                          <th style={{ width: 86 }}>状态</th>
+                          <th style={{ width: 96 }}>关键词覆盖</th>
+                          <th>说明 / 关联规则</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {matrixShown.map((it) => (
+                          <tr key={it.seq}>
+                            <td className="num muted">{it.seq}</td>
+                            <td>
+                              <strong>{it.factor}</strong>
+                              {it.standard && (
+                                <div className="muted small matrix-standard" title={it.standard}>
+                                  {it.standard}
+                                </div>
+                              )}
+                            </td>
+                            <td className="num">{it.max_score ?? "—"}</td>
+                            <td>
+                              {it.primary_section_id ? (
+                                <Link
+                                  className="section-jump"
+                                  to={`/tenders/${id}/outline?section=${it.primary_section_id}`}
+                                >
+                                  第 {it.primary_section_seq} 章《{it.primary_section_title}》
+                                </Link>
+                              ) : (
+                                <span className="muted">未映射章节</span>
+                              )}
+                            </td>
+                            <td>
+                              <span className={`badge ${MATRIX_STATUS_TONE[it.status] ?? "muted"}`}>
+                                {it.status_label}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="cov-cell">
+                                <div className="cov-track">
+                                  <span style={{ width: `${Math.round(it.coverage * 100)}%` }} />
+                                </div>
+                                <small>{Math.round(it.coverage * 100)}%</small>
+                              </div>
+                              {it.matched_keywords.length > 0 && (
+                                <div className="muted small" title={it.matched_keywords.join("、")}>
+                                  命中：{it.matched_keywords.slice(0, 2).join("、")}
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              <div className="matrix-reason">{it.reason}</div>
+                              {it.related_rules.length > 0 && (
+                                <div className="matrix-rules">
+                                  {it.related_rules.map((r, k) => (
+                                    <span
+                                      key={`${r.rule_id}-${k}`}
+                                      className={`badge ${r.state === "must_fix" ? "bad" : r.state === "unverifiable" ? "warn" : "muted"}`}
+                                      title={r.message}
+                                    >
+                                      {r.rule_id} {r.state === "must_fix" ? "必须修" : r.state === "unverifiable" ? "无法核验" : r.state}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {id && it.page ? (
+                                <div className="small">
+                                  <SourcePageLink tenderId={id} page={it.page} quote={it.factor} />
+                                </div>
+                              ) : null}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </>
+              )}
             </>
           )}
 
@@ -363,7 +567,9 @@ export default function Facts() {
                       </td>
                       <td>{r.clause}</td>
                       <td className="muted pre quote">{r.source_quote || "—"}</td>
-                      <td className="num muted">{r.page ?? "—"}</td>
+                      <td className="num muted">
+                        {id ? <SourcePageLink tenderId={id} page={r.page} quote={r.source_quote} /> : (r.page ?? "—")}
+                      </td>
                     </tr>
                   ))}
               </tbody>

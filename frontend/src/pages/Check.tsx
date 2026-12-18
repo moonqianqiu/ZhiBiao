@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   api,
+  type AnonymityReport,
   type ExportRecord,
   type FillApplyItem,
   type FillResult,
@@ -12,10 +13,12 @@ import {
   type Section,
   type TechParamItem,
 } from "../api";
+import AnonymityPanel from "../components/AnonymityPanel";
 import Donut from "../components/Donut";
 import FillPreviewModal from "../components/FillPreviewModal";
 import { IconAlert, IconCheck, IconHelp, IconShield } from "../components/Icons";
 import PlaceholderWorkbench from "../components/PlaceholderWorkbench";
+import SourcePageLink from "../components/SourcePageLink";
 import TenderHeader from "../components/TenderHeader";
 import { STATE_TEXT } from "../format";
 import { useJob } from "../useJob";
@@ -42,6 +45,8 @@ export default function Check() {
   const { id } = useParams();
   const { tender, reload } = useTender(id);
   const [report, setReport] = useState<IssueReport | null>(null);
+  const [anon, setAnon] = useState<AnonymityReport | null>(null);
+  const [anonLoading, setAnonLoading] = useState(false);
   const [todos, setTodos] = useState<Placeholder[]>([]);
   const [todoTotal, setTodoTotal] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
@@ -208,6 +213,24 @@ export default function Check() {
     return s ? `第 ${s.seq} 章《${s.title}》` : `章节 #${sectionId}`;
   };
 
+  async function loadAnonymity() {
+    if (!id) return;
+    setAnonLoading(true);
+    try {
+      setAnon(await api.anonymity(id));
+    } catch (e) {
+      setAnon({
+        items: [],
+        duplicates: [],
+        stats: { high: 0, medium: 0, low: 0, pass: 0, duplicate_groups: 0, paragraphs: 0, truncated: false },
+        meta: {},
+        error: (e as Error).message,
+      });
+    } finally {
+      setAnonLoading(false);
+    }
+  }
+
   async function refreshAfterFill(): Promise<number> {
     if (!id) return 0;
     const [nextReport, nextTodos, nextHistory, preview] = await Promise.all([
@@ -225,6 +248,7 @@ export default function Check() {
     setFillPreview(preview.items);
     setPreviewReady(true);
     reload();
+    void loadAnonymity();
     return nextTodos.total;
   }
 
@@ -256,6 +280,7 @@ export default function Check() {
         setFillPreview([]);
         setPreviewReady(true);
       });
+    void loadAnonymity();
   }, [id]);
 
   const stats = report?.stats;
@@ -487,6 +512,8 @@ export default function Check() {
           ))}
         </div>
       </section>
+
+      <AnonymityPanel report={anon} loading={anonLoading} onRescan={() => void loadAnonymity()} />
 
       <section className="panel">
         <header className="panel-head">
@@ -857,7 +884,9 @@ export default function Check() {
                     ) : null}
                   </td>
                   <td className="muted pre">{i.suggestion || i.reason || "—"}</td>
-                  <td className="num muted">{i.page ?? "—"}</td>
+                  <td className="num muted">
+                    {id ? <SourcePageLink tenderId={id} page={i.page} quote={i.message} /> : (i.page ?? "—")}
+                  </td>
                 </tr>
               ))}
             </tbody>

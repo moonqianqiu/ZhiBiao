@@ -60,7 +60,19 @@ from app.core.models import (
     Tender,
     TenderFact,
 )
-from app.services import audit, checkreport, fill, jobs, pipeline, selfcheck, tenders as tender_admin, usage
+from app.services import (
+    anonymity,
+    audit,
+    checkreport,
+    decision,
+    fill,
+    jobs,
+    matrix,
+    pipeline,
+    selfcheck,
+    tenders as tender_admin,
+    usage,
+)
 from app.services.placeholders import find_placeholders
 from app.selfcheck.scanner import SelfCheckResult
 
@@ -344,6 +356,61 @@ def get_selfcheck(tender_id: UUID, session: Session = Depends(get_session)) -> S
     """读标自检：招标文件自身的矛盾清单（同一字段出现两种说法）。"""
     _get_tender(session, tender_id)
     return selfcheck.build(session, tender_id)
+
+
+@router.get("/{tender_id}/anonymity")
+def scan_anonymity(tender_id: UUID, session: Session = Depends(get_session)) -> dict:
+    """暗标元数据 + 文档内部重复自检（独立检查包，不占 24 条规则编号）。"""
+    _get_tender(session, tender_id)
+    return anonymity.scan_tender(session, tender_id)
+
+
+@router.get("/{tender_id}/score-matrix")
+def score_matrix(tender_id: UUID, session: Session = Depends(get_session)) -> dict:
+    """评分点响应矩阵：评分项 → 章节 → 响应状态 / 关键词覆盖 / 关联规则。"""
+    _get_tender(session, tender_id)
+    return matrix.build(session, tender_id)
+
+
+@router.get("/{tender_id}/decision-sheet")
+def decision_sheet(tender_id: UUID, session: Session = Depends(get_session)) -> dict:
+    """一页纸决策单：风险条、截标倒计时、三态汇总、评分覆盖与废标红线。"""
+    _get_tender(session, tender_id)
+    return decision.build(session, tender_id)
+
+
+@router.get("/{tender_id}/pages/{page_no}")
+def get_page(tender_id: UUID, page_no: int, session: Session = Depends(get_session)) -> dict:
+    """招标原文单页文本，供页面做原文摘录与高亮。"""
+    _get_tender(session, tender_id)
+    row = session.scalar(
+        select(Page).where(Page.tender_id == tender_id, Page.page_no == page_no)
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="这一页不存在")
+    return {"page_no": row.page_no, "text": row.text or "", "tables": row.tables or []}
+
+
+@router.get("/{tender_id}/pdf")
+def get_tender_pdf(tender_id: UUID, session: Session = Depends(get_session)) -> FileResponse:
+    """内联打开招标原件 PDF；配合 `#page=N` 可跳到指定页。"""
+    tender = _get_tender(session, tender_id)
+    cfg = get_settings()
+    raw = (tender.meta or {}).get("pdf_path") or str(cfg.upload_dir / f"{tender.id}.pdf")
+    path = Path(raw)
+    try:
+        inside = path.resolve().parent == cfg.upload_dir.resolve()
+        exists = path.is_file()
+    except OSError:
+        inside, exists = False, False
+    if not inside or not exists:
+        raise HTTPException(status_code=404, detail="原始招标 PDF 已丢失，请重新上传")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        filename=tender.filename,
+        content_disposition_type="inline",
+    )
 
 
 @router.get("/{tender_id}/runs", response_model=RunsOut)

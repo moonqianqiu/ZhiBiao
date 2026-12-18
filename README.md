@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml/badge.svg)](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml)
 
-招投标文档智能处理平台：**招标文件解读 → 标书生成 → 企业素材库（RAG）→ 合规检查 → 段落级改写 → docx 输出**。
+招投标文档智能处理平台：**招标文件解读 → 标书生成 → 企业素材库（RAG）→ 合规检查与暗标自检 → 段落级改写 → docx 输出 → 一页纸决策单**。
 
 核心主张只有一条：**每条结论都能回到原文第几页、引哪条规则**。检查结果分 `pass / must_fix / unverifiable` 三态，判不准就写"无法判定"，不猜测、不美化。
 
@@ -22,10 +22,12 @@
   → ④' edit     页面补占位、改段落与表格，保存即重算检查
   → ④'' rewrite 段落级扩写 / 润色 / 缩写 / 重写：先出原文 vs 新文 diff，确认后写回并存入版本历史
   → ④''' ops    用量看板（按天 / 模型 / 阶段 / 项目）与审计日志（谁在什么时候改了什么）
-  → ⑤ check     24 条规则三态检查，有 blocker 不许导出
-  → ⑥ export    docx（封面、目录页码、页眉页脚、表格还原）
+  → ⑤ check     24 条规则三态检查，有 blocker 不许导出；读标台账提供评分点响应矩阵
+  → ⑤' anonym   暗标与内部重复自检：作者/修订/隐藏文字/白色字体/页眉 Logo/同文档重复段落
+  → ⑥ export    docx（封面、目录页码、页眉页脚、表格还原；自动清空作者等核心属性）
   → ⑥' report   自查表 docx（三态结论、必须修、无法核验原因、待填清单）
-  → ⑦ bidcheck  标书体检：传一份别人做好的 docx，同一套规则跑一遍（可选对照招标文件）
+  → ⑥'' brief   一页纸决策单：风险条、截标倒计时、三态汇总、评分覆盖、废标红线，支持打印/存 PDF 与原文跳页
+  → ⑦ bidcheck  标书体检：传一份别人做好的 docx，同一套规则跑一遍（可选对照招标文件，同时做暗标扫描）
 ```
 
 本期**不做**：扫描件 OCR、全网/跨投标人查重、多人实时协作、在线 Word 编辑器、多标段/附件/澄清答疑；后续路线见 `docs/plans/2026-12-18-功能路线图与实施计划.md`。
@@ -38,7 +40,7 @@
 | 数据 | PostgreSQL 17.5 便携版（JSONB），端口 5433，库 `zhibiao` |
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx；需要真实分页时渲染 PDF（Windows 优先 Word COM，其次 LibreOffice headless） |
-| 前端 | React 19 + Vite + TypeScript（首页 / 台账 / 大纲与段落改写 / 检查 / 投标人资料与素材库 / 用量与审计 / 标书体检 / 回收站，无 UI 库） |
+| 前端 | React 19 + Vite + TypeScript（首页 / 台账与响应矩阵 / 大纲与段落改写 / 检查与暗标自检 / 一页纸决策单 / 投标人资料与素材库 / 用量与审计 / 标书体检 / 回收站，无 UI 库） |
 | 知识库 | 文档入库切块（PDF/DOCX/TXT/MD）、关键词检索；可选 bge-m3 向量语义检索（默认不调用第三方） |
 | 测试 | pytest（任务队列、计量、版本、取消、导出历史、项目删除与回收站、审计、知识库、段落改写用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
@@ -52,7 +54,7 @@ app/
   config.py          pydantic-settings，路径锚定项目根
   core/              db、models（业务表、审计、知识库、改写建议）、repo（落库）
   api/               routes/tenders、routes/jobs、routes/bidder、routes/bidcheck、routes/monitor、routes/knowledge、schemas
-  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/段落改写/回填）、worker、usage、audit、knowledge、placeholders、fill、tenders
+  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/段落改写/回填）、worker、usage、audit、knowledge、anonymity（暗标与内部重复）、matrix（评分响应矩阵）、decision（一页纸决策单）、placeholders、fill、tenders
   parsing/           pdf、tables、clean、sections、blocks
   extraction/        六模块路由、提示词、校验
   outline/           否决条款骨架 + 评分项映射
@@ -66,7 +68,7 @@ eval/                离线评测脚本与报告（run_eval.py、reports/）
 demo/                成品 docx、自查表、预览 PDF/PNG、界面截图、knowledge/ 演示素材
 tools/               seed_demo_knowledge.py（导入演示素材，可重复执行）
 samples/             2 份真实招标文件
-e2e/                 页面级冒烟（Playwright：只读 35 项 / --bidcheck 体检链路 54 项 / --full 全链路 39 项）
+e2e/                 页面级冒烟（Playwright：只读 43 项 / --bidcheck 63 项 / --full 全链路）
 docs/                范围、模块设计、决策记录、阶段验收
 deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 ```
@@ -121,6 +123,9 @@ deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 | T47 | 审计日志 + 用量看板：关键操作写入 `audit_logs`（项目删除后日志仍保留）；`/monitor` 页面展示调用量、token、耗时、按模型/阶段/项目分布与审计筛选分页 | 完成 |
 | T48 | 企业知识库/RAG：素材上传入库（PDF/DOCX/TXT/MD）→ 切块保留标题页码 → 默认本地关键词检索、可选 bge-m3 语义检索；写作与段落改写自动引用并保存来源快照；投标人资料页新增「素材库」tab | 完成 |
 | T49 | 段落级 AI 改写：大纲编辑页对单段做扩写/润色/缩写/重写，支持目标字数、补充要求与素材引用；任务队列 + SSE 生成预览，diff 确认后应用，写入版本历史（`source=rewrite`）并重算检查 | 完成 |
+| T50 | 暗标元数据与内部重复自检：独立检查包（不占 24 条规则编号），扫描作者/单位属性、正文与页眉页脚公司名/Logo、隐藏文字、白色字体、批注、修订痕迹与同文档重复段落；导出自动清空核心属性；检查页与标书体检页展示 | 完成 |
+| T51 | 评分点响应矩阵：台账新增「响应矩阵」tab，把 `kind=score` 评分项映射到章节并显示状态、关键词覆盖率、关联 R03/R10–R12 与原文页码；只读汇总，不修改规则结论 | 完成 |
+| T52 | 一页纸决策单 + 原文跳页：汇总风险条、截标倒计时、三态统计、评分覆盖、废标红线、关键台账与暗标摘要，支持打印/另存 PDF；检查/台账/矩阵/决策单页码可弹出原文摘录高亮并跳招标 PDF 对应页 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -174,7 +179,7 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 35 项断言，约 30 秒；`--bidcheck` 另加 19 项体检链路断言，上传仿真标书 → 校验红章、渲染缓存与 R03 无分值过滤 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路，39 项断言）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
+- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 43 项断言，约 30 秒；`--bidcheck` 合计 63 项，上传仿真标书 → 校验红章、暗标自检、渲染缓存与 R03 无分值过滤 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
 - 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`，标书体检见 `docs/reviews/2026-12-15-T39_既有标书体检.md`，数据出境双闸门见 `docs/reviews/2026-12-15-T42_数据出境双闸门.md`，第三方能力配置化见 `docs/reviews/2026-12-15-T40_第三方能力配置化.md`，印章检测与语义降级见 `docs/reviews/2026-12-15-T41_印章检测与语义降级.md`，仿真标书压测见 `docs/reviews/2026-12-15-T43_仿真标书压测.md`，体检链路冒烟与渲染缓存见 `docs/reviews/2026-12-15-T44_体检链路冒烟与渲染缓存.md`，R03 按分值过滤见 `docs/reviews/2026-12-16-T45_R03按分值过滤.md`。
 
 ## 7. 已知限制
@@ -209,6 +214,9 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 - 企业素材库（「投标人资料」页 →「素材库」tab）：只收文本型 PDF / DOCX / TXT / MD，单文件 ≤ 32 MB、最多 2000 片，按 sha256 去重；扫描件不 OCR，会提示无法提取文本。检索默认走本地关键词 + 中文二元组匹配，不会把素材内容发给第三方；只有手动点击「向量化」或勾选「语义检索」且部署允许 `AI_ALLOW_TEXT_EGRESS` 时，才调用 `bge-m3`，向量以 JSONB 存在 `knowledge_chunks.embedding`（未引入 pgvector），失败自动退回关键词检索。写作与段落改写只做本地关键词召回，可能关键词未命中而不引用素材，不会编造来源；引用快照保存在 `sections.citations`。
 - 段落级 AI 改写（大纲编辑页文本段落 →「✨ AI 改写」）：仅支持文本段落，表格需手工编辑；扩写/缩写可指定 40–4000 字目标字数，润色/重写保持篇幅；生成结果先展示原文 vs 建议 diff，应用时才替换段落并写入版本历史（`source=rewrite`）和 `sections.citations`，保存旧版快照并重算检查；章节版本已变化（`version` 不一致）或原段落内容已变化时应用返回 409，需重新生成。有未保存的手工编辑时按钮会禁用，避免覆盖本地草稿。改写依赖 LLM 配置，任务队列 + SSE 执行，同一项目同时只允许一个任务。
 - 单章重跑、抽取分段、导出都走任务队列 + SSE；同一招标文件同时只允许一个任务；排队中的任务可以直接取消；运行中的任务可以请求停止，worker 在阶段边界（一次模型调用、一章、一次导出）生效，导出已经写完时不再响应取消、照常登记成品。
+- 暗标与内部重复自检是独立检查包，不占 R01–R24 编号、也不拦导出：本地解析 docx（作者/最后修改人、文档属性公司/管理者、正文与封面公司名、页眉页脚公司名/图片、隐藏文字 `w:vanish`、白色字体、批注、修订痕迹），并比对同文档 40 字以上段落的完全重复/高相似（二元组 Jaccard ≥ 0.72，最多 700 个候选段、20 组）。公司名比对依赖「投标人资料」里的公司名称，未配置时会明确提示跳过；只查同一文档内部，不做全网/跨投标人查重；导出时已自动清空核心属性，若模板仍带 Company/Manager 会如实提示。
+- 评分点响应矩阵只汇总 `kind=score` 的评分项：状态口径与 R03 / R10–R12 一致（未映射且有分值为必须修、无分值为无法核验、程序说明为不需应答），关键词覆盖率只是“正文有没有出现评分因素相关词”的提示，不等同于评委打分；总分与 100 分不一致时只提示核对，不判错。
+- 一页纸决策单为实时只读汇总，打印/存 PDF 走浏览器打印（已做 A4 打印样式）；截止时间支持常见中文/ISO 日期时刻，解析失败时保留原文并提示人工确认，不猜日期。原文跳页接口 `GET /api/tenders/{id}/pdf` 内联返回原件，前端以 `#page=N` 打开对应页，同时用 `GET /api/tenders/{id}/pages/{n}` 展示该页文本并高亮引用片段；扫描件没有文本层时只能跳页，无法高亮。
 - 章节编辑支持增删段落、调整顺序、表格加减行列和改标题；不能插入/删除整章，也不能合并单元格。
 - 章节保存用 `version` 乐观锁，冲突返回 409；历史保留最近 20 版，整体重跑会清空历史。
 - 待填清单按占位符逐空位扫描：每个空独立成条（`occurrence` 区分同段同 pattern），日期模板与多行文本单独处理。支持逐条填入和「预览并回填」：先 dry-run 统计覆盖率并列出每条建议（来源、置信度、可改值），勾选后只回填所选空位并重算检查；签字盖章类只填文字，仍需人工补签。
@@ -235,6 +243,18 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 **企业素材库：文档上传切块、启停、切片详情与检索测试（投标人资料 → 素材库）**
 
 ![企业素材库](docs/screenshots/ui-knowledge.png)
+
+**一页纸决策单：风险条、截标倒计时、三态统计、评分覆盖、废标红线与暗标摘要，可打印/另存 PDF**
+
+![一页纸决策单](docs/screenshots/ui-decision.png)
+
+**评分点响应矩阵：评分项 → 章节 → 状态 / 关键词覆盖 / 关联规则，支持页码弹原文**
+
+![评分点响应矩阵](docs/screenshots/ui-matrix.png)
+
+**暗标与内部重复自检：作者/页眉/隐藏文字/白色字体/批注修订/重复段落定位，独立于 24 条规则**
+
+![暗标与内部重复自检](docs/screenshots/ui-anonymity.png)
 
 **用量与审计：模型调用次数、token、耗时、按模型/阶段/项目分布与关键操作日志**
 

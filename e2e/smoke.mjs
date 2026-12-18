@@ -102,6 +102,9 @@ await visit(`/tenders/${demo.id}/outline`, "大纲页", async () => {
 
 await visit(`/tenders/${demo.id}/check`, "检查页", async () => {
   ok("统计卡四格", (await page.locator(".stat-row .stat").count()) === 4);
+  await page.waitForSelector(".anonymity-panel .anon-stats", { timeout: 15000 });
+  ok("暗标自检面板四格", (await page.locator(".anonymity-panel .anon-stat").count()) === 4);
+  ok("暗标自检九项", (await page.locator(".anonymity-panel .anon-item").count()) === 9);
   ok("导出按钮在", (await page.getByRole("button", { name: /导出 docx/ }).count()) === 1);
   ok(
     "自查表入口在",
@@ -134,6 +137,18 @@ await visit(`/tenders/${demo.id}/check`, "检查页", async () => {
     ok("位置清单可展开并给出去章链接", true, "无聚合规则，跳过");
     ok("跳转后自动展开该章", true, "无聚合规则，跳过");
   }
+});
+
+await visit(`/tenders/${demo.id}/facts?tab=matrix`, "响应矩阵", async () => {
+  await page.waitForSelector(".matrix-stats", { timeout: 15000 });
+  ok("响应矩阵统计四卡", (await page.locator(".matrix-stat").count()) === 4);
+  ok("响应矩阵有行", (await page.locator(".matrix-table tbody tr").count()) >= 1);
+});
+
+await visit(`/tenders/${demo.id}/decision`, "一页纸决策单", async () => {
+  await page.waitForSelector(".decision-hero", { timeout: 20000 });
+  ok("决策单 KPI 六卡", (await page.locator(".decision-kpis .dk").count()) === 6);
+  ok("决策单台账或空态", (await page.locator(".fact-grid > div, .empty").count()) >= 1);
 });
 
 await visit("/materials", "素材库", async () => {
@@ -206,6 +221,7 @@ if (BIDCHECK) {
         JSON.stringify({ pass: st.pass, must: st.must_fix, unv: st.unverifiable, n: first.issues.length }),
       );
       ok("首次渲染是 miss", st.render_cache === "miss", String(st.render_cache));
+      ok("体检带暗标自检结果", Array.isArray(st.anonymity?.items) && st.anonymity.items.length >= 9);
       ok(
         "红章检出 3 章",
         Array.isArray(st.sealed_sections) && st.sealed_sections.length === 3,

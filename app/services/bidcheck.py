@@ -25,6 +25,7 @@ from app.core.models import BidDoc, Extraction, RejectItem, ScoreItem, Tender, T
 from app.docx_in import read_docx
 from app.docx_in import pages
 from app.export.soffice import judge_footer_numbers
+from app.services import anonymity
 from app.llm.embed import Embedder, EmbedUnavailable, cosine
 from app.outline.forms import FormItem, derive_required_forms
 from app.rules._text import parse_money, squash
@@ -291,6 +292,7 @@ def check(
         sealed_section_ids=sealed_ids,
     )
     report = run_checks(context)
+    anonymity_report = anonymity.scan_docx(data, company_names=anonymity.company_names(session))
 
     issues = [r.model_dump(mode="json") for r in report.results]
     _attach_pages(issues, page_map, [s.seq for s in doc.sections])
@@ -319,6 +321,7 @@ def check(
             "seal_pages": page_map.seal_pages or None,
             "sealed_sections": sealed_titles,
             "seal_note": page_map.seal_note,
+            "anonymity": anonymity_report,
         },
         issues=issues,
     )

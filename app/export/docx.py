@@ -582,6 +582,23 @@ def _blank_from_template(path: Path) -> Document:
     return doc
 
 
+def _scrub_properties(doc: Document, meta: dict[str, str]) -> None:
+    """导出前清掉作者 / 最后修改人等文档属性，避免暗标场景带出身份信息。"""
+    cp = doc.core_properties
+    cp.author = ""
+    cp.last_modified_by = ""
+    cp.comments = ""
+    cp.category = ""
+    cp.keywords = ""
+    cp.language = ""
+    cp.subject = ""
+    cp.title = meta.get("project_name") or ""
+    try:
+        cp.revision = 1
+    except (AttributeError, TypeError, ValueError):
+        pass
+
+
 def export_docx(
     gen: dict,
     meta: dict[str, str],
@@ -595,6 +612,7 @@ def export_docx(
     else:
         doc = Document()
         _default_styles(doc)
+    _scrub_properties(doc, meta)
     from_template = template is not None
 
     # 第 1 节：封面（无页脚页码；模板模式下页眉沿用模板）
