@@ -4008,84 +4008,183 @@ button.ghost:hover {
 }
 
 .auth-side {
-  padding: 38px 34px;
-  color: #fff;
+  position: relative;
+  overflow: hidden;
+  padding: 34px 30px 28px;
+  color: #1e293b;
   background:
-    radial-gradient(circle at 90% 10%, rgba(111, 146, 255, 0.5) 0, transparent 42%),
-    linear-gradient(155deg, #1e3a8a 0%, #2f5cff 100%);
+    radial-gradient(circle at 92% 4%, rgba(47, 92, 255, 0.12) 0, transparent 42%),
+    radial-gradient(circle at 8% 98%, rgba(20, 160, 120, 0.1) 0, transparent 38%),
+    linear-gradient(160deg, #f6f9ff 0%, #eef4ff 58%, #f2f9f6 100%);
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 16px;
+}
+
+.auth-side::before {
+  content: "";
+  position: absolute;
+  top: -78px;
+  right: -78px;
+  width: 220px;
+  height: 220px;
+  border: 1.5px solid rgba(47, 92, 255, 0.14);
+  border-radius: 50%;
+  box-shadow: 0 0 0 28px rgba(47, 92, 255, 0.04);
+  pointer-events: none;
+}
+
+.auth-side > * {
+  position: relative;
+  z-index: 1;
 }
 
 .auth-badge {
   display: inline-block;
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
+  background: #e7efff;
+  color: var(--accent);
   font-size: 11px;
+  font-weight: 600;
   letter-spacing: 0.5px;
 }
 
 .auth-side-head h2 {
-  margin: 14px 0 8px;
+  margin: 12px 0 6px;
+  color: #16213a;
   font-size: 21px;
   line-height: 1.35;
 }
 
 .auth-side-head p {
   margin: 0;
-  color: rgba(255, 255, 255, 0.78);
+  color: #64708a;
   font-size: 12.5px;
-  line-height: 1.7;
+  line-height: 1.65;
+}
+
+.auth-side-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.auth-side-steps span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid #e1e9f7;
+  color: #47536b;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.auth-side-steps span::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .auth-role-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .auth-role-card {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 12px 13px;
+  gap: 11px;
+  padding: 11px 12px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.11);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #e2eaf6;
+  box-shadow: 0 10px 20px -18px rgba(30, 58, 138, 0.35);
 }
 
 .auth-role-card .role-pill {
   flex-shrink: 0;
-  background: rgba(255, 255, 255, 0.92);
-  color: #1e3a8a;
+  margin-top: 1px;
+}
+
+.auth-role-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.auth-role-body strong {
+  color: #1c2740;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .auth-role-card p {
   margin: 0;
-  color: rgba(255, 255, 255, 0.88);
+  color: #64708a;
+  font-size: 11.8px;
+  line-height: 1.6;
+}
+
+.auth-side-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.66);
+  border: 1px dashed #cfdcf3;
+}
+
+.auth-note-mark {
+  flex-shrink: 0;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: #e8f6ef;
+  color: #147a57;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.auth-side-note strong {
+  display: block;
+  margin-bottom: 2px;
+  color: #26324b;
   font-size: 12px;
-  line-height: 1.65;
+  font-weight: 600;
+}
+
+.auth-side-note p {
+  margin: 0;
+  color: #64708a;
+  font-size: 11px;
+  line-height: 1.6;
 }
 
 .auth-side-foot {
   margin-top: auto;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  color: rgba(255, 255, 255, 0.66);
-  font-size: 11px;
+  gap: 6px;
+  padding-top: 2px;
 }
 
-.auth-side-foot span::before {
-  content: "·";
-  margin-right: 6px;
-}
-
-.auth-side-foot span:first-child::before {
-  content: "";
-  margin: 0;
+.auth-side-foot span {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(47, 92, 255, 0.07);
+  color: #43557a;
+  font-size: 10.5px;
+  font-weight: 500;
 }
 
 .user-menu {
@@ -4369,7 +4468,9 @@ button.ghost.small.danger:hover:not(:disabled) {
     order: -1;
     padding: 24px 26px;
   }
-  .auth-role-list {
+  .auth-role-list,
+  .auth-side-note,
+  .auth-side-foot {
     display: none;
   }
   .auth-card {

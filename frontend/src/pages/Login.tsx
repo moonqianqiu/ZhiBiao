@@ -4,9 +4,24 @@ import { api } from "../api";
 import { IconLayers, IconLock } from "../components/Icons";
 
 const ROLE_CARDS = [
-  { role: "admin", label: "管理员", text: "管理账号与角色，可查看全部项目、审计和用量" },
-  { role: "editor", label: "编辑者", text: "创建自己的项目，上传、生成、检查与导出" },
-  { role: "viewer", label: "只读访客", text: "查看项目、检查结果与用量，不能修改数据" },
+  {
+    role: "admin",
+    label: "管理员",
+    title: "账号治理与全局视图",
+    text: "管理账号、角色与启停，查看全部项目、审计日志与按用户用量。",
+  },
+  {
+    role: "editor",
+    label: "编辑者",
+    title: "自己的投标项目",
+    text: "创建并维护自己的项目，完成上传、解析、生成、检查与导出。",
+  },
+  {
+    role: "viewer",
+    label: "只读访客",
+    title: "只读查看与下载",
+    text: "查看全部项目、检查结果与用量，支持下载，不能修改数据。",
+  },
 ];
 
 export default function Login({
@@ -138,21 +153,39 @@ export default function Login({
         <aside className="auth-side">
           <div className="auth-side-head">
             <span className="auth-badge">本地账号 · 三档角色</span>
-            <h2>一个平台，三种权限边界</h2>
+            <h2>登录后，你能做什么</h2>
             <p>不做多人协作编辑；账号只负责身份、项目归属与操作留痕。</p>
+          </div>
+          <div className="auth-side-steps" aria-label="平台能力">
+            <span>读标自检</span>
+            <span>素材回填</span>
+            <span>合规检查</span>
+            <span>标书体检</span>
           </div>
           <div className="auth-role-list">
             {ROLE_CARDS.map((item) => (
               <div className="auth-role-card" key={item.role}>
                 <span className={`role-pill role-${item.role}`}>{item.label}</span>
-                <p>{item.text}</p>
+                <div className="auth-role-body">
+                  <strong>{item.title}</strong>
+                  <p>{item.text}</p>
+                </div>
               </div>
             ))}
           </div>
+          <div className="auth-side-note">
+            <span className="auth-note-mark" aria-hidden="true">
+              本地
+            </span>
+            <div>
+              <strong>账号与数据只保存在本机</strong>
+              <p>密码使用 PBKDF2-SHA256 加盐哈希，会话保存在 httpOnly Cookie 中，不开放自助注册。</p>
+            </div>
+          </div>
           <div className="auth-side-foot">
-            <span>会话保存在本地</span>
-            <span>httpOnly Cookie</span>
-            <span>审计记录实际操作人</span>
+            <span>本地账号</span>
+            <span>按角色授权</span>
+            <span>操作可追溯</span>
           </div>
         </aside>
       </div>
