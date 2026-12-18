@@ -2,6 +2,27 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，主要更新记录于此文件。
 
+## [0.4.0] - 2026-12-18
+
+### 新增
+
+- **本地多用户与三档角色**：新增 `users` / `user_sessions` 表与 `tenders.owner_id` 项目归属；固定 `admin`（管理员）/ `editor`（编辑者）/ `viewer`（只读访客）三档角色。首次启动在页面引导创建管理员，或用命令 `python -m app.cli user create` 初始化；不开放自助注册。
+- **登录与会话**：密码使用 PBKDF2-SHA256 哈希；登录后签发 httpOnly + SameSite=Lax 的本地会话 Cookie，服务端只存 token 的 SHA-256，默认 7 天过期（`SESSION_TTL_HOURS` 可配）；登出、改密、停用或删除账号后旧会话立即失效。
+- **权限边界**：管理员管理账号与查看全部项目；编辑者创建并编辑自己的项目（兼容历史未归属项目），不能访问其他编辑者的项目；只读访客可查看与下载，不能执行写入操作。未登录访问受保护接口返回 401。
+- **前端**：新增首次初始化页、登录页、顶栏登录用户菜单（显示用户名与角色、点击用户名修改本人密码、退出登录），管理员专属「用户管理」页面支持新建账号、修改显示名/角色、启停、重置密码与删除；接口 401 自动回到登录页。
+- **审计与用量**：认证与用户管理动作写入审计日志；业务操作自动记录实际登录人（`actor_id` + 显示名），审计表新增操作人列；用量看板新增「按用户用量」，按项目归属聚合 token 与调用次数。
+
+### 变更
+
+- 版本号升至 `0.4.0`。
+- 任务 worker 执行项目任务时按项目归属注入操作人；项目列表、回收站、任务与体检对照接口同步校验项目归属。
+- 页面级冒烟新增登录会话、用户菜单、按用户用量、操作人列与用户管理页断言，只读 52 项、体检链路合计 72 项；后端单测新增 8 条多用户测试（共 294 条）。
+- 补充首次初始化、登录与用户管理三张界面截图，并更新首页与用量审计截图。
+
+### 数据库迁移
+
+- `e3a8c6d41b27`：新增 `users`、`user_sessions` 表与 `tenders.owner_id` 字段及索引。
+
 ## [0.3.0] - 2026-12-18
 
 ### 新增
@@ -58,7 +79,8 @@
 - **导出与交付**：生成 docx（封面、目录页码、页眉页脚、表格还原），提供自查表导出、导出历史管理、公司模板样式继承与页码证据校验。
 - **任务与运维**：后台任务队列、进度推送、任务取消 / 停止、运行记录与回收站；审计前的基础用量计量；云端 CI 与页面级冒烟测试。
 
-[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.3.0...main
+[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.4.0...main
+[0.4.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/moonqianqiu/ZhiBiao/releases/tag/v0.1.0

@@ -21,7 +21,8 @@
   → ④ generate  逐章四分支写作（照录 / 模板 / 占位 / 模型），模型分支自动检索企业素材库并记录引用
   → ④' edit     页面补占位、改段落与表格，保存即重算检查
   → ④'' rewrite 段落级扩写 / 润色 / 缩写 / 重写：先出原文 vs 新文 diff，确认后写回并存入版本历史
-  → ④''' ops    用量看板（按天 / 模型 / 阶段 / 项目）与审计日志（谁在什么时候改了什么）
+  → ④''' ops    用量看板（按天 / 模型 / 阶段 / 项目 / 用户）与审计日志（谁在什么时候改了什么）
+  → ④'''' auth  本地多用户：管理员 / 编辑者 / 只读访客，项目归属、首次初始化引导与操作留痕（不做实时协作）
   → ⑤ check     24 条规则三态检查，有 blocker 不许导出；读标台账提供评分点响应矩阵
   → ⑤' anonym   暗标与内部重复自检：作者/修订/隐藏文字/白色字体/页眉 Logo/同文档重复段落
   → ⑥ export    docx（封面、目录页码、页眉页脚、表格还原；自动清空作者等核心属性）
@@ -30,7 +31,7 @@
   → ⑦ bidcheck  标书体检：传一份别人做好的 docx，同一套规则跑一遍（可选对照招标文件，同时做暗标扫描）
 ```
 
-本期**不做**：扫描件 OCR、全网/跨投标人查重、多人实时协作、在线 Word 编辑器、多标段/附件/澄清答疑；后续路线见 `docs/plans/2026-12-18-功能路线图与实施计划.md`。
+本期**不做**：扫描件 OCR、全网/跨投标人查重、多人实时协作（仅做本地多账号与角色，不做评论/分派/同时编辑）、在线 Word 编辑器、多标段/附件/澄清答疑；后续路线见 `docs/plans/2026-12-18-功能路线图与实施计划.md`。
 
 ## 2. 技术栈
 
@@ -40,9 +41,10 @@
 | 数据 | PostgreSQL 17.5 便携版（JSONB），端口 5433，库 `zhibiao` |
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx；需要真实分页时渲染 PDF（Windows 优先 Word COM，其次 LibreOffice headless） |
-| 前端 | React 19 + Vite + TypeScript（首页 / 台账与响应矩阵 / 大纲与段落改写 / 检查与暗标自检 / 一页纸决策单 / 投标人资料与素材库 / 用量与审计 / 标书体检 / 回收站，无 UI 库） |
+| 前端 | React 19 + Vite + TypeScript（首次初始化 / 登录 / 首页 / 台账与响应矩阵 / 大纲与段落改写 / 检查与暗标自检 / 一页纸决策单 / 投标人资料与素材库 / 用量与审计 / 用户管理 / 标书体检 / 回收站，无 UI 库） |
+| 账号与权限 | 本地账号（PBKDF2-SHA256 密码哈希）+ 服务端会话（httpOnly Cookie，库内只存 token 哈希）；`admin` / `editor` / `viewer` 三档角色，项目按 `owner_id` 归属 |
 | 知识库 | 文档入库切块（PDF/DOCX/TXT/MD）、关键词检索；可选 bge-m3 向量语义检索（默认不调用第三方） |
-| 测试 | pytest（任务队列、计量、版本、取消、导出历史、项目删除与回收站、审计、知识库、段落改写用真实 PG，其余不打网络） |
+| 测试 | pytest（任务队列、计量、版本、取消、导出历史、项目删除与回收站、审计、知识库、段落改写、多用户与权限用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
 
 ## 3. 目录结构
@@ -50,11 +52,11 @@
 ```
 app/
   main.py            FastAPI 实例、静态页托管
-  cli.py             parse / extract / outline / gen / load / check / export / serve / worker
+  cli.py             parse / extract / outline / gen / load / check / export / user / serve / worker
   config.py          pydantic-settings，路径锚定项目根
-  core/              db、models（业务表、审计、知识库、改写建议）、repo（落库）
-  api/               routes/tenders、routes/jobs、routes/bidder、routes/bidcheck、routes/monitor、routes/knowledge、schemas
-  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/段落改写/回填）、worker、usage、audit、knowledge、anonymity（暗标与内部重复）、matrix（评分响应矩阵）、decision（一页纸决策单）、placeholders、fill、tenders
+  core/              db、models（业务表、用户与会话、审计、知识库、改写建议）、repo（落库）
+  api/               auth_middleware、routes/auth、routes/users、routes/tenders、routes/jobs、routes/bidder、routes/bidcheck、routes/monitor、routes/knowledge、schemas
+  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/段落改写/回填）、worker、auth（密码/会话/权限）、usage、audit、knowledge、anonymity（暗标与内部重复）、matrix（评分响应矩阵）、decision（一页纸决策单）、placeholders、fill、tenders
   parsing/           pdf、tables、clean、sections、blocks
   extraction/        六模块路由、提示词、校验
   outline/           否决条款骨架 + 评分项映射
@@ -62,13 +64,13 @@ app/
   rules/             base / registry / catalog（r01–r24）
   checks/            runner、build_context、report
   export/            docx 版式、公司模板（只继承样式）、渲染后端（render：Word COM / LibreOffice）、目录页码、自查表（report_docx）
-frontend/            Vite + React 页面（含用量与审计、素材库、段落改写弹窗）
+frontend/            Vite + React 页面（含登录/初始化、用户管理、用量与审计、素材库、段落改写弹窗）
 tests/               单测（parsing / extraction / rules / outline / generation / export / checks / services）
 eval/                离线评测脚本与报告（run_eval.py、reports/）
 demo/                成品 docx、自查表、预览 PDF/PNG、界面截图、knowledge/ 演示素材
 tools/               seed_demo_knowledge.py（导入演示素材，可重复执行）
 samples/             2 份真实招标文件
-e2e/                 页面级冒烟（Playwright：只读 43 项 / --bidcheck 63 项 / --full 全链路）
+e2e/                 页面级冒烟（Playwright：只读 52 项 / --bidcheck 72 项 / --full 全链路）
 docs/                范围、模块设计、决策记录、阶段验收
 deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 ```
@@ -126,6 +128,7 @@ deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 | T50 | 暗标元数据与内部重复自检：独立检查包（不占 24 条规则编号），扫描作者/单位属性、正文与页眉页脚公司名/Logo、隐藏文字、白色字体、批注、修订痕迹与同文档重复段落；导出自动清空核心属性；检查页与标书体检页展示 | 完成 |
 | T51 | 评分点响应矩阵：台账新增「响应矩阵」tab，把 `kind=score` 评分项映射到章节并显示状态、关键词覆盖率、关联 R03/R10–R12 与原文页码；只读汇总，不修改规则结论 | 完成 |
 | T52 | 一页纸决策单 + 原文跳页：汇总风险条、截标倒计时、三态统计、评分覆盖、废标红线、关键台账与暗标摘要，支持打印/另存 PDF；检查/台账/矩阵/决策单页码可弹出原文摘录高亮并跳招标 PDF 对应页 | 完成 |
+| T53 | 本地多用户管理：`users` / `user_sessions` 表 + `tenders.owner_id` 项目归属；`admin` / `editor` / `viewer` 三档角色；首次初始化引导、登录/登出、管理员用户管理页、审计记录实际操作人、用量按用户聚合；不做协作 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -147,6 +150,11 @@ Copy-Item .env.example .env   # 填 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
 #   配好后用 uv run python -m app.cli ai-probe --pdf <招标文件> --page 3 自检一遍
 
 uv run python -m app.cli migrate   # Alembic 升级到最新（空库也能建全表）
+
+# 账号：首次打开页面会引导创建管理员；也可以用命令行初始化 / 查看 / 重置密码
+uv run python -m app.cli user create --username admin --role admin
+uv run python -m app.cli user list
+uv run python -m app.cli user reset-password --username admin
 
 # 可选：导入演示素材（历史标书 / 技术方案 / 售后 / 产品手册 / 案例 / 资质模板，均为演示占位）
 uv run python tools/seed_demo_knowledge.py
@@ -179,7 +187,7 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 43 项断言，约 30 秒；`--bidcheck` 合计 63 项，上传仿真标书 → 校验红章、暗标自检、渲染缓存与 R03 无分值过滤 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路）。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
+- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 52 项断言，约 30 秒；`--bidcheck` 合计 72 项，上传仿真标书 → 校验红章、暗标自检、渲染缓存与 R03 无分值过滤 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路）。默认用 `admin / Zhibiao@2026` 登录，可用环境变量 `ZHIBIAO_USER` / `ZHIBIAO_PASSWORD` 覆盖；空库首次运行会自动初始化管理员。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
 - 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`，标书体检见 `docs/reviews/2026-12-15-T39_既有标书体检.md`，数据出境双闸门见 `docs/reviews/2026-12-15-T42_数据出境双闸门.md`，第三方能力配置化见 `docs/reviews/2026-12-15-T40_第三方能力配置化.md`，印章检测与语义降级见 `docs/reviews/2026-12-15-T41_印章检测与语义降级.md`，仿真标书压测见 `docs/reviews/2026-12-15-T43_仿真标书压测.md`，体检链路冒烟与渲染缓存见 `docs/reviews/2026-12-15-T44_体检链路冒烟与渲染缓存.md`，R03 按分值过滤见 `docs/reviews/2026-12-16-T45_R03按分值过滤.md`。
 
 ## 7. 已知限制
@@ -210,7 +218,8 @@ pwsh deploy/local/check.ps1 -SkipFrontend
   印章用本地像素识别（红章、章页区间、两章挤一页不抵扣），只作证据不判真伪；黑白扫描、蓝色章会漏。
   扫描件仍不 OCR：`PaddleOCR-VL` 实测拿不到印章判断、表格错字多，客户端与 `ai-probe` 留着待用。
 - 一次只处理一个招标文件；单章与抽取模块都可以单独重跑。
-- `runs` 记录 token 与耗时，但没有费用字段，多模型价格表未接。用量看板按 `Asia/Shanghai` 时区按天聚合，空日期补零；审计日志覆盖上传、重跑、章节编辑/恢复、填入、自动回填、导出、模板、体检、知识库上传/更新/删除/向量化、任务完成/失败/取消等操作，项目彻底删除后日志仍保留。
+- `runs` 记录 token 与耗时，但没有费用字段，多模型价格表未接。用量看板按 `Asia/Shanghai` 时区按天聚合，空日期补零，并按项目归属聚合到用户（未归属项目记为「未归属」）；审计日志覆盖登录/退出/初始化/用户管理、上传、重跑、章节编辑/恢复、填入、自动回填、导出、模板、体检、知识库上传/更新/删除/向量化、任务完成/失败/取消等操作，自动记录实际操作人（`actor_id` + 显示名），项目彻底删除后日志仍保留。
+- 本地多用户只负责身份、项目归属与操作留痕，不做评论、任务分派、同时编辑、审批流、通知或租户隔离：账号由首次启动引导或管理员创建，不开放自助注册；密码用 PBKDF2-SHA256 加盐哈希，会话存在服务端（Cookie 为 httpOnly + SameSite=Lax，库内只存 token 哈希，默认 7 天有效，`SESSION_TTL_HOURS` 可配，HTTPS 部署时设 `COOKIE_SECURE=true`）。管理员可见并管理全部项目与账号；编辑者只看到自己的项目和历史未归属项目（多用户上线前的旧项目 `owner_id=NULL`，各编辑者均可见）；只读访客可查看全部项目、下载与改自己的密码，不能写入；点击顶栏用户名可修改自己的密码，管理员也可在用户管理里重置；删除用户后名下项目转为未归属，历史审计保留。若需要把历史项目归给某位编辑者，目前需在数据库中设置 `tenders.owner_id`，页面暂未提供转移入口。
 - 企业素材库（「投标人资料」页 →「素材库」tab）：只收文本型 PDF / DOCX / TXT / MD，单文件 ≤ 32 MB、最多 2000 片，按 sha256 去重；扫描件不 OCR，会提示无法提取文本。检索默认走本地关键词 + 中文二元组匹配，不会把素材内容发给第三方；只有手动点击「向量化」或勾选「语义检索」且部署允许 `AI_ALLOW_TEXT_EGRESS` 时，才调用 `bge-m3`，向量以 JSONB 存在 `knowledge_chunks.embedding`（未引入 pgvector），失败自动退回关键词检索。写作与段落改写只做本地关键词召回，可能关键词未命中而不引用素材，不会编造来源；引用快照保存在 `sections.citations`。
 - 段落级 AI 改写（大纲编辑页文本段落 →「✨ AI 改写」）：仅支持文本段落，表格需手工编辑；扩写/缩写可指定 40–4000 字目标字数，润色/重写保持篇幅；生成结果先展示原文 vs 建议 diff，应用时才替换段落并写入版本历史（`source=rewrite`）和 `sections.citations`，保存旧版快照并重算检查；章节版本已变化（`version` 不一致）或原段落内容已变化时应用返回 409，需重新生成。有未保存的手工编辑时按钮会禁用，避免覆盖本地草稿。改写依赖 LLM 配置，任务队列 + SSE 执行，同一项目同时只允许一个任务。
 - 单章重跑、抽取分段、导出都走任务队列 + SSE；同一招标文件同时只允许一个任务；排队中的任务可以直接取消；运行中的任务可以请求停止，worker 在阶段边界（一次模型调用、一章、一次导出）生效，导出已经写完时不再响应取消、照常登记成品。
@@ -226,7 +235,7 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 ## 8. 界面截图
 
-以下均为 1440 宽真实页面（S1 演示项目，72 页招标文件，报价 298 万）。
+以下均为 1440 宽真实页面（业务页使用 S1 演示项目：72 页招标文件，报价 298 万；多用户页面使用演示账号）。
 
 **首页：上传、项目列表、进度横幅，行内可停止任务、移进回收站**
 
@@ -256,9 +265,21 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 ![暗标与内部重复自检](docs/screenshots/ui-anonymity.png)
 
-**用量与审计：模型调用次数、token、耗时、按模型/阶段/项目分布与关键操作日志**
+**用量与审计：模型调用次数、token、耗时、按模型/阶段/项目/用户分布，以及带操作人的关键操作日志**
 
 ![用量与审计](docs/screenshots/ui-monitor.png)
+
+**首次启动：本地初始化管理员账号，说明三档角色边界（不开放自助注册）**
+
+![首次初始化](docs/screenshots/ui-setup.png)
+
+**登录页：本地账号登录，登录后按角色展示可操作功能**
+
+![登录](docs/screenshots/ui-login.png)
+
+**用户管理（管理员）：新建账号、分配角色、启停/重置密码/删除，账号与项目归属、操作留痕联动**
+
+![用户管理](docs/screenshots/ui-users.png)
 
 **待填清单：占位符逐条定位到章节与段落，「填入已知项」批量回填**
 

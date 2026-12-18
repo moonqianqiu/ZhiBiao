@@ -12,6 +12,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const BASE = process.env.ZHIBIAO_BASE || "http://127.0.0.1:8000";
+const LOGIN_USER = process.env.ZHIBIAO_USER || "admin";
+const LOGIN_PASSWORD = process.env.ZHIBIAO_PASSWORD || "Zhibiao@2026";
 const FULL = process.argv.includes("--full");
 const BIDCHECK = process.argv.includes("--bidcheck");
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -28,11 +30,69 @@ function ok(name, cond, detail = "") {
   }
 }
 
+let sessionCookie = "";
+let currentUser = null;
+
+function withCookie(init = {}) {
+  const headers = new Headers(init.headers || {});
+  if (sessionCookie) headers.set("Cookie", sessionCookie);
+  return { ...init, headers };
+}
+
+async function rawFetch(url, init) {
+  return fetch(url, withCookie(init));
+}
+
+function captureCookie(res) {
+  const values = typeof res.headers.getSetCookie === "function"
+    ? res.headers.getSetCookie()
+    : [res.headers.get("set-cookie")].filter(Boolean);
+  for (const raw of values) {
+    const first = String(raw).split(";")[0];
+    if (first.startsWith("zb_session=")) sessionCookie = first;
+  }
+}
+
+async function ensureLogin() {
+  const statusRes = await fetch(`${BASE}/api/auth/status`);
+  const status = await statusRes.json();
+  let res;
+  if (!status.initialized) {
+    res = await fetch(`${BASE}/api/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: LOGIN_USER,
+        password: LOGIN_PASSWORD,
+        display_name: "系统管理员",
+      }),
+    });
+  } else {
+    res = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: LOGIN_USER, password: LOGIN_PASSWORD }),
+    });
+  }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      `登录失败（${res.status}）：${body?.detail?.message || JSON.stringify(body)}；请设置 ZHIBIAO_USER / ZHIBIAO_PASSWORD`,
+    );
+  }
+  captureCookie(res);
+  if (!sessionCookie) throw new Error("登录成功但响应里没有 zb_session Cookie");
+  currentUser = body.user || null;
+}
+
 async function api(path, init) {
-  const res = await fetch(`${BASE}/api${path}`, init);
+  const res = await rawFetch(`${BASE}/api${path}`, init);
   if (!res.ok) throw new Error(`${path} -> ${res.status} ${await res.text()}`);
   return res.json();
 }
+
+await ensureLogin();
+ok("登录会话建立", Boolean(sessionCookie) && Boolean(currentUser), currentUser ? currentUser.username : "");
 
 // ---- API 冒烟 ----
 const health = await api("/health");
@@ -63,7 +123,7 @@ ok("章节非空", sections.length >= 1, `实得 ${sections.length}`);
 ok("台账非空", facts.length >= 1, `实得 ${facts.length}`);
 ok("导出历史是数组", Array.isArray(history.items));
 
-const report = await fetch(`${BASE}/api/tenders/${demo.id}/check/report`);
+const report = await rawFetch(`${BASE}/api/tenders/${demo.id}/check/report`);
 const reportBytes = new Uint8Array(await report.arrayBuffer());
 ok("自查表可导出", report.status === 200, `实得 ${report.status}`);
 ok(
@@ -76,7 +136,10 @@ ok(
 const browser = await chromium.launch(
   process.env.CHROME_EXE ? { executablePath: process.env.CHROME_EXE } : {},
 );
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const cookieValue = sessionCookie.replace(/^zb_session=/, "");
+await context.addCookies([{ name: "zb_session", value: cookieValue, url: BASE }]);
+const page = await context.newPage();
 const pageErrors = [];
 page.on("pageerror", (e) => pageErrors.push(e.message));
 
@@ -90,7 +153,23 @@ async function visit(path, name, check) {
 
 await visit("/", "首页", async () => {
   ok("首页列出项目", (await page.locator("a[href^='/tenders/']").count()) >= 1);
+  ok("顶栏显示当前用户", (await page.locator(".user-menu").count()) === 1);
+  ok("有退出登录按钮", (await page.locator(".user-logout").count()) === 1);
 });
+
+await visit("/monitor", "用量与审计", async () => {
+  await page.waitForSelector(".monitor-cards", { timeout: 15000 });
+  const heads = await page.locator(".audit-table thead th").allInnerTexts();
+  ok("审计表有操作人列", heads.includes("操作人"), heads.join(","));
+  ok("用量看板有按用户区块", (await page.getByText("按用户用量").count()) >= 1);
+});
+
+if (currentUser?.role === "admin") {
+  await visit("/users", "用户管理", async () => {
+    ok("用户管理页有账号表", (await page.locator(".users-table").count()) === 1);
+    ok("用户管理页有新建账号表单", (await page.locator(".users-create-form").count()) === 1);
+  });
+}
 
 await visit(`/tenders/${demo.id}/facts`, "台账页", async () => {
   ok("台账页有表格", (await page.locator("table").count()) >= 1);
@@ -202,7 +281,7 @@ if (BIDCHECK) {
         const form = new FormData();
         form.append("file", new Blob([bytes]), path.basename(sample));
         if (linked) form.append("tender_id", demo.id);
-        const res = await fetch(`${BASE}/api/bidcheck`, { method: "POST", body: form });
+        const res = await rawFetch(`${BASE}/api/bidcheck`, { method: "POST", body: form });
         const body = await res.json().catch(() => ({}));
         if (res.status !== 201) throw new Error(`上传体检 ${res.status} ${JSON.stringify(body)}`);
         created.push(body.id);
@@ -260,16 +339,16 @@ if (BIDCHECK) {
       ok("体检记录可回读", readBack.id === first.id);
 
       for (const id of created.splice(0)) {
-        const res = await fetch(`${BASE}/api/bidcheck/${id}`, { method: "DELETE" });
+        const res = await rawFetch(`${BASE}/api/bidcheck/${id}`, { method: "DELETE" });
         ok(`删除体检记录 ${id.slice(0, 8)}`, res.status === 204, `实得 ${res.status}`);
       }
-      const gone = await fetch(`${BASE}/api/bidcheck/${first.id}`);
+      const gone = await rawFetch(`${BASE}/api/bidcheck/${first.id}`);
       ok("删除后再访问是 404", gone.status === 404, `实得 ${gone.status}`);
     }
   } finally {
     for (const id of created.splice(0)) {
       try {
-        await fetch(`${BASE}/api/bidcheck/${id}`, { method: "DELETE" });
+        await rawFetch(`${BASE}/api/bidcheck/${id}`, { method: "DELETE" });
         console.log(`已清理未删干净的体检记录：${id}`);
       } catch (e) {
         console.error(`清理体检记录失败，请手工删 ${id}：${e.message}`);
@@ -289,7 +368,7 @@ if (FULL) {
       const name = `e2e-${Date.now()}.pdf`;
       const form = new FormData();
       form.append("file", new Blob([fs.readFileSync(src)], { type: "application/pdf" }), name);
-      const up = await (await fetch(`${BASE}/api/tenders`, { method: "POST", body: form })).json();
+      const up = await (await rawFetch(`${BASE}/api/tenders`, { method: "POST", body: form })).json();
       created = up.tender.id;
       console.log(`新项目 ${created}，任务 ${up.job.id}`);
 
@@ -305,7 +384,7 @@ if (FULL) {
       ok("全链路 24 条检查", st.items.length === 24, `实得 ${st.items.length}`);
       ok("全链路允许导出", st.stats.can_export === true, JSON.stringify(st.stats));
 
-      const rep = await fetch(`${BASE}/api/tenders/${created}/check/report`);
+      const rep = await rawFetch(`${BASE}/api/tenders/${created}/check/report`);
       ok("全链路自查表可导出", rep.status === 200, `实得 ${rep.status}`);
       await rep.arrayBuffer();
 
@@ -323,7 +402,7 @@ if (FULL) {
         !bin.items.some((t) => t.id === created),
         `回收站仍有 ${created}`,
       );
-      const gone = await fetch(`${BASE}/api/tenders/${created}`);
+      const gone = await rawFetch(`${BASE}/api/tenders/${created}`);
       ok("删除后再访问是 404", gone.status === 404, `实得 ${gone.status}`);
       created = null;
     } finally {

@@ -7,12 +7,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api.auth_middleware import AuthMiddleware
+from app.api.routes import auth as auth_routes
 from app.api.routes import bidcheck as bidcheck_routes
 from app.api.routes import bidder as bidder_routes
 from app.api.routes import jobs as job_routes
 from app.api.routes import knowledge as knowledge_routes
 from app.api.routes import monitor as monitor_routes
 from app.api.routes import tenders as tender_routes
+from app.api.routes import users as user_routes
 from app.config import PROJECT_ROOT
 
 DIST = PROJECT_ROOT / "frontend" / "dist"
@@ -23,11 +26,13 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="智标",
         description="招投标文档智能处理平台",
-        version="0.3.0",
+        version="0.4.0",
         docs_url=None,
         redoc_url=None,
     )
 
+    # 先加认证再 CORS，确保 CORS 处于最外层（401/403 也能带跨域头）
+    app.add_middleware(AuthMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -35,6 +40,8 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    app.include_router(auth_routes.router, prefix="/api")
+    app.include_router(user_routes.router, prefix="/api")
     app.include_router(tender_routes.router, prefix="/api")
     app.include_router(bidder_routes.router, prefix="/api")
     app.include_router(job_routes.router, prefix="/api")

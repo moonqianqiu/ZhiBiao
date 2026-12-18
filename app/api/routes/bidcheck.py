@@ -12,7 +12,7 @@ from app.api.schemas import BidDocOut
 from app.config import get_settings
 from app.core.db import get_session
 from app.core.models import BidDoc, Tender
-from app.services import audit, bidcheck
+from app.services import audit, auth as auth_service, bidcheck
 
 router = APIRouter(prefix="/bidcheck", tags=["bidcheck"])
 
@@ -42,11 +42,18 @@ async def upload_bid_doc(
         raise HTTPException(
             status_code=415, detail={"code": "not_docx", "message": "这个文件不是 docx（看不到 zip 头）"}
         )
-    if tender_id is not None and session.get(Tender, tender_id) is None:
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "tender_not_found", "message": "要对照的招标文件不存在（可能已进回收站）"},
-        )
+    if tender_id is not None:
+        tender = session.get(Tender, tender_id)
+        if tender is None or tender.deleted_at is not None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "tender_not_found", "message": "要对照的招标文件不存在（可能已进回收站）"},
+            )
+        if not auth_service.can_access_tender(auth_service.current_actor(), tender):
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "forbidden", "message": "无权访问其他人的项目"},
+            )
     try:
         row = bidcheck.check(session, name, data, tender_id, allow_ai_egress=allow_ai_egress)
     except Exception as exc:  # noqa: BLE001 - 坏文件要给出可读错误，而不是 500 栈

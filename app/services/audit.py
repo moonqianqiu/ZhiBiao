@@ -31,6 +31,20 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
+def _resolve_actor(
+    actor_id: UUID | None, actor_name: str | None
+) -> tuple[UUID | None, str]:
+    """显式传入优先；否则取当前登录用户；CLI/worker 无上下文时落回 local。"""
+    if actor_id is not None or actor_name is not None:
+        return actor_id, actor_name or "local"
+    from app.services.auth import current_actor
+
+    actor = current_actor()
+    if actor is not None:
+        return actor.id, actor.display_name or actor.username
+    return None, "local"
+
+
 def record(
     session: Session,
     action: str,
@@ -40,13 +54,14 @@ def record(
     tender_id: UUID | None = None,
     result: str = "ok",
     detail: dict[str, Any] | None = None,
-    actor_name: str = "local",
+    actor_name: str | None = None,
     actor_id: UUID | None = None,
 ) -> AuditLog:
     """在调用方事务里写一条审计；调用方负责 commit。"""
+    resolved_id, resolved_name = _resolve_actor(actor_id, actor_name)
     row = AuditLog(
-        actor_id=actor_id,
-        actor_name=actor_name or "local",
+        actor_id=resolved_id,
+        actor_name=resolved_name,
         action=action,
         object_type=object_type,
         object_id=str(object_id) if object_id is not None else None,
@@ -66,9 +81,11 @@ def log_action(
     tender_id: UUID | None = None,
     result: str = "ok",
     detail: dict[str, Any] | None = None,
-    actor_name: str = "local",
+    actor_name: str | None = None,
+    actor_id: UUID | None = None,
 ) -> None:
     """独立事务写审计（路由动作完成后调用），失败不影响主流程。"""
+    resolved_id, resolved_name = _resolve_actor(actor_id, actor_name)
     try:
         with SessionLocal() as session, session.begin():
             record(
@@ -79,7 +96,8 @@ def log_action(
                 tender_id=tender_id,
                 result=result,
                 detail=detail,
-                actor_name=actor_name,
+                actor_name=resolved_name,
+                actor_id=resolved_id,
             )
     except Exception:  # noqa: BLE001 - 审计失败不能拖垮业务
         log.exception("写审计日志失败：%s", action)

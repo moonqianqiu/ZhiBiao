@@ -59,10 +59,12 @@ from app.core.models import (
     Section,
     Tender,
     TenderFact,
+    User,
 )
 from app.services import (
     anonymity,
     audit,
+    auth as auth_service,
     checkreport,
     decision,
     fill,
@@ -110,12 +112,15 @@ def _latest_job(session: Session, tender_id: UUID) -> Job | None:
 
 def _tender_out(session: Session, tender: Tender) -> TenderOut:
     job = _latest_job(session, tender.id)
+    owner = session.get(User, tender.owner_id) if tender.owner_id else None
     return TenderOut(
         id=tender.id,
         filename=tender.filename,
         page_count=tender.page_count,
         status=tender.status,
         created_at=tender.created_at,
+        owner_id=tender.owner_id,
+        owner_name=(owner.display_name or owner.username) if owner else "",
         counts=_counts(session, tender.id),
         can_export=bool((tender.meta or {}).get("can_export")),
         job=JobOut.model_validate(job) if job else None,
@@ -128,6 +133,11 @@ def _get_tender(session: Session, tender_id: UUID) -> Tender:
     tender = session.get(Tender, tender_id)
     if tender is None or tender.deleted_at is not None:
         raise HTTPException(status_code=404, detail="招标文件不存在")
+    if not auth_service.can_access_tender(auth_service.current_actor(), tender):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "forbidden", "message": "无权访问其他人的项目"},
+        )
     return tender
 
 
@@ -136,6 +146,11 @@ def _get_any_tender(session: Session, tender_id: UUID) -> Tender:
     tender = session.get(Tender, tender_id)
     if tender is None:
         raise HTTPException(status_code=404, detail="招标文件不存在")
+    if not auth_service.can_access_tender(auth_service.current_actor(), tender):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "forbidden", "message": "无权访问其他人的项目"},
+        )
     return tender
 
 
@@ -160,6 +175,11 @@ async def upload_tender(
     # 同名文件视为同一项目：复用 tender，清掉旧产物后重新排队
     tender = session.scalar(select(Tender).where(Tender.filename == filename))
     if tender is not None:
+        if not auth_service.can_access_tender(auth_service.current_actor(), tender):
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "forbidden", "message": "同名项目属于其他账号，请重命名文件后再上传"},
+            )
         active = session.scalar(
             select(Job).where(
                 Job.tender_id == tender.id,
@@ -177,11 +197,13 @@ async def upload_tender(
         meta = {k: v for k, v in (tender.meta or {}).items() if k not in ("can_export", "issue_stats", "error")}
         tender.meta = {**meta, "pdf_path": str(path), "size": len(data)}
     else:
+        actor = auth_service.current_actor()
         tender = Tender(
             id=uuid4(),
             filename=filename,
             status="uploaded",
             meta={},
+            owner_id=actor.id if actor and actor.id else None,
         )
         path = cfg.upload_dir / f"{tender.id}.pdf"
         path.write_bytes(data)
@@ -205,22 +227,30 @@ async def upload_tender(
 
 @router.get("", response_model=list[TenderOut])
 def list_tenders(session: Session = Depends(get_session)) -> list[TenderOut]:
-    tenders = session.scalars(
+    stmt = (
         select(Tender)
         .where(Tender.deleted_at.is_(None))
         .order_by(Tender.created_at.desc())
-    ).all()
+    )
+    cond = auth_service.visible_tender_filter(auth_service.current_actor())
+    if cond is not None:
+        stmt = stmt.where(cond)
+    tenders = session.scalars(stmt).all()
     return [_tender_out(session, t) for t in tenders]
 
 
 @router.get("/recycle-bin", response_model=RecycleOut)
 def list_recycle_bin(session: Session = Depends(get_session)) -> RecycleOut:
     """回收站：项目文件还在磁盘上，只是不再出现在项目列表里。"""
-    tenders = session.scalars(
+    stmt = (
         select(Tender)
         .where(Tender.deleted_at.is_not(None))
         .order_by(Tender.deleted_at.desc())
-    ).all()
+    )
+    cond = auth_service.visible_tender_filter(auth_service.current_actor())
+    if cond is not None:
+        stmt = stmt.where(cond)
+    tenders = session.scalars(stmt).all()
     items = [
         RecycleItem(
             id=t.id,

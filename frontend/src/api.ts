@@ -35,6 +35,8 @@ export interface Tender {
   page_count: number;
   status: string;
   created_at: string | null;
+  owner_id?: string | null;
+  owner_name?: string;
   counts: TenderCounts;
   can_export: boolean;
   job: Job | null;
@@ -356,6 +358,24 @@ export interface UsageDashboard {
   by_model: Array<UsageBucket & { model: string }>;
   by_stage: Array<UsageBucket & { stage: string }>;
   by_tender: Array<UsageBucket & { tender_id: string; filename: string }>;
+  by_user: Array<UsageBucket & { user_id: string | null; username: string; display_name: string }>;
+}
+
+export interface User {
+  id: string;
+  username: string;
+  display_name: string;
+  role: "admin" | "editor" | "viewer";
+  role_label: string;
+  is_active: boolean;
+  created_at: string | null;
+  last_login_at: string | null;
+}
+
+export interface AuthStatus {
+  initialized: boolean;
+  authenticated: boolean;
+  user: User | null;
 }
 
 export interface AuditLog {
@@ -663,8 +683,23 @@ const BASE = "/api";
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || `请求失败（${res.status}）`);
+    const detail = body.detail;
+    const message =
+      typeof detail === "string"
+        ? detail
+        : detail && typeof detail === "object" && "message" in detail
+          ? String(detail.message)
+          : `请求失败（${res.status}）`;
+    if (
+      res.status === 401 &&
+      typeof window !== "undefined" &&
+      !res.url.includes("/api/auth/")
+    ) {
+      window.dispatchEvent(new Event("zhibiao:unauthorized"));
+    }
+    throw new Error(message);
   }
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
@@ -917,4 +952,42 @@ export const api = {
     fetch(`${BASE}/tenders/${tenderId}/pages/${pageNo}`).then((r) => json<PageContent>(r)),
   pdfUrl: (tenderId: string, pageNo?: number | null) =>
     `${BASE}/tenders/${tenderId}/pdf${pageNo ? `#page=${pageNo}` : ""}`,
+  authStatus: () => fetch(`${BASE}/auth/status`).then((r) => json<AuthStatus>(r)),
+  bootstrap: (payload: { username: string; password: string; display_name: string }) =>
+    fetch(`${BASE}/auth/bootstrap`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<AuthStatus>(r)),
+  login: (payload: { username: string; password: string }) =>
+    fetch(`${BASE}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<AuthStatus>(r)),
+  logout: () => fetch(`${BASE}/auth/logout`, { method: "POST" }).then((r) => json<{ ok: boolean }>(r)),
+  changePassword: (payload: { current_password: string; new_password: string }) =>
+    fetch(`${BASE}/auth/password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<AuthStatus>(r)),
+  users: () => fetch(`${BASE}/users`).then((r) => json<User[]>(r)),
+  createUser: (payload: { username: string; password: string; display_name: string; role: string }) =>
+    fetch(`${BASE}/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<User>(r)),
+  updateUser: (
+    id: string,
+    payload: { display_name?: string; role?: string; is_active?: boolean; password?: string },
+  ) =>
+    fetch(`${BASE}/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then((r) => json<User>(r)),
+  deleteUser: (id: string) =>
+    fetch(`${BASE}/users/${id}`, { method: "DELETE" }).then((r) => json<void>(r)),
 };

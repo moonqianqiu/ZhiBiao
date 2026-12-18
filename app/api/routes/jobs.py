@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import JobOut
 from app.core.db import SessionLocal, get_session
-from app.core.models import Job
-from app.services import audit, jobs
+from app.core.models import Job, Tender
+from app.services import audit, auth as auth_service, jobs
 from fastapi import Depends
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -35,11 +35,25 @@ def _payload(job: Job) -> dict:
     }
 
 
+def _ensure_job_access(session: Session, job: Job) -> None:
+    if job.tender_id is None:
+        return
+    tender = session.get(Tender, job.tender_id)
+    if tender is not None and not auth_service.can_access_tender(
+        auth_service.current_actor(), tender
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "forbidden", "message": "无权访问其他人的项目"},
+        )
+
+
 @router.get("/{job_id}", response_model=JobOut)
 def get_job(job_id: UUID, session: Session = Depends(get_session)) -> JobOut:
     job = session.get(Job, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="任务不存在")
+    _ensure_job_access(session, job)
     return JobOut.model_validate(job)
 
 
@@ -47,6 +61,8 @@ def get_job(job_id: UUID, session: Session = Depends(get_session)) -> JobOut:
 def cancel_job(job_id: UUID, session: Session = Depends(get_session)) -> dict:
     """取消任务：排队中的直接取消；运行中的置中止标记，worker 在阶段边界停下。"""
     job = session.get(Job, job_id)
+    if job is not None:
+        _ensure_job_access(session, job)
     status = jobs.request_cancel(session, job_id)
     if status == "missing":
         raise HTTPException(status_code=404, detail="任务不存在")
@@ -68,6 +84,12 @@ def cancel_job(job_id: UUID, session: Session = Depends(get_session)) -> dict:
 
 @router.get("/{job_id}/events")
 async def job_events(job_id: UUID, request: Request) -> StreamingResponse:
+    with SessionLocal() as session:
+        job = session.get(Job, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        _ensure_job_access(session, job)
+
     async def stream():
         last: str | None = None
         last_sent = asyncio.get_running_loop().time()

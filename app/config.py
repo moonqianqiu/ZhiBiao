@@ -19,6 +19,11 @@ class Settings(BaseSettings):
 
     app_env: str = "local"
 
+    # 多用户本地会话
+    session_cookie_name: str = "zb_session"
+    session_ttl_hours: int = 168
+    cookie_secure: bool = False
+
     # 数据库
     database_url: str = "postgresql+psycopg://zhibiao@localhost:5433/zhibiao"
 

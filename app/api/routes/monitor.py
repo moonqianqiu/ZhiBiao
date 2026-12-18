@@ -67,4 +67,14 @@ def usage_by_model(
         "by_model": data["by_model"],
         "by_stage": data["by_stage"],
         "by_tender": data["by_tender"],
+        "by_user": data["by_user"],
     }
+
+
+@router.get("/usage/by-user")
+def usage_by_user(
+    days: int = Query(30, ge=1, le=180),
+    session: Session = Depends(get_session),
+) -> dict:
+    data = usage.dashboard(session, days)
+    return {"days": data["days"], "items": data["by_user"]}

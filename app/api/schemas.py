@@ -40,6 +40,8 @@ class TenderOut(BaseModel):
     page_count: int
     status: str
     created_at: datetime | None = None
+    owner_id: UUID | None = None
+    owner_name: str = ""
     counts: TenderCounts
     can_export: bool = False
     job: JobOut | None = None
@@ -476,3 +478,50 @@ class BidDocOut(BaseModel):
     stats: dict[str, Any]
     issues: list[dict[str, Any]]
     created_at: datetime
+
+
+class UserOut(BaseModel):
+    id: UUID
+    username: str
+    display_name: str
+    role: str
+    role_label: str = ""
+    is_active: bool = True
+    created_at: datetime | None = None
+    last_login_at: datetime | None = None
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class BootstrapIn(BaseModel):
+    username: str
+    password: str
+    display_name: str = ""
+
+
+class UserCreateIn(BaseModel):
+    username: str
+    password: str
+    display_name: str = ""
+    role: str = "editor"
+
+
+class UserUpdateIn(BaseModel):
+    display_name: str | None = None
+    role: str | None = None
+    is_active: bool | None = None
+    password: str | None = None
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class AuthStatusOut(BaseModel):
+    initialized: bool
+    authenticated: bool
+    user: UserOut | None = None

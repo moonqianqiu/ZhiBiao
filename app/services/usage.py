@@ -10,7 +10,7 @@ from sqlalchemy import case, func, literal_column, select
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
-from app.core.models import Run, Tender
+from app.core.models import Run, Tender, User
 
 LOCAL_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -156,6 +156,35 @@ def dashboard(session: Session, days: int = 30) -> dict:
         for r in rows
     ]
 
+    user_rows = session.execute(
+        select(
+            Tender.owner_id,
+            User.username,
+            User.display_name,
+            func.count(Run.id).label("calls"),
+            func.coalesce(func.sum(Run.prompt_tokens), 0).label("prompt_tokens"),
+            func.coalesce(func.sum(Run.completion_tokens), 0).label("completion_tokens"),
+            func.coalesce(func.sum(Run.ms), 0).label("ms"),
+            func.coalesce(func.sum(case((Run.error.is_not(None), 1), else_=0)), 0).label("errors"),
+        )
+        .outerjoin(Tender, Tender.id == Run.tender_id)
+        .outerjoin(User, User.id == Tender.owner_id)
+        .where(Run.created_at >= start_at)
+        .group_by(Tender.owner_id, User.username, User.display_name)
+    ).all()
+    by_user = []
+    for r in user_rows:
+        label = r.display_name or r.username or "未归属"
+        by_user.append(
+            {
+                "user_id": r.owner_id,
+                "username": r.username or "",
+                "display_name": label,
+                **_row_dict(r),
+            }
+        )
+    by_user.sort(key=lambda x: (x["tokens"], x["calls"]), reverse=True)
+
     return {
         "days": days,
         "totals": totals,
@@ -163,6 +192,7 @@ def dashboard(session: Session, days: int = 30) -> dict:
         "by_model": by_model,
         "by_stage": by_stage,
         "by_tender": by_tender,
+        "by_user": by_user,
     }
 
 

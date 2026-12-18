@@ -97,6 +97,82 @@ def cmd_initdb(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_user(args: argparse.Namespace) -> int:
+    """本地账号管理：首次初始化管理员、查看账号、重置密码。"""
+    import getpass
+
+    from sqlalchemy import select
+
+    from app.core.db import SessionLocal
+    from app.core.models import User
+    from app.services import audit
+    from app.services import auth as auth_service
+
+    with SessionLocal() as session:
+        if args.user_cmd == "create":
+            password = args.password or getpass.getpass("密码（至少 8 位）：")
+            try:
+                user = auth_service.create_user(
+                    session,
+                    username=args.username,
+                    password=password,
+                    display_name=args.display_name,
+                    role=args.role,
+                )
+            except ValueError as exc:
+                print(f"创建失败：{exc}")
+                return 2
+            audit.record(
+                session,
+                "user.create",
+                object_type="user",
+                object_id=user.id,
+                detail={"username": user.username, "role": user.role, "via": "cli"},
+            )
+            session.commit()
+            print(f"已创建用户：{user.username}（{user.display_name}，{user.role}）")
+            return 0
+
+        if args.user_cmd == "list":
+            rows = session.scalars(select(User).order_by(User.created_at.asc())).all()
+            if not rows:
+                print("还没有账号。可用 `python -m app.cli user create --username admin --role admin` 初始化。")
+                return 0
+            print(f"{'username':<20} {'role':<8} {'active':<6} {'display_name':<16} last_login")
+            for u in rows:
+                last = u.last_login_at.strftime("%Y-%m-%d %H:%M") if u.last_login_at else "-"
+                print(
+                    f"{u.username:<20} {u.role:<8} {str(u.is_active):<6} "
+                    f"{(u.display_name or ''):<16} {last}"
+                )
+            return 0
+
+        if args.user_cmd == "reset-password":
+            user = auth_service.get_user_by_username(session, args.username)
+            if user is None:
+                print(f"用户不存在：{args.username}")
+                return 2
+            password = args.password or getpass.getpass("新密码（至少 8 位）：")
+            try:
+                auth_service.set_password(session, user, password)
+            except ValueError as exc:
+                print(f"重置失败：{exc}")
+                return 2
+            audit.record(
+                session,
+                "user.reset_password",
+                object_type="user",
+                object_id=user.id,
+                detail={"username": user.username, "via": "cli"},
+            )
+            session.commit()
+            print(f"已重置密码：{user.username}（旧会话已失效）")
+            return 0
+
+    print("未知 user 子命令")
+    return 2
+
+
 def cmd_load(args: argparse.Namespace) -> int:
     """把 parse / extract / outline / gen 四份结果落库，并顺手跑一遍规则把 issues 写进去。"""
     from sqlalchemy import select
@@ -436,6 +512,21 @@ def build_parser() -> argparse.ArgumentParser:
     si = sub.add_parser("initdb", help="按模型建表")
     si.add_argument("--drop", action="store_true", help="先删掉所有表再建（本地开发用，数据会清空）")
     si.set_defaults(func=cmd_initdb)
+
+    su = sub.add_parser("user", help="管理本地账号（初始化管理员、重置密码）")
+    usub = su.add_subparsers(dest="user_cmd", required=True)
+    suc = usub.add_parser("create", help="创建账号")
+    suc.add_argument("--username", required=True)
+    suc.add_argument("--password", help="不传则交互输入")
+    suc.add_argument("--display-name", default="")
+    suc.add_argument("--role", default="admin", choices=["admin", "editor", "viewer"])
+    suc.set_defaults(func=cmd_user)
+    sul = usub.add_parser("list", help="列出账号")
+    sul.set_defaults(func=cmd_user)
+    sur = usub.add_parser("reset-password", help="重置指定账号密码")
+    sur.add_argument("--username", required=True)
+    sur.add_argument("--password", help="不传则交互输入")
+    sur.set_defaults(func=cmd_user)
 
     sl = sub.add_parser("load", help="把各阶段 JSON 落库（parse/extract/outline/gen），并写入规则检查结果")
     sl.add_argument("--parse", required=True, help="parse 命令写出的 JSON")

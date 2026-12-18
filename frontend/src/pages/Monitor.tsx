@@ -33,6 +33,14 @@ const ACTION_LABELS: Record<string, string> = {
   "job.done": "任务完成",
   "job.failed": "任务失败",
   "job.cancelled": "任务已中止",
+  "auth.bootstrap": "初始化管理员",
+  "auth.login": "登录",
+  "auth.logout": "退出登录",
+  "auth.password_change": "修改密码",
+  "user.create": "创建用户",
+  "user.update": "修改用户",
+  "user.delete": "删除用户",
+  "user.reset_password": "重置用户密码",
 };
 
 const DETAIL_LABELS: Record<string, string> = {
@@ -55,6 +63,11 @@ const DETAIL_LABELS: Record<string, string> = {
   elapsed_ms: "耗时",
   error: "错误",
   status: "状态",
+  username: "账号",
+  role: "角色",
+  changed: "变更项",
+  via: "来源",
+  reason: "原因",
 };
 
 function actionLabel(action: string): string {
@@ -342,6 +355,49 @@ export default function Monitor() {
             </div>
           )}
         </div>
+
+        <div className="panel monitor-project-panel">
+          <div className="panel-head">
+            <h2>按用户用量</h2>
+            <small className="muted">按项目归属统计 token 消耗，未归属项目记为「未归属」</small>
+          </div>
+          {!usage || usage.by_user.length === 0 ? (
+            <div className="monitor-empty">还没有用户用量记录。</div>
+          ) : (
+            <div className="monitor-table-wrap">
+              <table className="monitor-table">
+                <thead>
+                  <tr>
+                    <th>用户</th>
+                    <th>账号</th>
+                    <th>调用次数</th>
+                    <th>Token</th>
+                    <th>输入 / 输出</th>
+                    <th>累计耗时</th>
+                    <th>异常</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {usage.by_user.map((row) => (
+                    <tr key={row.user_id || "unowned"}>
+                      <td>
+                        <strong>{row.display_name}</strong>
+                      </td>
+                      <td className="muted-cell">{row.username || "-"}</td>
+                      <td>{fmtNum(row.calls)}</td>
+                      <td>{fmtNum(row.tokens)}</td>
+                      <td className="muted-cell">
+                        {fmtNum(row.prompt_tokens)} / {fmtNum(row.completion_tokens)}
+                      </td>
+                      <td>{fmtMs(row.ms)}</td>
+                      <td>{row.errors > 0 ? <span className="monitor-badge bad">{row.errors}</span> : "0"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </section>
 
       <section className="monitor-section">
@@ -395,6 +451,7 @@ export default function Monitor() {
                 <thead>
                   <tr>
                     <th>时间</th>
+                    <th>操作人</th>
                     <th>操作</th>
                     <th>项目</th>
                     <th>对象</th>
@@ -406,6 +463,9 @@ export default function Monitor() {
                   {audit.items.map((item: AuditLog) => (
                     <tr key={item.id}>
                       <td className="nowrap">{fmtTime(item.created_at)}</td>
+                      <td>
+                        <span className="audit-actor">{item.actor_name || "local"}</span>
+                      </td>
                       <td>
                         <span className="audit-action">{actionLabel(item.action)}</span>
                         <small className="audit-action-code">{item.action}</small>

@@ -15,8 +15,9 @@ from uuid import UUID
 
 from app.config import get_settings
 from app.core.db import SessionLocal
-from app.core.models import Job, Tender
+from app.core.models import Job, Tender, User
 from app.services import audit, jobs, pipeline
+from app.services.auth import actor_from_user, reset_actor, set_actor
 
 log = logging.getLogger("zhibiao.worker")
 
@@ -32,6 +33,23 @@ class Worker:
 
     # ---- 单个任务 ---------------------------------------------------------
     def run_job(self, job_id: UUID) -> None:
+        """按项目归属设置审计 actor，再执行任务；无归属（历史项目）落回 local。"""
+        actor = None
+        with SessionLocal() as session:
+            job = session.get(Job, job_id)
+            if job is not None and job.tender_id:
+                tender = session.get(Tender, job.tender_id)
+                if tender is not None and tender.owner_id:
+                    owner = session.get(User, tender.owner_id)
+                    if owner is not None:
+                        actor = actor_from_user(owner)
+        token = set_actor(actor)
+        try:
+            self._run_job(job_id)
+        finally:
+            reset_actor(token)
+
+    def _run_job(self, job_id: UUID) -> None:
         cfg = get_settings()
         with SessionLocal() as session:
             job = session.get(Job, job_id)
