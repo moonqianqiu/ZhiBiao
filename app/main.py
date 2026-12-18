@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import bidcheck as bidcheck_routes
@@ -14,10 +14,17 @@ from app.api.routes import tenders as tender_routes
 from app.config import PROJECT_ROOT
 
 DIST = PROJECT_ROOT / "frontend" / "dist"
+SWAGGER_DIR = PROJECT_ROOT / "app" / "static" / "swagger-ui"
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="智标", description="招投标文档智能处理平台", version="0.1.0")
+    app = FastAPI(
+        title="智标",
+        description="招投标文档智能处理平台",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+    )
 
     app.add_middleware(
         CORSMiddleware,
@@ -34,6 +41,17 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    # 自托管 Swagger UI 静态资源，避免默认文档页依赖外网 CDN 导致空白
+    app.mount("/swagger-ui", StaticFiles(directory=SWAGGER_DIR), name="swagger-ui")
+
+    @app.get("/docs", include_in_schema=False)
+    def api_docs() -> FileResponse:
+        return FileResponse(SWAGGER_DIR / "index.html")
+
+    @app.get("/api/docs", include_in_schema=False)
+    def api_docs_alias() -> RedirectResponse:
+        return RedirectResponse(url="/docs", status_code=307)
 
     if DIST.exists():
         app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")

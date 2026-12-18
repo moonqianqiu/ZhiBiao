@@ -182,6 +182,25 @@ class BidderProfileIn(BaseModel):
     bank_account: str = ""
     phone: str = ""
     email: str = ""
+    # 企业概况
+    company_type: str = ""
+    registered_capital: str = ""
+    established_at: str = ""
+    business_scope: str = ""
+    small_enterprise_type: str = ""
+    # 资质证照
+    qualification: str = ""
+    qualification_no: str = ""
+    qualification_expiry: str = ""
+    safety_cert_no: str = ""
+    safety_cert_expiry: str = ""
+    iso_cert: str = ""
+    # 账户与授权联系人
+    postal_code: str = ""
+    bank_branch_no: str = ""
+    office_address: str = ""
+    authorized_rep: str = ""
+    contact_person: str = ""
     extra: dict = {}
 
 
@@ -230,9 +249,20 @@ class TechParamsOut(TechParamsIn):
     stats: dict = {}
 
 
+class FillApplyItem(BaseModel):
+    section_id: int
+    block_index: int | None = None
+    row: int | None = None
+    col: int | None = None
+    pattern: str
+    occurrence: int = 0
+    value: str
+
+
 class FillIn(BaseModel):
     dry_run: bool = True
     high_only: bool = True
+    items: list[FillApplyItem] = []
 
 
 class FillOut(BaseModel):

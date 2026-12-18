@@ -179,3 +179,25 @@ def test_revisions_are_capped(section) -> None:
     with SessionLocal() as session:
         count = session.query(SectionRevision).filter_by(section_id=section_id).count()
     assert count == pipeline.MAX_REVISIONS
+
+
+def test_apply_fills_replaces_only_selected_occurrence(section) -> None:
+    """预览弹窗按勾选回填：只替换选中的那一处，未勾选的保持原样。"""
+    section_id, tender_id = section
+    pipeline.update_section(tender_id, section_id, _blocks("甲方____，乙方____"), 1)
+    out = pipeline.apply_fills(
+        tender_id,
+        [
+            {
+                "section_id": section_id,
+                "block_index": 0,
+                "pattern": "____",
+                "occurrence": 1,
+                "value": "乙公司",
+            }
+        ],
+    )
+
+    assert out["replaced"] == 1
+    with SessionLocal() as session:
+        assert session.get(Section, section_id).body == "甲方____，乙方乙公司"

@@ -209,6 +209,22 @@ export interface BidderProfile {
   bank_account: string;
   phone: string;
   email: string;
+  company_type: string;
+  registered_capital: string;
+  established_at: string;
+  business_scope: string;
+  small_enterprise_type: string;
+  qualification: string;
+  qualification_no: string;
+  qualification_expiry: string;
+  safety_cert_no: string;
+  safety_cert_expiry: string;
+  iso_cert: string;
+  postal_code: string;
+  bank_branch_no: string;
+  office_address: string;
+  authorized_rep: string;
+  contact_person: string;
   extra: Record<string, string>;
   updated_at?: string | null;
 }
@@ -222,7 +238,19 @@ export interface FillSuggestion extends Placeholder {
   keyword: string;
   value: string;
   confidence: string;
+  source: string;
+  source_label: string;
   note: string;
+}
+
+export interface FillApplyItem {
+  section_id: number;
+  block_index: number | null;
+  row: number | null;
+  col: number | null;
+  pattern: string;
+  occurrence: number;
+  value: string;
 }
 
 export interface FillResult {
@@ -393,6 +421,12 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ dry_run: dryRun, high_only: highOnly }),
+    }).then((r) => json<FillResult>(r)),
+  autofillSelected: (id: string, items: FillApplyItem[]) =>
+    fetch(`${BASE}/tenders/${id}/autofill`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dry_run: false, items }),
     }).then((r) => json<FillResult>(r)),
   bidder: () => fetch(`${BASE}/bidder`).then((r) => json<BidderProfile>(r)),
   materials: () => fetch(`${BASE}/bidder/materials`).then((r) => json<Materials>(r)),

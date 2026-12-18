@@ -159,6 +159,25 @@ class BidderProfile(Base):
     bank_account: Mapped[str] = mapped_column(Text, default="")
     phone: Mapped[str] = mapped_column(Text, default="")
     email: Mapped[str] = mapped_column(Text, default="")
+    # 企业概况
+    company_type: Mapped[str] = mapped_column(Text, default="")
+    registered_capital: Mapped[str] = mapped_column(Text, default="")
+    established_at: Mapped[str] = mapped_column(Text, default="")
+    business_scope: Mapped[str] = mapped_column(Text, default="")
+    small_enterprise_type: Mapped[str] = mapped_column(Text, default="")
+    # 资质证照
+    qualification: Mapped[str] = mapped_column(Text, default="")
+    qualification_no: Mapped[str] = mapped_column(Text, default="")
+    qualification_expiry: Mapped[str] = mapped_column(Text, default="")
+    safety_cert_no: Mapped[str] = mapped_column(Text, default="")
+    safety_cert_expiry: Mapped[str] = mapped_column(Text, default="")
+    iso_cert: Mapped[str] = mapped_column(Text, default="")
+    # 账户与授权联系人
+    postal_code: Mapped[str] = mapped_column(Text, default="")
+    bank_branch_no: Mapped[str] = mapped_column(Text, default="")
+    office_address: Mapped[str] = mapped_column(Text, default="")
+    authorized_rep: Mapped[str] = mapped_column(Text, default="")
+    contact_person: Mapped[str] = mapped_column(Text, default="")
     extra: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

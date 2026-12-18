@@ -1,7 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, type ExportRecord, type Issue, type IssueReport, type Placeholder, type Section, type TechParamItem } from "../api";
+import {
+  api,
+  type ExportRecord,
+  type FillApplyItem,
+  type FillResult,
+  type FillSuggestion,
+  type Issue,
+  type IssueReport,
+  type Placeholder,
+  type Section,
+  type TechParamItem,
+} from "../api";
 import Donut from "../components/Donut";
+import FillPreviewModal from "../components/FillPreviewModal";
 import { IconAlert, IconCheck, IconHelp, IconShield } from "../components/Icons";
 import PlaceholderWorkbench from "../components/PlaceholderWorkbench";
 import TenderHeader from "../components/TenderHeader";
@@ -36,6 +48,10 @@ export default function Check() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [filling, setFilling] = useState(false);
+  const [applyingFill, setApplyingFill] = useState(false);
+  const [fillPreview, setFillPreview] = useState<FillSuggestion[]>([]);
+  const [previewReady, setPreviewReady] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [toc, setToc] = useState(false);
   const [verify, setVerify] = useState(false);
   const [quoteTotal, setQuoteTotal] = useState("");
@@ -192,22 +208,30 @@ export default function Check() {
     return s ? `第 ${s.seq} 章《${s.title}》` : `章节 #${sectionId}`;
   };
 
-  async function refreshAfterFill() {
-    if (!id) return;
-    const [nextReport, nextTodos, nextHistory] = await Promise.all([
+  async function refreshAfterFill(): Promise<number> {
+    if (!id) return 0;
+    const [nextReport, nextTodos, nextHistory, preview] = await Promise.all([
       api.issues(id),
       api.placeholders(id),
       api.exportHistory(id),
+      api
+        .autofill(id, true, false)
+        .catch((): FillResult => ({ items: [], applied: 0, sections: 0 })),
     ]);
     setReport(nextReport);
     setTodos(nextTodos.items);
     setTodoTotal(nextTodos.total);
     setHistory(nextHistory.items || []);
+    setFillPreview(preview.items);
+    setPreviewReady(true);
     reload();
+    return nextTodos.total;
   }
 
   useEffect(() => {
     if (!id) return;
+    setPreviewReady(false);
+    setFillPreview([]);
     api
       .issues(id)
       .then(setReport)
@@ -221,6 +245,16 @@ export default function Check() {
       .catch(() => {
         setTodos([]);
         setTodoTotal(0);
+      });
+    api
+      .autofill(id, true, false)
+      .then((p) => {
+        setFillPreview(p.items);
+        setPreviewReady(true);
+      })
+      .catch(() => {
+        setFillPreview([]);
+        setPreviewReady(true);
       });
   }, [id]);
 
@@ -297,38 +331,55 @@ export default function Check() {
     }
   }
 
-  async function runAutofill() {
+  async function openFillPreview() {
     if (!id) return;
     setFilling(true);
     setError(null);
     setNote(null);
     try {
-      const preview = await api.autofill(id, true, true);
-      if (preview.items.length === 0) {
-        setNote("没有能明确匹配的建议值：先到「投标人资料」补全单位名称、法定代表人等字段。");
-        return;
-      }
-      const labels = Array.from(new Set(preview.items.map((i) => i.field_label))).slice(0, 6);
-      const chapterCount = new Set(preview.items.map((i) => i.section_id)).size;
-      if (
-        !confirm(
-          `将回填 ${preview.items.length} 处（${labels.join("、")}），涉及 ${chapterCount} 章。\n金额、签字、盖章仍需人工确认。继续？`,
-        )
-      ) {
-        return;
-      }
-      const result = await api.autofill(id, false, true);
-      setNote(`已填 ${result.applied} 处，覆盖 ${result.sections} 章；检查已重算，清单已更新。`);
-      const [nextReport, nextTodos] = await Promise.all([api.issues(id), api.placeholders(id)]);
-      setReport(nextReport);
-      setTodos(nextTodos.items);
-      setTodoTotal(nextTodos.total);
+      const preview = await api.autofill(id, true, false);
+      setFillPreview(preview.items);
+      setPreviewReady(true);
+      setPreviewOpen(true);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setFilling(false);
     }
   }
+
+  async function applyFillSelection(items: Array<{ suggestion: FillSuggestion; value: string }>) {
+    if (!id || items.length === 0) return;
+    setApplyingFill(true);
+    setError(null);
+    setNote(null);
+    try {
+      const payload: FillApplyItem[] = items.map(({ suggestion: s, value }) => ({
+        section_id: s.section_id,
+        block_index: s.block_index,
+        row: s.row,
+        col: s.col,
+        pattern: s.pattern,
+        occurrence: s.occurrence,
+        value,
+      }));
+      const result = await api.autofillSelected(id, payload);
+      setPreviewOpen(false);
+      const remaining = await refreshAfterFill();
+      setNote(`已回填 ${result.applied} 处，覆盖 ${result.sections} 章；待填清单还剩 ${remaining} 个空位。`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setApplyingFill(false);
+    }
+  }
+
+  const slotTotal = Math.max(todoTotal, todos.length);
+  const previewHigh = fillPreview.filter((s) => s.confidence === "high").length;
+  const previewMedium = fillPreview.filter((s) => s.confidence === "medium").length;
+  const previewLow = fillPreview.filter((s) => s.confidence === "low").length;
+  const previewManual = Math.max(slotTotal - fillPreview.length, 0);
+  const barPct = (n: number) => `${slotTotal > 0 ? Math.min(100, (n / slotTotal) * 100) : 0}%`;
 
   return (
     <div className="page">
@@ -570,18 +621,66 @@ export default function Check() {
           </div>
           {id && todos.length > 0 && (
             <div className="export-actions">
-              <button className="primary" disabled={filling} onClick={() => void runAutofill()}>
-                {filling ? "回填中…" : "填入已知项"}
+              <button className="primary" disabled={filling} onClick={() => void openFillPreview()}>
+                {filling ? "分析中…" : previewHigh > 0 ? `预览并回填（${previewHigh}）` : "预览并回填"}
               </button>
             </div>
           )}
         </header>
+        {id && todos.length > 0 && (
+          <div className="fill-coverage-card">
+            <div className="fc-head">
+              <div>
+                <strong>自动回填覆盖率</strong>
+                <span className="muted small">
+                  按投标人资料与招标文件台账匹配；签字盖章类只填文字，仍需人工补签
+                </span>
+              </div>
+              <div className="fc-score">
+                {previewReady ? (
+                  <>
+                    <strong>{previewHigh}</strong>
+                    <span>
+                      {" "}
+                      / {slotTotal} 处高置信可填
+                    </span>
+                  </>
+                ) : (
+                  <span className="muted small">正在分析可回填项…</span>
+                )}
+              </div>
+            </div>
+            {previewReady && (
+              <>
+                <div className="fc-bar" aria-hidden="true">
+                  {previewHigh > 0 && <span className="seg high" style={{ width: barPct(previewHigh) }} />}
+                  {previewMedium > 0 && (
+                    <span className="seg medium" style={{ width: barPct(previewMedium) }} />
+                  )}
+                  {previewLow > 0 && <span className="seg low" style={{ width: barPct(previewLow) }} />}
+                  {previewManual > 0 && (
+                    <span className="seg manual" style={{ width: barPct(previewManual) }} />
+                  )}
+                </div>
+                <div className="fc-legend">
+                  <span><i className="dot high" /> 高置信 <b>{previewHigh}</b></span>
+                  <span><i className="dot medium" /> 中置信 <b>{previewMedium}</b></span>
+                  <span><i className="dot low" /> 低置信 <b>{previewLow}</b></span>
+                  <span><i className="dot manual" /> 需人工 <b>{previewManual}</b></span>
+                  <em>覆盖率 {slotTotal > 0 ? Math.round((previewHigh / slotTotal) * 100) : 0}%</em>
+                </div>
+              </>
+            )}
+          </div>
+        )}
         {id && (
           <PlaceholderWorkbench
             tenderId={id}
             todos={todos}
             total={todoTotal}
-            onRefresh={refreshAfterFill}
+            onRefresh={async () => {
+              await refreshAfterFill();
+            }}
             onNote={setNote}
           />
         )}
@@ -765,6 +864,20 @@ export default function Check() {
           </table>
         )}
       </section>
+
+      <FillPreviewModal
+        open={previewOpen}
+        suggestions={fillPreview}
+        total={slotTotal}
+        busy={applyingFill}
+        error={previewOpen ? error : null}
+        onClose={() => {
+          if (applyingFill) return;
+          setPreviewOpen(false);
+          setError(null);
+        }}
+        onApply={applyFillSelection}
+      />
     </div>
   );
 }

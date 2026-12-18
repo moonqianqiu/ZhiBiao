@@ -561,43 +561,67 @@ def autofill(
 
     profile_row = session.get(BidderProfile, 1)
     profile = (
-        {
-            key: getattr(profile_row, key) or ""
-            for key in (
-                "company_name",
-                "credit_code",
-                "legal_rep",
-                "address",
-                "bank_name",
-                "bank_account",
-                "phone",
-                "email",
-            )
-        }
+        {key: getattr(profile_row, key) or "" for key in fill.PROFILE_FIELDS}
         if profile_row is not None
         else {}
     )
-    facts = {
-        f.fact_key: f.value
-        for f in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id))
-    }
+    facts: dict[str, str] = {}
+    for fact in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id)):
+        value = (fact.value or "").strip()
+        if not value:
+            continue
+        unit = (fact.unit or "").strip()
+        if unit and unit not in value:
+            value = f"{value} {unit}"
+        facts[fact.fact_key] = value
     rows = session.scalars(
         select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)
     ).all()
     placeholders = find_placeholders(rows, get_settings().placeholder_patterns)
     suggestions = fill.suggest(placeholders, profile, facts)
-    if body.high_only:
-        suggestions = [s for s in suggestions if s["confidence"] == "high"]
 
     if body.dry_run:
-        return FillOut(items=suggestions)
+        items = suggestions
+        if body.high_only:
+            items = [s for s in suggestions if s["confidence"] == "high"]
+        return FillOut(items=items)
+
+    if body.items:
+        # 只允许回填当前预览里确实存在的空位，值可用用户在预览中改过的文本
+        by_key = {
+            (
+                s["section_id"],
+                s["block_index"],
+                s["row"],
+                s["col"],
+                s["pattern"],
+                s["occurrence"],
+            ): s
+            for s in suggestions
+        }
+        chosen: list[dict] = []
+        for picked in body.items:
+            key = (
+                picked.section_id,
+                picked.block_index,
+                picked.row,
+                picked.col,
+                picked.pattern,
+                picked.occurrence,
+            )
+            origin = by_key.get(key)
+            value = picked.value.strip()
+            if origin is None or not value:
+                continue
+            chosen.append({**origin, "value": value})
+        if not chosen:
+            raise HTTPException(status_code=409, detail="所选占位符已变化，请刷新待填清单后重试")
+        suggestions = chosen
+    elif body.high_only:
+        suggestions = [s for s in suggestions if s["confidence"] == "high"]
 
     result = pipeline.apply_fills(tender_id, suggestions)
-    return FillOut(
-        items=[],
-        applied=result["replaced"],
-        sections=result["sections"],
-    )
+    return FillOut(items=[], applied=result["replaced"], sections=result["sections"])
 
 
 @router.post(

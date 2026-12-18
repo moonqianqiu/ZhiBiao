@@ -26,6 +26,44 @@ def test_match_field_prefers_longest_keyword() -> None:
     assert match_field("这里没有字段") == (None, None)
 
 
+def test_match_field_supports_expanded_profile_and_facts() -> None:
+    assert match_field("授权代表：____") == ("authorized_rep", "授权代表")
+    assert match_field("办公地址：____") == ("office_address", "办公地址")
+    assert match_field("资质证书编号：____") == ("qualification_no", "资质证书编号")
+    assert match_field("计划工期：____") == ("duration", "计划工期")
+    assert match_field("质量标准：____") == ("quality_standard", "质量标准")
+
+
+def test_suggest_marks_source_and_extended_confidence() -> None:
+    profile = {
+        "authorized_rep": "李四",
+        "qualification_no": "D31101TEST",
+        "company_name": "示例科技有限公司",
+    }
+    facts = {"duration": "218 日历天", "scope": "施工图纸及工程量清单范围内的全部内容"}
+    items = [
+        _item("授权代表：____"),
+        _item("资质证书编号：____"),
+        _item("工期：____"),
+        _item("招标范围：____"),
+        _item("投标人名称：____"),
+    ]
+
+    got = {s["field"]: s for s in suggest(items, profile, facts, today=date(2026, 12, 9))}
+
+    assert got["authorized_rep"]["value"] == "李四"
+    assert got["authorized_rep"]["source"] == "bidder"
+    assert got["authorized_rep"]["source_label"] == "投标人资料"
+    assert got["authorized_rep"]["confidence"] == "high"
+    assert got["qualification_no"]["value"] == "D31101TEST"
+    assert got["duration"]["value"] == "218 日历天"
+    assert got["duration"]["source"] == "tender"
+    assert got["duration"]["source_label"] == "招标文件台账"
+    assert got["duration"]["confidence"] == "high"
+    assert got["scope"]["confidence"] == "medium"
+    assert got["company_name"]["confidence"] == "high"
+
+
 def test_suggest_uses_profile_and_facts() -> None:
     profile = {"company_name": "示例科技有限公司", "legal_rep": "张三", "address": "北京市海淀区"}
     facts = {"project_name": "普惠活动", "project_code": "HC-2026-01"}
