@@ -6,6 +6,8 @@
 
 核心主张只有一条：**每条结论都能回到原文第几页、引哪条规则**。检查结果分 `pass / must_fix / unverifiable` 三态，判不准就写"无法判定"，不猜测、不美化。
 
+版本变更见 [CHANGELOG.md](CHANGELOG.md)，发布包与说明见 [Releases](https://github.com/moonqianqiu/ZhiBiao/releases)。
+
 ![检查与交付：三态筛选、导出 docx、下载成品、导出自查表](docs/screenshots/ui-check.png)
 
 ## 1. 产品链路
