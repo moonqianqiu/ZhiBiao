@@ -706,6 +706,26 @@ async function json<T>(res: Response): Promise<T> {
 export const api = {
   list: () => fetch(`${BASE}/tenders`).then((r) => json<Tender[]>(r)),
   get: (id: string) => fetch(`${BASE}/tenders/${id}`).then((r) => json<Tender>(r)),
+  documents: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/documents`).then((r) => json<TenderDocument[]>(r)),
+  uploadDocument: (id: string, file: File, docType: string) => {
+    const data = new FormData();
+    data.append("file", file);
+    data.append("doc_type", docType);
+    return fetch(`${BASE}/tenders/${id}/documents`, { method: "POST", body: data }).then((r) =>
+      json<TenderDocument>(r),
+    );
+  },
+  removeDocument: (id: string, docId: string) =>
+    fetch(`${BASE}/tenders/${id}/documents/${docId}`, { method: "DELETE" }).then((r) =>
+      json<{ status: string }>(r),
+    ),
+  documentPage: (id: string, docId: string, pageNo: number) =>
+    fetch(`${BASE}/tenders/${id}/documents/${docId}/pages/${pageNo}`).then((r) =>
+      json<DocumentPageText>(r),
+    ),
+  clarifyConsistency: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/clarify-consistency`).then((r) => json<ConsistencyReport>(r)),
   facts: (id: string) => fetch(`${BASE}/tenders/${id}/facts`).then((r) => json<Fact[]>(r)),
   selfcheck: (id: string) =>
     fetch(`${BASE}/tenders/${id}/selfcheck`).then((r) => json<SelfCheckReport>(r)),
@@ -991,3 +1011,58 @@ export const api = {
   deleteUser: (id: string) =>
     fetch(`${BASE}/users/${id}`, { method: "DELETE" }).then((r) => json<void>(r)),
 };
+
+export interface TenderDocument {
+  id: string;
+  filename: string;
+  doc_type: string;
+  doc_type_label: string;
+  page_count: number;
+  text_chars: number;
+  status: string;
+  size: number;
+  error: string | null;
+  created_at: string | null;
+}
+
+export interface DocumentPageText {
+  document_id: string;
+  page_no: number;
+  page_count: number;
+  text: string;
+}
+
+export interface ConsistencySource {
+  document_id: string | null;
+  document_name: string;
+  doc_type: string;
+  doc_type_label: string;
+  page: number | null;
+  doc_value: string;
+  state: "conflict" | "consistent" | "unverifiable";
+  message: string;
+  quote: string;
+}
+
+export interface ConsistencyItem {
+  fact_key: string;
+  label: string;
+  state: "conflict" | "consistent" | "unverifiable";
+  main_value: string;
+  main_page: number | null;
+  doc_value: string;
+  document_id: string | null;
+  document_name: string;
+  doc_type: string;
+  doc_type_label: string;
+  page: number | null;
+  quote: string;
+  message: string;
+  sources: ConsistencySource[];
+}
+
+export interface ConsistencyReport {
+  summary: Record<string, number>;
+  items: ConsistencyItem[];
+  documents: Array<{ id: string; filename: string; doc_type: string; pages: number }>;
+}

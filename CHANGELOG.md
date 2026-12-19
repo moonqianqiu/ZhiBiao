@@ -2,6 +2,27 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，主要更新记录于此文件。
 
+## [0.5.0] - 2026-12-19
+
+### 新增
+
+- **项目附件与澄清答疑**：新增 `tender_documents` / `document_pages` / `document_sections` 表；澄清 / 更正、答疑、附件说明 PDF 独立入库（单文件 ≤ 60 MB，同一项目内按 sha256 去重），解析后保留每页文本与章节树；主招标文件自动登记为 `main` 记录且不可删除。
+- **跨文件一致性对账**：把附件里的字段取值与主招标文件台账逐条比对，输出 `conflict` / `consistent` / `unverifiable` 三态清单：识别「变更为 / 修改为 / 调整为 / 更正为 / 延期至」等变更表述并取其后的值，跳过「是否 / 能否」提问行；支持截止时间、预算、最高限价、保证金、投标有效期、工期、项目编号、项目名称 8 个字段；同一字段在多份附件都出现时按字段合并成一条（冲突 > 无法核验 > 一致，来源并列）。
+- **接口**：`GET /api/tenders/{id}/documents`、`POST /api/tenders/{id}/documents`（multipart 上传）、`DELETE /api/tenders/{id}/documents/{doc_id}`、`GET /api/tenders/{id}/documents/{doc_id}/pages/{page_no}`、`GET /api/tenders/{id}/clarify-consistency`；上传 / 删除写入审计日志。
+- **前端**：项目页新增「澄清答疑」标签页（上传区、附件表、对账三态统计与明细、冲突提示条、附件原文按页弹窗），首页项目行新增「附件」入口。
+- 新增 `tools/make_demo_clarifications.py` 与 `demo/clarifications/` 两份演示 PDF（澄清通知第 1 号、答疑纪要第 1 号）。
+
+### 变更
+
+- 版本号升至 `0.5.0`。
+- 主招标文件登记记录自动回填正文字数（汇总解析阶段的 `pages` 表，不重新解析 PDF；历史空值会在打开附件页时补齐）。
+- 页面冒烟新增附件列表、跨文件一致性接口与「澄清答疑」页断言（含原文弹窗），只读 59 项、体检链路 79 项；后端单测新增 9 条附件与对账测试（共 303 条）。
+- 补充「澄清答疑」与「附件原文」两张界面截图；README 更新链路、目录、进展（T54）与已知限制。
+
+### 数据库迁移
+
+- `b4d9e2c7a108`：新增 `tender_documents`、`document_pages`、`document_sections` 表及唯一约束 `uq_tender_documents_sha`、`uq_document_pages_doc_page`。
+
 ## [0.4.0] - 2026-12-18
 
 ### 新增
@@ -79,7 +100,8 @@
 - **导出与交付**：生成 docx（封面、目录页码、页眉页脚、表格还原），提供自查表导出、导出历史管理、公司模板样式继承与页码证据校验。
 - **任务与运维**：后台任务队列、进度推送、任务取消 / 停止、运行记录与回收站；审计前的基础用量计量；云端 CI 与页面级冒烟测试。
 
-[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.4.0...main
+[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.0...main
+[0.5.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.1.0...v0.2.0

@@ -11,6 +11,7 @@ from app.api.auth_middleware import AuthMiddleware
 from app.api.routes import auth as auth_routes
 from app.api.routes import bidcheck as bidcheck_routes
 from app.api.routes import bidder as bidder_routes
+from app.api.routes import documents as document_routes
 from app.api.routes import jobs as job_routes
 from app.api.routes import knowledge as knowledge_routes
 from app.api.routes import monitor as monitor_routes
@@ -26,7 +27,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="智标",
         description="招投标文档智能处理平台",
-        version="0.4.0",
+        version="0.5.0",
         docs_url=None,
         redoc_url=None,
     )
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_routes.router, prefix="/api")
     app.include_router(user_routes.router, prefix="/api")
     app.include_router(tender_routes.router, prefix="/api")
+    app.include_router(document_routes.router, prefix="/api")
     app.include_router(bidder_routes.router, prefix="/api")
     app.include_router(job_routes.router, prefix="/api")
     app.include_router(bidcheck_routes.router, prefix="/api")

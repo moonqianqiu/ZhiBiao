@@ -8,6 +8,7 @@ const TABS = [
   { key: "facts", label: "读标台账" },
   { key: "outline", label: "大纲与正文" },
   { key: "check", label: "检查与导出" },
+  { key: "documents", label: "澄清答疑" },
   { key: "decision", label: "一页纸决策单" },
 ];
 

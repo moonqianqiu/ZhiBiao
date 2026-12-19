@@ -17,6 +17,7 @@ import Bidder from "./pages/Bidder";
 import BidCheck from "./pages/BidCheck";
 import Check from "./pages/Check";
 import Decision from "./pages/Decision";
+import Documents from "./pages/Documents";
 import Facts from "./pages/Facts";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
@@ -226,6 +227,7 @@ export default function App() {
             <Route path="/tenders/:id/facts" element={<Facts />} />
             <Route path="/tenders/:id/outline" element={<Outline />} />
             <Route path="/tenders/:id/check" element={<Check />} />
+            <Route path="/tenders/:id/documents" element={<Documents />} />
             <Route path="/tenders/:id/decision" element={<Decision />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

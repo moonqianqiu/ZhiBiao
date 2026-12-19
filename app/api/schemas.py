@@ -525,3 +525,68 @@ class AuthStatusOut(BaseModel):
     initialized: bool
     authenticated: bool
     user: UserOut | None = None
+
+class TenderDocumentOut(BaseModel):
+    """项目附件：主招标文件与澄清 / 答疑文件。"""
+
+    id: UUID
+    filename: str
+    doc_type: str
+    doc_type_label: str = ""
+    page_count: int = 0
+    text_chars: int = 0
+    status: str = "parsed"
+    size: int = 0
+    error: str | None = None
+    created_at: datetime | None = None
+
+
+class DocumentPageOut(BaseModel):
+    document_id: UUID
+    page_no: int
+    page_count: int = 0
+    text: str = ""
+
+
+class ConsistencySourceOut(BaseModel):
+    """同一字段在某份附件里的取值与结论。"""
+
+    document_id: UUID | None = None
+    document_name: str = ""
+    doc_type: str = ""
+    doc_type_label: str = ""
+    page: int | None = None
+    doc_value: str = ""
+    state: str = "unverifiable"
+    message: str = ""
+    quote: str = ""
+
+
+class ConsistencyItemOut(BaseModel):
+    fact_key: str
+    label: str
+    state: str  # conflict | consistent | unverifiable
+    main_value: str = ""
+    main_page: int | None = None
+    doc_value: str = ""
+    document_id: UUID | None = None
+    document_name: str = ""
+    doc_type: str = ""
+    doc_type_label: str = ""
+    page: int | None = None
+    quote: str = ""
+    message: str = ""
+    sources: list[ConsistencySourceOut] = []
+
+
+class ConsistencyDocOut(BaseModel):
+    id: UUID
+    filename: str
+    doc_type: str
+    pages: int = 0
+
+
+class ConsistencyOut(BaseModel):
+    summary: dict[str, int] = {}
+    items: list[ConsistencyItemOut] = []
+    documents: list[ConsistencyDocOut] = []

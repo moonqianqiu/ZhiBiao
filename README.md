@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml/badge.svg)](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml)
 
-招投标文档智能处理平台：**招标文件解读 → 标书生成 → 企业素材库（RAG）→ 合规检查与暗标自检 → 段落级改写 → docx 输出 → 一页纸决策单**。
+招投标文档智能处理平台：**招标文件解读 → 澄清答疑对账 → 标书生成 → 企业素材库（RAG）→ 合规检查与暗标自检 → 段落级改写 → docx 输出 → 一页纸决策单**。
 
 核心主张只有一条：**每条结论都能回到原文第几页、引哪条规则**。检查结果分 `pass / must_fix / unverifiable` 三态，判不准就写"无法判定"，不猜测、不美化。
 
@@ -17,6 +17,7 @@
   → ① parse     章节树 + 每页文本 + 表格坐标
   → ② extract   六模块抽取 → 台账 / 评审因素（带类型：评分、否决、规则）/ 格式清单（带页码与原文）
   → ②' selfcheck 读标自检：限价／工期／截止时间／项目名前后不一致的地方单独列出来
+  → ②'' clarify 澄清答疑对账：澄清／更正／答疑／附件说明 PDF 独立入库并保留页码，按字段与主文件台账对账（冲突／一致／无法核验）
   → ③ outline   否决条款定骨架 + 评分项映射章节
   → ④ generate  逐章四分支写作（照录 / 模板 / 占位 / 模型），模型分支自动检索企业素材库并记录引用
   → ④' edit     页面补占位、改段落与表格，保存即重算检查
@@ -31,7 +32,7 @@
   → ⑦ bidcheck  标书体检：传一份别人做好的 docx，同一套规则跑一遍（可选对照招标文件，同时做暗标扫描）
 ```
 
-本期**不做**：扫描件 OCR、全网/跨投标人查重、多人实时协作（仅做本地多账号与角色，不做评论/分派/同时编辑）、在线 Word 编辑器、多标段/附件/澄清答疑；后续路线见 `docs/plans/2026-12-18-功能路线图与实施计划.md`。
+本期**不做**：扫描件 OCR、全网/跨投标人查重、多人实时协作（仅做本地多账号与角色，不做评论/分派/同时编辑）、在线 Word 编辑器、多标段（一标一档）；后续路线见 `docs/plans/2026-12-18-功能路线图与实施计划.md`。澄清／更正／答疑／附件说明已支持，见 ②''。
 
 ## 2. 技术栈
 
@@ -41,10 +42,10 @@
 | 数据 | PostgreSQL 17.5 便携版（JSONB），端口 5433，库 `zhibiao` |
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx；需要真实分页时渲染 PDF（Windows 优先 Word COM，其次 LibreOffice headless） |
-| 前端 | React 19 + Vite + TypeScript（首次初始化 / 登录 / 首页 / 台账与响应矩阵 / 大纲与段落改写 / 检查与暗标自检 / 一页纸决策单 / 投标人资料与素材库 / 用量与审计 / 用户管理 / 标书体检 / 回收站，无 UI 库） |
+| 前端 | React 19 + Vite + TypeScript（首次初始化 / 登录 / 首页 / 台账与响应矩阵 / 大纲与段落改写 / 检查与暗标自检 / 澄清答疑 / 一页纸决策单 / 投标人资料与素材库 / 用量与审计 / 用户管理 / 标书体检 / 回收站，无 UI 库） |
 | 账号与权限 | 本地账号（PBKDF2-SHA256 密码哈希）+ 服务端会话（httpOnly Cookie，库内只存 token 哈希）；`admin` / `editor` / `viewer` 三档角色，项目按 `owner_id` 归属 |
 | 知识库 | 文档入库切块（PDF/DOCX/TXT/MD）、关键词检索；可选 bge-m3 向量语义检索（默认不调用第三方） |
-| 测试 | pytest（任务队列、计量、版本、取消、导出历史、项目删除与回收站、审计、知识库、段落改写、多用户与权限用真实 PG，其余不打网络） |
+| 测试 | pytest（任务队列、计量、版本、取消、导出历史、项目删除与回收站、审计、知识库、段落改写、附件与对账、多用户与权限用真实 PG，其余不打网络） |
 | 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
 
 ## 3. 目录结构
@@ -55,8 +56,8 @@ app/
   cli.py             parse / extract / outline / gen / load / check / export / user / serve / worker
   config.py          pydantic-settings，路径锚定项目根
   core/              db、models（业务表、用户与会话、审计、知识库、改写建议）、repo（落库）
-  api/               auth_middleware、routes/auth、routes/users、routes/tenders、routes/jobs、routes/bidder、routes/bidcheck、routes/monitor、routes/knowledge、schemas
-  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/段落改写/回填）、worker、auth（密码/会话/权限）、usage、audit、knowledge、anonymity（暗标与内部重复）、matrix（评分响应矩阵）、decision（一页纸决策单）、placeholders、fill、tenders
+  api/               auth_middleware、routes/auth、routes/users、routes/tenders、routes/jobs、routes/bidder、routes/bidcheck、routes/monitor、routes/knowledge、routes/documents、schemas
+  services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/段落改写/回填）、worker、auth（密码/会话/权限）、usage、audit、knowledge、anonymity（暗标与内部重复）、matrix（评分响应矩阵）、decision（一页纸决策单）、documents（项目附件入库/解析/删除）、clarify（澄清答疑跨文件对账）、placeholders、fill、tenders
   parsing/           pdf、tables、clean、sections、blocks
   extraction/        六模块路由、提示词、校验
   outline/           否决条款骨架 + 评分项映射
@@ -67,10 +68,10 @@ app/
 frontend/            Vite + React 页面（含登录/初始化、用户管理、用量与审计、素材库、段落改写弹窗）
 tests/               单测（parsing / extraction / rules / outline / generation / export / checks / services）
 eval/                离线评测脚本与报告（run_eval.py、reports/）
-demo/                成品 docx、自查表、预览 PDF/PNG、界面截图、knowledge/ 演示素材
-tools/               seed_demo_knowledge.py（导入演示素材，可重复执行）
+demo/                成品 docx、自查表、预览 PDF/PNG、界面截图、knowledge/ 演示素材、clarifications/ 演示澄清答疑 PDF
+tools/               seed_demo_knowledge.py（导入演示素材）、make_demo_clarifications.py（生成演示澄清答疑 PDF，可重复执行）
 samples/             2 份真实招标文件
-e2e/                 页面级冒烟（Playwright：只读 52 项 / --bidcheck 72 项 / --full 全链路）
+e2e/                 页面级冒烟（Playwright：只读 59 项 / --bidcheck 79 项 / --full 全链路）
 docs/                范围、模块设计、决策记录、阶段验收
 deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 ```
@@ -129,6 +130,7 @@ deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 | T51 | 评分点响应矩阵：台账新增「响应矩阵」tab，把 `kind=score` 评分项映射到章节并显示状态、关键词覆盖率、关联 R03/R10–R12 与原文页码；只读汇总，不修改规则结论 | 完成 |
 | T52 | 一页纸决策单 + 原文跳页：汇总风险条、截标倒计时、三态统计、评分覆盖、废标红线、关键台账与暗标摘要，支持打印/另存 PDF；检查/台账/矩阵/决策单页码可弹出原文摘录高亮并跳招标 PDF 对应页 | 完成 |
 | T53 | 本地多用户管理：`users` / `user_sessions` 表 + `tenders.owner_id` 项目归属；`admin` / `editor` / `viewer` 三档角色；首次初始化引导、登录/登出、管理员用户管理页、审计记录实际操作人、用量按用户聚合；不做协作 | 完成 |
+| T54 | 项目附件与澄清答疑对账：澄清/更正、答疑、附件说明 PDF 独立入库并保留页文本与章节（`tender_documents` / `document_pages` / `document_sections`）；对 8 个字段（截止时间、预算、最高限价、保证金、投标有效期、工期、项目编号、名称）与主文件台账逐条比对，输出冲突 / 一致 / 无法核验三态；新增「澄清答疑」页与原文页弹窗 | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -187,7 +189,7 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 52 项断言，约 30 秒；`--bidcheck` 合计 72 项，上传仿真标书 → 校验红章、暗标自检、渲染缓存与 R03 无分值过滤 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路）。默认用 `admin / Zhibiao@2026` 登录，可用环境变量 `ZHIBIAO_USER` / `ZHIBIAO_PASSWORD` 覆盖；空库首次运行会自动初始化管理员。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
+- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 59 项断言，约 30 秒；`--bidcheck` 合计 79 项，上传仿真标书 → 校验红章、暗标自检、渲染缓存与 R03 无分值过滤 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路）。默认用 `admin / Zhibiao@2026` 登录，可用环境变量 `ZHIBIAO_USER` / `ZHIBIAO_PASSWORD` 覆盖；空库首次运行会自动初始化管理员。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
 - 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`，标书体检见 `docs/reviews/2026-12-15-T39_既有标书体检.md`，数据出境双闸门见 `docs/reviews/2026-12-15-T42_数据出境双闸门.md`，第三方能力配置化见 `docs/reviews/2026-12-15-T40_第三方能力配置化.md`，印章检测与语义降级见 `docs/reviews/2026-12-15-T41_印章检测与语义降级.md`，仿真标书压测见 `docs/reviews/2026-12-15-T43_仿真标书压测.md`，体检链路冒烟与渲染缓存见 `docs/reviews/2026-12-15-T44_体检链路冒烟与渲染缓存.md`，R03 按分值过滤见 `docs/reviews/2026-12-16-T45_R03按分值过滤.md`。
 
 ## 7. 已知限制
@@ -232,6 +234,7 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 - 24 条规则里 R10–R12 依赖业绩/人员底稿与技术参数对照表；R05 依赖台账抽到项目编号；R23 只认“区/县/镇 + 项目/工程”这类强信号，把业绩底稿里的项目名当白名单，业绩/案例/合同章整章跳过（列别家项目是标准写法）；这些场景缺数据时返回 `unverifiable` 并给原因。R10/R11 在「投标人资料」页的业绩/人员分区维护，R12 在检查页「技术参数对照」录入，R19 在导出时勾选「核对页码」。
 - 每次导出各留一份成品（最近 10 份，文件名带时间戳），可在检查页删单条、一键清理旧版（默认保留最新）；删掉被核对页码的那份，`export_check` 一起清掉、R19 回到“无法核验”。导出可选用公司模板：只继承字体字号、纸张与页边距，页眉沿用模板公司标识、页脚统一为页码，模板正文不进成品；换模板会标记页码证据失效。R21/R24 按“多个章节”聚合成一条，避免检查页被几十条占位符刷屏；具体位置在待填清单里逐条处理。签字盖章行的下划线算 R21 的章位、不算 R24 的占位符——真实投标件每处章位都是下划线；待填清单仍会把章位列出来（它是“所有空位”的清单，粒度与 R24 不同：R24 只报必须补的字）。
 - 首页对项目点「删除」只会移进回收站：库行、章节、成品、模板全部保留，`/recycle` 页可以恢复或彻底删除；彻底删除/清空才真正清掉 `data/` 下的文件，不可恢复。项目有排队/运行中的任务时删除返回 409；回收站里的项目详情一律 404。`DELETE ?purge=true` 保留给脚本与冒烟。
+- 项目附件（「澄清答疑」页）：只收文本型 PDF，单文件 ≤ 60 MB，同一项目内按 sha256 去重（重复上传返回 409 并指回已有记录）；解析后保留每页文本与章节树，扫描件不做 OCR（文本为 0 时提示人工核对）。主招标文件自动登记为 `main` 记录，不能从这里删除。跨文件一致性只比对 8 个可复算字段（截止时间、预算、最高限价、保证金、投标有效期、工期、项目编号、项目名称）：按行识别字段名与取值，遇到「变更为 / 修改为 / 调整为 / 更正为 / 延期至」等变更词取后面的值，带「是否 / 能否 / 可否 / 请问」的提问行跳过；金额归一到元比较，日期同时比时刻；台账缺该字段或附件认不出具体值时判「无法核验」，不算冲突。同一字段在多份附件都出现时合并为一条：结论按 冲突 > 无法核验 > 一致 取最严重的，来源并列展示。附件不参与主流程抽取与写作，冲突只在页面提示，仍需人工按最新文件更新台账。
 
 ## 8. 界面截图
 
@@ -252,6 +255,14 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 **企业素材库：文档上传切块、启停、切片详情与检索测试（投标人资料 → 素材库）**
 
 ![企业素材库](docs/screenshots/ui-knowledge.png)
+
+**澄清答疑：澄清 / 更正 / 答疑 PDF 独立入库并保留页码，按字段与主文件台账对账（冲突 / 一致 / 无法核验）**
+
+![澄清答疑](docs/screenshots/ui-documents.png)
+
+**附件原文：按页查看解析文本，可上下翻页**
+
+![附件原文](docs/screenshots/ui-documents-page.png)
 
 **一页纸决策单：风险条、截标倒计时、三态统计、评分覆盖、废标红线与暗标摘要，可打印/另存 PDF**
 

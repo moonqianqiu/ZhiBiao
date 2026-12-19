@@ -123,6 +123,14 @@ ok("章节非空", sections.length >= 1, `实得 ${sections.length}`);
 ok("台账非空", facts.length >= 1, `实得 ${facts.length}`);
 ok("导出历史是数组", Array.isArray(history.items));
 
+const docsList = await api(`/tenders/${demo.id}/documents`);
+ok("附件列表接口可用", Array.isArray(docsList));
+const consistency = await api(`/tenders/${demo.id}/clarify-consistency`);
+ok(
+  "跨文件一致性对账接口可用",
+  typeof consistency.summary === "object" && Array.isArray(consistency.items),
+);
+
 const report = await rawFetch(`${BASE}/api/tenders/${demo.id}/check/report`);
 const reportBytes = new Uint8Array(await report.arrayBuffer());
 ok("自查表可导出", report.status === 200, `实得 ${report.status}`);
@@ -228,6 +236,22 @@ await visit(`/tenders/${demo.id}/decision`, "一页纸决策单", async () => {
   await page.waitForSelector(".decision-hero", { timeout: 20000 });
   ok("决策单 KPI 六卡", (await page.locator(".decision-kpis .dk").count()) === 6);
   ok("决策单台账或空态", (await page.locator(".fact-grid > div, .empty").count()) >= 1);
+});
+
+await visit(`/tenders/${demo.id}/documents`, "澄清答疑", async () => {
+  await page.waitForSelector(".doc-upload", { timeout: 15000 });
+  ok("附件页有上传区", (await page.locator(".doc-upload select").count()) === 1);
+  ok("附件页有附件表或空态", (await page.locator("table, .empty").count()) >= 1);
+  ok("跨文件一致性区块在", (await page.getByText("跨文件一致性").count()) >= 1);
+  const firstPage = page.getByRole("button", { name: "看第 1 页" }).first();
+  if ((await firstPage.count()) > 0) {
+    await firstPage.click();
+    await page.waitForSelector(".doc-preview-text", { timeout: 15000 });
+    ok("附件原文弹窗可打开", (await page.locator(".doc-preview").count()) === 1);
+    await page.getByRole("button", { name: "关闭" }).click();
+  } else {
+    ok("附件原文弹窗可打开", true, "暂无已解析附件，跳过");
+  }
 });
 
 await visit("/materials", "素材库", async () => {

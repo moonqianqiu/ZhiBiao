@@ -364,6 +364,68 @@ class KnowledgeChunk(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class TenderDocument(Base):
+    """项目附件：主招标文件之外的澄清、答疑、更正与图纸说明。
+
+    主招标文件也在这里登记一行（``doc_type=main``），这样附件列表和对账有统一入口；
+    老项目没有这一行时按需补建，不批量回填。
+    """
+
+    __tablename__ = "tender_documents"
+    __table_args__ = (
+        UniqueConstraint("tender_id", "sha256", name="uq_tender_documents_sha"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    tender_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), index=True
+    )
+    filename: Mapped[str] = mapped_column(Text)
+    # main | clarification（澄清/更正） | qa（答疑） | attachment（附件/图纸说明）
+    doc_type: Mapped[str] = mapped_column(Text, default="clarification", index=True)
+    sha256: Mapped[str] = mapped_column(Text)
+    pdf_path: Mapped[str] = mapped_column(Text)
+    page_count: Mapped[int] = mapped_column(Integer, default=0)
+    text_chars: Mapped[int] = mapped_column(Integer, default=0)
+    # parsed | failed
+    status: Mapped[str] = mapped_column(Text, default="parsed")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DocumentPage(Base):
+    """附件页文本：与主文件的 ``pages`` 分开存，页码语义是“该文件内第几页”。"""
+
+    __tablename__ = "document_pages"
+    __table_args__ = (
+        UniqueConstraint("document_id", "page_no", name="uq_document_pages_doc_page"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    document_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("tender_documents.id", ondelete="CASCADE"), index=True
+    )
+    page_no: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text, default="")
+
+
+class DocumentSection(Base):
+    """附件章节树：只用于定位来源，不参与主文件大纲生成。"""
+
+    __tablename__ = "document_sections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    document_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("tender_documents.id", ondelete="CASCADE"), index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer)
+    level: Mapped[int] = mapped_column(Integer, default=1)
+    title: Mapped[str] = mapped_column(Text)
+    start_page: Mapped[int] = mapped_column(Integer)
+    end_page: Mapped[int] = mapped_column(Integer)
+
+
 class RewriteSuggestion(Base):
     """段落改写建议：先生成预览，用户确认后再写回章节，避免直接覆盖正文。"""
 
