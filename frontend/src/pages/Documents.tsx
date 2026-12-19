@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, type ConsistencyReport, type DocumentPageText, type TenderDocument } from "../api";
+import { api, type ConsistencyReport, type DocumentPageText, type OcrCapabilities, type TenderDocument } from "../api";
 import TenderHeader from "../components/TenderHeader";
 import { fmtBytes, fmtTime } from "../format";
 import { useTender } from "../useTender";
+
+function fmtPages(pages: number[], max = 8): string {
+  const shown = pages.slice(0, max).join("、");
+  return pages.length > max ? `第 ${shown} 等页` : `第 ${shown} 页`;
+}
 
 const DOC_TYPES = [
   { value: "clarification", label: "澄清 / 更正" },
@@ -34,17 +39,21 @@ export default function Documents() {
   const [note, setNote] = useState<string | null>(null);
   const [preview, setPreview] = useState<DocumentPageText | null>(null);
   const [previewName, setPreviewName] = useState("");
+  const [ocrCap, setOcrCap] = useState<OcrCapabilities | null>(null);
+  const [ocrBusyId, setOcrBusyId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     if (!id) return;
     try {
-      const [list, consistency] = await Promise.all([
+      const [list, consistency, cap] = await Promise.all([
         api.documents(id),
         api.clarifyConsistency(id),
+        api.ocrCapabilities().catch(() => null),
       ]);
       setDocs(list);
       setReport(consistency);
+      if (cap) setOcrCap(cap);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -66,7 +75,11 @@ export default function Documents() {
     setNote(null);
     try {
       const doc = await api.uploadDocument(id, file, docType);
-      setNote(`已加入「${doc.filename}」：${doc.page_count} 页，${doc.text_chars} 字文本`);
+      setNote(
+        doc.text_chars > 0
+          ? `已加入「${doc.filename}」：${doc.page_count} 页，${doc.text_chars} 字文本`
+          : `已加入「${doc.filename}」：${doc.page_count} 页，但没有提取到文本（疑似扫描件）；可点右侧「OCR 识别」补文本后再参与对账`,
+      );
       await load();
       reload();
     } catch (e) {
@@ -74,6 +87,53 @@ export default function Documents() {
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";
+    }
+  }
+
+  async function ocrAttachment(doc: TenderDocument) {
+    if (!id || ocrBusyId) return;
+    const pending = doc.scanned_pages ?? [];
+    if (!pending.length) return;
+    const limit = Math.max(ocrCap?.max_pages ?? 40, 1);
+    const dose = pending.slice(0, limit);
+    const rest = pending.length - dose.length;
+    const host = ocrCap?.egress_host || "第三方 OCR 服务";
+    const ok = window.confirm(
+      [
+        `把《${doc.filename}》的 ${dose.length} 页扫描件（${fmtPages(dose)}）渲染成图片，发送到第三方 ${host} 做 OCR 识别。`,
+        "",
+        "· 只送没有文本层的页，已有文本的页不会发送",
+        `· 单次最多 ${limit} 页${rest > 0 ? "，超出部分本轮不发，之后可再点一次继续" : ""}`,
+        "· 识别文本写回该附件并标注“来自 OCR”，随后按新文本重算跨文件对账",
+        "· 多页并发识别，约 1~1.5 分钟/页，提交后请等页面返回",
+        "· 复杂表格与印章不保证准确",
+        "",
+        "确认发送？",
+      ].join("\n"),
+    );
+    if (!ok) return;
+    setOcrBusyId(doc.id);
+    setError(null);
+    setNote(null);
+    try {
+      const next = await api.ocrDocument(id, doc.id);
+      const info = next.ocr;
+      const tail = [
+        info?.failed?.length ? `${info.failed.length} 页失败（${fmtPages(info.failed.map((f) => f.page))}）` : "",
+        info?.empty?.length ? `${info.empty.length} 页未识别出文字` : "",
+        info?.skipped ? `还有 ${info.skipped} 页超出单次上限未识别` : "",
+      ]
+        .filter(Boolean)
+        .join("；");
+      setNote(
+        `已对「${next.filename}」做 OCR：识别 ${info?.pages.length ?? 0} 页，当前文本 ${next.text_chars.toLocaleString()} 字${tail ? `；${tail}` : ""}。对账已按新文本重算。`,
+      );
+      await load();
+      reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setOcrBusyId(null);
     }
   }
 
@@ -120,7 +180,7 @@ export default function Documents() {
           <div>
             <h2>项目附件</h2>
             <small className="muted">
-              澄清、更正、答疑文件单独入库并保留页码，用于和主招标文件逐字段对账；原文不上云。
+              澄清、更正、答疑文件单独入库并保留页码，用于和主招标文件逐字段对账；默认只做本地解析，只有手动点「OCR 识别」才会把扫描页图片发到第三方。
             </small>
           </div>
           <div className="actions">
@@ -155,7 +215,7 @@ export default function Documents() {
           >
             {busy ? "解析中…" : "选择 PDF 附件"}
           </button>
-          <span className="muted small">单个 PDF，60MB 以内；同文件不会重复入库</span>
+          <span className="muted small">单个 PDF，60MB 以内；同文件不会重复入库；纯扫描件可入库后手动 OCR</span>
         </div>
 
         {docs.length === 0 ? (
@@ -198,6 +258,22 @@ export default function Documents() {
                     >
                       {doc.status === "parsed" ? "已解析" : doc.status === "failed" ? "解析失败" : "待解析"}
                     </span>
+                    {(doc.scanned_pages?.length ?? 0) > 0 && (
+                      <span
+                        className="scan-flag"
+                        title="这些页没有文本层，无法直接抽取或对账；可手动 OCR 补文本"
+                      >
+                        扫描件 {doc.scanned_pages.length} 页
+                      </span>
+                    )}
+                    {(doc.ocr?.pages.length ?? 0) > 0 && (
+                      <span
+                        className="ocr-flag"
+                        title={`来自 OCR 识别 · ${doc.ocr?.model || "OCR"} · ${doc.ocr?.dpi || 0} dpi`}
+                      >
+                        OCR {doc.ocr!.pages.length} 页
+                      </span>
+                    )}
                     {doc.size ? <em className="muted small"> · {fmtBytes(doc.size)}</em> : null}
                   </td>
                   <td className="muted">{fmtTime(doc.created_at)}</td>
@@ -205,6 +281,22 @@ export default function Documents() {
                     {doc.page_count > 0 && (
                       <button className="link" onClick={() => void openPage(doc, 1)}>
                         看第 1 页
+                      </button>
+                    )}
+                    {doc.doc_type !== "main" && (doc.scanned_pages?.length ?? 0) > 0 && (
+                      <button
+                        className="link"
+                        onClick={() => void ocrAttachment(doc)}
+                        disabled={Boolean(ocrBusyId) || !ocrCap?.available}
+                        title={
+                          ocrCap?.available
+                            ? "只把无文本层的扫描页发到第三方做 OCR"
+                            : ocrCap?.reason || "OCR 不可用"
+                        }
+                      >
+                        {ocrBusyId === doc.id
+                          ? "识别中…"
+                          : `OCR 识别 ${Math.min(doc.scanned_pages.length, Math.max(ocrCap?.max_pages ?? 40, 1))} 页`}
                       </button>
                     )}
                     {doc.doc_type !== "main" && (

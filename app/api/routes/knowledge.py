@@ -16,6 +16,7 @@ from app.api.schemas import (
     KnowledgeSearchOut,
     KnowledgeTypesOut,
     KnowledgeUpdateIn,
+    OcrIn,
 )
 from app.core.db import get_session
 from app.core.models import KnowledgeChunk, KnowledgeDocument
@@ -227,3 +228,52 @@ def embed_knowledge_document(
     )
     session.commit()
     return {"embedded": count}
+
+
+@router.post("/{doc_id}/ocr", response_model=KnowledgeDocOut)
+def ocr_knowledge_document(
+    doc_id: UUID, body: OcrIn, session: Session = Depends(get_session)
+) -> KnowledgeDocOut:
+    """对素材 PDF 的扫描页做 OCR 并重建切片（同步返回，已有向量需另行重建）。"""
+    if not body.allow_ai_egress:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "egress_not_allowed",
+                "message": "OCR 会把扫描页图片发到第三方，需要显式确认后再发起",
+            },
+        )
+    try:
+        summary = knowledge.ocr_document(session, doc_id, allow_ai_egress=True)
+    except knowledge.KnowledgeOcrUnavailable as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "ocr_unavailable", "message": f"OCR 不可用：{exc}"},
+        ) from exc
+    except knowledge.KnowledgeOcrFailed as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=422, detail={"code": "ocr_failed", "message": str(exc)}
+        ) from exc
+    except knowledge.KnowledgeError as exc:
+        session.rollback()
+        status = 404 if "不存在" in str(exc) else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    doc = knowledge.get_document(session, doc_id)
+    audit.record(
+        session,
+        "knowledge.ocr",
+        object_type="knowledge_document",
+        object_id=doc_id,
+        detail={
+            "pages": summary.get("pages") or [],
+            "empty": summary.get("empty") or [],
+            "failed": summary.get("failed") or [],
+            "skipped": int(summary.get("skipped") or 0),
+            "model": summary.get("model") or "",
+            "allow_ai_egress": True,
+        },
+    )
+    session.commit()
+    return _doc_out(session, doc)

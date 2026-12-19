@@ -47,10 +47,15 @@ class Settings(BaseSettings):
     embed_model: str = "BAAI/bge-m3"
     embed_threshold: float = 0.66
     embed_timeout_seconds: int = 30
-    # OCR / 视觉：体检判印章、扫描件（PaddleOCR-VL-1.5 官方免费）
+    # 扫描件 OCR：只做“无文本层页 → 文字”的兜底（PaddleOCR-VL-1.5 官方免费）。
+    # 只送扫描页、默认不发；每次必须由用户在页面手动确认（数据出境）。
     ocr_model: str = "PaddlePaddle/PaddleOCR-VL-1.5"
-    ocr_max_pages: int = 8
-    ocr_timeout_seconds: int = 60
+    ocr_max_pages: int = 40  # 单次最多识别多少页，超出部分提示下一轮继续
+    ocr_page_min_chars: int = 20  # 一页文本层少于这么多字，视为扫描页
+    ocr_render_dpi: int = 160
+    # 实测 PaddleOCR-VL-1.5 每页 75~90 秒，60 秒会大面积超时；并发 4 路时 3 页耗时 ≈ 1 页
+    ocr_timeout_seconds: int = 180
+    ocr_concurrency: int = 4
 
     # 本地路径
     data_dir: Path = PROJECT_ROOT / "data"

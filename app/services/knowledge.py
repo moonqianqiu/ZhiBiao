@@ -1,6 +1,7 @@
 """企业素材库：文档入库、切块、检索与生成引用。
 
-第一版只收文本型文档（docx / pdf / txt / md），不做扫描件 OCR。
+文本型文档（docx / pdf / txt / md）直接切块；扫描件 PDF 文本层为空时先占位入库，
+等用户在列表里手动确认后，对无文本层的页做 OCR 再重建切片（数据出境，默认不发）。
 检索默认用本地关键词 + 中文二元组匹配；显式请求语义检索时，才调用 bge-m3
 给查询取向量（需允许数据出境且已有向量索引），失败则自动退回关键词。
 """
@@ -22,6 +23,7 @@ from app.config import Settings, get_settings
 from app.core.models import KnowledgeChunk, KnowledgeDocument
 from app.docx_in.reader import FIRST_SECTION_TITLE, read_docx
 from app.llm.embed import Embedder, EmbedUnavailable, cosine
+from app.services import ocr
 
 DOC_TYPES: dict[str, str] = {
     "qualification": "资质证照",
@@ -60,6 +62,14 @@ class KnowledgeExists(KnowledgeError):
     def __init__(self, existing: KnowledgeDocument) -> None:
         self.existing = existing
         super().__init__(f"这份文件已经在素材库中（{existing.title}）")
+
+
+class KnowledgeOcrUnavailable(KnowledgeError):
+    """没配 OCR 或部署关闭了数据出境。"""
+
+
+class KnowledgeOcrFailed(KnowledgeError):
+    """OCR 调用完成，但没有提取到可切块的文本。"""
 
 
 @dataclass
@@ -126,21 +136,29 @@ def _segments_from_lines(lines: list[str], page: int | None = None) -> list[Segm
     return segments
 
 
-def _extract_pdf(data: bytes) -> list[Segment]:
+def _pdf_texts(data: bytes) -> list[str]:
     import pymupdf
 
     try:
         doc = pymupdf.open(stream=data, filetype="pdf")
     except Exception as exc:  # noqa: BLE001
         raise KnowledgeError(f"PDF 打不开：{type(exc).__name__}: {exc}") from exc
-    segments: list[Segment] = []
     try:
-        for i, page in enumerate(doc, start=1):
-            text = page.get_text("text") or ""
-            segments.extend(_segments_from_lines(text.splitlines(), page=i))
+        return [page.get_text("text") or "" for page in doc]
     finally:
         doc.close()
-    return segments
+
+
+def _extract_pdf_pages(data: bytes) -> tuple[list[str], list[Segment]]:
+    texts = _pdf_texts(data)
+    segments: list[Segment] = []
+    for i, text in enumerate(texts, start=1):
+        segments.extend(_segments_from_lines(text.splitlines(), page=i))
+    return texts, segments
+
+
+def _extract_pdf(data: bytes) -> list[Segment]:
+    return _extract_pdf_pages(data)[1]
 
 
 def _extract_docx(data: bytes) -> list[Segment]:
@@ -280,22 +298,40 @@ def save_document(
     if existing is not None:
         raise KnowledgeExists(existing)
 
-    segments = extract_segments(filename, data)
+    pdf_texts: list[str] | None = None
+    if ext == ".pdf":
+        pdf_texts, segments = _extract_pdf_pages(data)
+    else:
+        segments = extract_segments(filename, data)
+    scanned_pages = (
+        ocr.scanned_pages_in_texts(list(enumerate(pdf_texts, start=1)), cfg)
+        if pdf_texts is not None
+        else []
+    )
     chunk_rows: list[dict] = []
     for segment in segments:
         chunk_rows.extend(chunk_segment(segment))
         if len(chunk_rows) >= MAX_CHUNKS:
             chunk_rows = chunk_rows[:MAX_CHUNKS]
             break
-    if not chunk_rows:
-        hint = "（PDF 没有可提取文本，可能是扫描件；当前版本不做 OCR）" if ext == ".pdf" else ""
-        raise KnowledgeError(f"没有提取到可检索的文本{hint}")
+    if not chunk_rows and ext != ".pdf":
+        raise KnowledgeError("没有提取到可检索的文本")
+    # 扫描件 PDF 没有文本层也先占位入库：页面只提示「扫描件 · 待 OCR」，不自动发第三方
 
     cfg.ensure_dirs()
     doc_id = uuid4()
     path = cfg.knowledge_dir / f"{doc_id}{ext}"
     path.write_bytes(data)
 
+    meta: dict[str, Any] = {
+        "pages": len({c["page"] for c in chunk_rows if c["page"] is not None}),
+        "segments": len(segments),
+        "size": len(data),
+        "scanned_pages": scanned_pages,
+    }
+    if pdf_texts is not None:
+        meta["total_pages"] = len(pdf_texts)
+        meta["scanned"] = bool(scanned_pages)
     doc = KnowledgeDocument(
         id=doc_id,
         title=clean_title[:120],
@@ -308,11 +344,7 @@ def save_document(
         enabled=True,
         chunk_count=len(chunk_rows),
         char_count=sum(c["char_count"] for c in chunk_rows),
-        meta={
-            "pages": len({c["page"] for c in chunk_rows if c["page"] is not None}),
-            "segments": len(segments),
-            "size": len(data),
-        },
+        meta=meta,
     )
     session.add(doc)
     session.flush()
@@ -393,6 +425,100 @@ def delete_document(session: Session, doc_id: UUID) -> None:
             path.unlink()
         except OSError:
             pass
+    # OCR 页文本缓存跟着素材一起清掉
+    cache = Path(str(path) + ".ocr.json")
+    if cache.is_file():
+        try:
+            cache.unlink()
+        except OSError:
+            pass
+
+
+def _knowledge_ocr_cache(doc: KnowledgeDocument) -> Path:
+    return Path(f"{doc.file_path}.ocr.json")
+
+
+def _chunk_rows_from_segments(segments: list[Segment]) -> list[dict]:
+    rows: list[dict] = []
+    for segment in segments:
+        rows.extend(chunk_segment(segment))
+        if len(rows) >= MAX_CHUNKS:
+            return rows[:MAX_CHUNKS]
+    return rows
+
+
+def ocr_document(
+    session: Session,
+    doc_id: UUID,
+    cfg: Settings | None = None,
+    *,
+    allow_ai_egress: bool = False,
+) -> dict:
+    """对素材 PDF 里的扫描页做 OCR，重建切片并更新元数据（已有向量需要用户重新生成）。"""
+    settings = cfg or get_settings()
+    doc = session.get(KnowledgeDocument, doc_id)
+    if doc is None:
+        raise KnowledgeError("素材不存在")
+    if Path(doc.filename or "").suffix.lower() != ".pdf":
+        raise KnowledgeError("只有 PDF 素材支持扫描件 OCR")
+    path = Path(doc.file_path or "")
+    if not path.is_file():
+        raise KnowledgeError("素材文件已丢失，请重新上传")
+    ok, reason = ocr.available(settings)
+    if not ok:
+        raise KnowledgeOcrUnavailable(reason)
+    if not allow_ai_egress:
+        raise KnowledgeError("OCR 会把扫描页图片发到第三方，需要显式确认后再发起")
+
+    texts = _pdf_texts(path.read_bytes())
+    prev = (doc.meta or {}).get("ocr") or {}
+    scanned = ocr.scanned_pages_in_texts(list(enumerate(texts, start=1)), settings)
+    pending = ocr.pending_scanned(scanned, prev)
+    limit = max(int(settings.ocr_max_pages), 1)
+    targets = pending[:limit]
+    skipped = max(len(pending) - len(targets), 0)
+    if not targets:
+        raise KnowledgeError("未检测到需要 OCR 的扫描页")
+
+    outcome = ocr.recognize(path, targets, settings)
+    if not outcome.ok_pages:
+        first_error = outcome.failed[0]["error"] if outcome.failed else "模型没有识别出文字"
+        raise KnowledgeOcrFailed(f"OCR 没有识别出任何文字：{first_error}")
+
+    summary = outcome.summary(
+        targets=targets, skipped=skipped, max_pages=limit, dpi=settings.ocr_render_dpi
+    )
+    # 缓存合并后重建：多轮 OCR 时前面已经识别过的页不会丢
+    cached = ocr.merge_cache(
+        _knowledge_ocr_cache(doc), outcome.texts, model=outcome.model, at=summary["at"]
+    )
+    segments: list[Segment] = []
+    for page_no, raw in enumerate(texts, start=1):
+        text = cached.get(page_no) or raw
+        segments.extend(_segments_from_lines(text.splitlines(), page=page_no))
+    chunk_rows = _chunk_rows_from_segments(segments)
+    if not chunk_rows:
+        raise KnowledgeOcrFailed("OCR 完成但没有提取到可切块的文本")
+
+    session.execute(delete(KnowledgeChunk).where(KnowledgeChunk.document_id == doc.id))
+    for row in chunk_rows:
+        session.add(KnowledgeChunk(document_id=doc.id, **row))
+    merged = ocr.merge_summary(prev, summary)
+    remaining = ocr.pending_scanned(scanned, merged)
+    doc.chunk_count = len(chunk_rows)
+    doc.char_count = sum(c["char_count"] for c in chunk_rows)
+    doc.meta = {
+        **(doc.meta or {}),
+        "ocr": merged,
+        "scanned": bool(remaining),
+        "scanned_pages": remaining,
+        "pages": len({c["page"] for c in chunk_rows if c["page"] is not None}),
+        "segments": len(segments),
+        "total_pages": len(texts),
+    }
+    doc.updated_at = datetime.now().astimezone()
+    session.flush()
+    return merged
 
 
 def embed_document(session: Session, doc_id: UUID, cfg: Settings | None = None) -> int:

@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.core.models import DocumentPage, DocumentSection, Page, Tender, TenderDocument
 from app.parsing import parse_tender
+from app.services import ocr
 
 DOC_TYPE_LABELS: dict[str, str] = {
     "main": "主招标文件",
@@ -46,6 +47,14 @@ class DocumentExists(DocumentError):
 
 class DocumentParseFailed(DocumentError):
     pass
+
+
+class DocumentOcrUnavailable(DocumentError):
+    """没配 OCR 或部署关闭了数据出境。"""
+
+
+class DocumentOcrFailed(DocumentError):
+    """OCR 调用完成，但没有识别出可用文字。"""
 
 
 @dataclass
@@ -104,11 +113,11 @@ def ensure_main_document(
         )
     )
     if existing is not None:
-        if not existing.text_chars:
-            chars = _tender_text_chars(session, tender.id)
-            if chars:
-                existing.text_chars = chars
-                session.flush()
+        # 字数随 pages 走：OCR 补文本后 pages 变长，这里顺手对齐（只改有正文的项目）
+        chars = _tender_text_chars(session, tender.id)
+        if chars and existing.text_chars != chars:
+            existing.text_chars = chars
+            session.flush()
         return existing
     pdf = Path(str((tender.meta or {}).get("pdf_path") or ""))
     sha = _file_sha256(pdf)
@@ -184,7 +193,7 @@ def add_document(
         meta={
             "size": len(data),
             "warnings": parsed.warnings,
-            # 文本层太薄基本就是扫描件：不做 OCR，只在界面上提示人工核对
+            # 文本层太薄基本就是扫描件：不自动 OCR（页面图片出境），只在界面上提示、等用户手动点
             "scanned": any(w.startswith("scanned_unsupported") for w in parsed.warnings),
         },
     )
@@ -255,3 +264,69 @@ def document_sections(session: Session, document_id: UUID) -> list[DocumentSecti
             .order_by(DocumentSection.seq)
         ).all()
     )
+
+
+def scanned_page_nos(session: Session, document_id: UUID, cfg: Settings | None = None) -> list[int]:
+    """附件里仍没有文本层的页（OCR 写回后就不再算扫描页）。"""
+    rows = session.execute(
+        select(DocumentPage.page_no, DocumentPage.text)
+        .where(DocumentPage.document_id == document_id)
+        .order_by(DocumentPage.page_no)
+    ).all()
+    return ocr.scanned_pages_in_texts([(no, text or "") for no, text in rows], cfg)
+
+
+def ocr_document(
+    session: Session,
+    doc: TenderDocument,
+    cfg: Settings | None = None,
+    *,
+    allow_ai_egress: bool = False,
+) -> dict:
+    """对附件的扫描页做 OCR 并写回 document_pages；返回合并后的 OCR 摘要。"""
+    settings = cfg or get_settings()
+    if doc.doc_type == "main":
+        raise DocumentError("主招标文件请在项目页做 OCR")
+    ok, reason = ocr.available(settings)
+    if not ok:
+        raise DocumentOcrUnavailable(reason)
+    if not allow_ai_egress:
+        raise DocumentError("OCR 会把扫描页图片发到第三方，需要显式确认后再发起")
+    path = Path(doc.pdf_path or "")
+    if not path.is_file():
+        raise DocumentError("附件文件已丢失，请重新上传")
+
+    meta = dict(doc.meta or {})
+    prev = meta.get("ocr") or {}
+    scanned = scanned_page_nos(session, doc.id, settings)
+    pending = ocr.pending_scanned(scanned, prev)
+    limit = max(int(settings.ocr_max_pages), 1)
+    targets = pending[:limit]
+    skipped = max(len(pending) - len(targets), 0)
+    if not targets:
+        raise DocumentError("未检测到需要 OCR 的扫描页")
+
+    outcome = ocr.recognize(path, targets, settings)
+    if not outcome.ok_pages:
+        first_error = outcome.failed[0]["error"] if outcome.failed else "模型没有识别出文字"
+        raise DocumentOcrFailed(f"OCR 没有识别出任何文字：{first_error}")
+
+    summary = outcome.summary(
+        targets=targets, skipped=skipped, max_pages=limit, dpi=settings.ocr_render_dpi
+    )
+    rows = {
+        row.page_no: row
+        for row in session.scalars(
+            select(DocumentPage).where(DocumentPage.document_id == doc.id)
+        ).all()
+    }
+    for page_no, text in outcome.texts.items():
+        row = rows.get(page_no)
+        if row is not None and doc.id:
+            row.text = text
+    doc.text_chars = sum(len((row.text or "").strip()) for row in rows.values())
+    merged = ocr.merge_summary(prev, summary)
+    remaining = ocr.pending_scanned(scanned_page_nos(session, doc.id, settings), merged)
+    doc.meta = {**meta, "ocr": merged, "scanned": bool(remaining)}
+    session.flush()
+    return merged

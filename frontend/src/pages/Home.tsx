@@ -129,7 +129,7 @@ export default function Home() {
           />
           <span className="drop-icon">PDF</span>
           <strong>{uploading ? "正在上传…" : "拖入招标文件，或点击选择"}</strong>
-          <small>单个 PDF，120MB 以内；v0.1 不支持纯扫描件</small>
+          <small>单个 PDF，120MB 以内；纯扫描件上传后可在项目页手动 OCR</small>
         </div>
       </section>
 

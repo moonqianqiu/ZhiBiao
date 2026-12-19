@@ -4,11 +4,27 @@ import {
   type KnowledgeDetail,
   type KnowledgeDoc,
   type KnowledgeSearchResult,
+  type OcrCapabilities,
 } from "../api";
 import { IconBook, IconDoc, IconSpark } from "../components/Icons";
 import { fmtTime } from "../format";
 
 type DocTypeOption = { value: string; label: string };
+
+function scannedPagesOf(doc: KnowledgeDoc): number[] {
+  const raw = doc.meta?.scanned_pages;
+  return Array.isArray(raw) ? raw.filter((n): n is number => typeof n === "number") : [];
+}
+
+function ocrPagesOf(doc: KnowledgeDoc): number[] {
+  const info = doc.meta?.ocr as { pages?: unknown } | undefined;
+  return Array.isArray(info?.pages) ? info!.pages.filter((n): n is number => typeof n === "number") : [];
+}
+
+function fmtPages(pages: number[], max = 8): string {
+  const shown = pages.slice(0, max).join("、");
+  return pages.length > max ? `第 ${shown} 等页` : `第 ${shown} 页`;
+}
 
 function expiryStatus(raw: string): { label: string; cls: string } {
   const text = (raw || "").trim();
@@ -29,6 +45,7 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [ocrCap, setOcrCap] = useState<OcrCapabilities | null>(null);
 
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
@@ -48,9 +65,14 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
 
   async function load() {
     try {
-      const [list, t] = await Promise.all([api.knowledgeDocs(), api.knowledgeTypes()]);
+      const [list, t, cap] = await Promise.all([
+        api.knowledgeDocs(),
+        api.knowledgeTypes(),
+        api.ocrCapabilities().catch(() => null),
+      ]);
       setDocs(list);
       setTypes(t.types);
+      if (cap) setOcrCap(cap);
       onCountChange?.(list.length);
     } catch (e) {
       setError((e as Error).message);
@@ -86,7 +108,11 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
         tags,
         expiry_date: expiryDate,
       });
-      setNote(`已入库《${doc.title}》：${doc.chunk_count} 个切片，${doc.char_count} 字，可立即用于写作引用。`);
+      setNote(
+        doc.chunk_count === 0
+          ? `已入库《${doc.title}》：这是扫描件 PDF，暂无可用文本；点列表里的「OCR 识别」补文本后才会生成切片`
+          : `已入库《${doc.title}》：${doc.chunk_count} 个切片，${doc.char_count} 字，可立即用于写作引用。`,
+      );
       setFile(null);
       setTitle("");
       setTags("");
@@ -123,6 +149,61 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
       const res = await api.embedKnowledge(doc.id);
       setNote(`已为《${doc.title}》生成 ${res.embedded} 个切片的向量索引，可尝试语义检索。`);
       await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function ocrMaterial(doc: KnowledgeDoc) {
+    if (busy) return;
+    const pending = scannedPagesOf(doc);
+    if (!pending.length) return;
+    const limit = Math.max(ocrCap?.max_pages ?? 40, 1);
+    const dose = pending.slice(0, limit);
+    const rest = pending.length - dose.length;
+    const host = ocrCap?.egress_host || "第三方 OCR 服务";
+    const ok = window.confirm(
+      [
+        `把《${doc.title}》的 ${dose.length} 页扫描件（${fmtPages(dose)}）渲染成图片，发送到第三方 ${host} 做 OCR 识别。`,
+        "",
+        "· 只送没有文本层的页，已有文本的页不会发送",
+        `· 单次最多 ${limit} 页${rest > 0 ? "，超出部分本轮不发，之后可再点一次继续" : ""}`,
+        "· 识别完会按 OCR 文本 + 原文重建该素材的全部切片；已有向量索引会清空，需重新点「向量化」",
+        "· 多页并发识别，约 1~1.5 分钟/页，提交后请等页面返回",
+        "· 复杂表格与印章不保证准确",
+        "",
+        "确认发送？",
+      ].join("\n"),
+    );
+    if (!ok) return;
+    setBusy(doc.id);
+    setError(null);
+    setNote(null);
+    try {
+      const next = await api.ocrKnowledge(doc.id);
+      const info = next.meta?.ocr as
+        | { pages?: number[]; failed?: { page: number }[]; empty?: number[]; skipped?: number }
+        | undefined;
+      const tail = [
+        info?.failed?.length ? `${info.failed.length} 页失败` : "",
+        info?.empty?.length ? `${info.empty.length} 页未识别出文字` : "",
+        info?.skipped ? `还有 ${info.skipped} 页超出单次上限未识别` : "",
+      ]
+        .filter(Boolean)
+        .join("；");
+      setNote(
+        `已对《${doc.title}》做 OCR：当前 ${next.chunk_count} 个切片、${next.char_count.toLocaleString()} 字${tail ? `；${tail}` : ""}。已有向量已清空，请按需重新点「向量化」。`,
+      );
+      await load();
+      if (detail?.id === doc.id) {
+        try {
+          setDetail(await api.knowledgeDetail(doc.id));
+        } catch {
+          /* 详情刷新失败不挡主流程 */
+        }
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -246,7 +327,7 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
           <div>
             <h2>上传企业素材</h2>
             <p className="muted small">
-              把历史标书、技术方案、产品手册、售后承诺、资质与案例整理进来，系统会自动切块并保留标题与页码；扫描件 PDF 暂不支持 OCR。
+              把历史标书、技术方案、产品手册、售后承诺、资质与案例整理进来，系统会自动切块并保留标题与页码；扫描件 PDF 也可先入库，再手动点「OCR 识别」（只把无文本层的页发到已配置的第三方 OCR 服务）。
             </p>
           </div>
         </header>
@@ -342,6 +423,8 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
                 {docs.map((doc) => {
                   const exp = expiryStatus(doc.expiry_date);
                   const isBusy = busy === doc.id;
+                  const scanned = scannedPagesOf(doc);
+                  const ocrPages = ocrPagesOf(doc);
                   return (
                     <tr key={doc.id} className={doc.enabled ? "" : "know-disabled"}>
                       <td>
@@ -377,6 +460,19 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
                               向量 {doc.embedded_chunks}/{doc.chunk_count}
                             </small>
                           )}
+                          {scanned.length > 0 && (
+                            <small
+                              className="know-scan-flag"
+                              title="这些页没有文本层，无法检索；可点操作列「OCR 识别」补文本"
+                            >
+                              扫描件 {scanned.length} 页
+                            </small>
+                          )}
+                          {ocrPages.length > 0 && (
+                            <small className="know-ocr-flag" title="这些页的文本来自 OCR 识别">
+                              OCR {ocrPages.length} 页
+                            </small>
+                          )}
                         </div>
                       </td>
                       <td>
@@ -395,10 +491,30 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
                           <button className="ghost mini" disabled={isBusy} onClick={() => void toggle(doc)}>
                             {doc.enabled ? "停用" : "启用"}
                           </button>
+                          {scanned.length > 0 && (
+                            <button
+                              className="ghost mini"
+                              disabled={isBusy || !ocrCap?.available}
+                              title={
+                                ocrCap?.available
+                                  ? "只把无文本层的扫描页发到第三方做 OCR，并重建切片"
+                                  : ocrCap?.reason || "OCR 不可用"
+                              }
+                              onClick={() => void ocrMaterial(doc)}
+                            >
+                              {isBusy
+                                ? "处理中…"
+                                : `OCR 识别 ${Math.min(scanned.length, Math.max(ocrCap?.max_pages ?? 40, 1))} 页`}
+                            </button>
+                          )}
                           <button
                             className="ghost mini"
-                            disabled={isBusy || !doc.enabled}
-                            title="调用 bge-m3 生成向量索引（会把切片文本发送到已配置的 AI 服务）"
+                            disabled={isBusy || !doc.enabled || doc.chunk_count === 0}
+                            title={
+                              doc.chunk_count === 0
+                                ? "还没有切片：扫描件先做 OCR 补文本"
+                                : "调用 bge-m3 生成向量索引（会把切片文本发送到已配置的 AI 服务）"
+                            }
                             onClick={() => void embed(doc)}
                           >
                             {isBusy ? "处理中…" : "向量化"}

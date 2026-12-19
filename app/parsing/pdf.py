@@ -20,7 +20,37 @@ def read_pages(doc: pymupdf.Document) -> list[str]:
     return [page.get_text("text", flags=TEXT_FLAGS) or "" for page in doc]
 
 
-def parse_tender(pdf_path: str | Path, cfg: Settings, with_tables: bool = True) -> ParsedTender:
+def _apply_ocr_text(
+    cleaned: list[str], ocr_text: dict[int, str], cfg: Settings
+) -> tuple[list[str], list[int]]:
+    """把用户确认过的 OCR 文本补进“本来没有文本层”的页；返回（新列表、补过的页码）。"""
+    out = list(cleaned)
+    filled: list[int] = []
+    for raw_no, raw_text in sorted(ocr_text.items()):
+        try:
+            page_no = int(raw_no)
+        except (TypeError, ValueError):
+            continue
+        idx = page_no - 1
+        if not (0 <= idx < len(out)):
+            continue
+        # 只补薄页：原文有文本层的页一律以原文为准，不被 OCR 覆盖
+        if len(out[idx].strip()) >= cfg.ocr_page_min_chars:
+            continue
+        lines = [normalize_line(line) for line in str(raw_text or "").splitlines()]
+        merged = "\n".join(line for line in lines if line)
+        if merged:
+            out[idx] = merged
+            filled.append(page_no)
+    return out, filled
+
+
+def parse_tender(
+    pdf_path: str | Path,
+    cfg: Settings,
+    with_tables: bool = True,
+    ocr_text: dict[int, str] | None = None,
+) -> ParsedTender:
     path = Path(pdf_path)
     if not path.exists():
         raise FileNotFoundError(path)
@@ -29,6 +59,10 @@ def parse_tender(pdf_path: str | Path, cfg: Settings, with_tables: bool = True) 
     try:
         raw = read_pages(doc)
         cleaned, warnings, toc_pages = clean_pages(raw, cfg)
+        if ocr_text:
+            cleaned, ocr_filled = _apply_ocr_text(cleaned, ocr_text, cfg)
+            if ocr_filled:
+                warnings.append(f"ocr_filled={len(ocr_filled)}")
         repeated = repeated_lines(raw, cfg)
 
         text_chars = sum(len(t.strip()) for t in cleaned)

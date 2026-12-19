@@ -18,6 +18,9 @@ from app.api.schemas import (
     IssuesOut,
     IssueStats,
     JobOut,
+    OcrIn,
+    OcrInfoOut,
+    OcrStatusOut,
     PlaceholderFillIn,
     PlaceholderOut,
     PlaceholdersOut,
@@ -70,6 +73,7 @@ from app.services import (
     fill,
     jobs,
     matrix,
+    ocr,
     pipeline,
     selfcheck,
     tenders as tender_admin,
@@ -192,9 +196,15 @@ async def upload_tender(
         path = cfg.upload_dir / f"{tender.id}.pdf"
         path.write_bytes(data)
         repo.reset_pipeline(session, tender.id)
+        # 新文件重新来：旧的扫描页 OCR 结果作废，避免张冠李戴
+        ocr.clear_cache(ocr.tender_cache_path(tender.id, cfg))
         tender.page_count = 0
         tender.status = "uploaded"
-        meta = {k: v for k, v in (tender.meta or {}).items() if k not in ("can_export", "issue_stats", "error")}
+        meta = {
+            k: v
+            for k, v in (tender.meta or {}).items()
+            if k not in ("can_export", "issue_stats", "error", "ocr")
+        }
         tender.meta = {**meta, "pdf_path": str(path), "size": len(data)}
     else:
         actor = auth_service.current_actor()
@@ -296,6 +306,93 @@ def rerun_extract_module(
 @router.get("/{tender_id}", response_model=TenderOut)
 def get_tender(tender_id: UUID, session: Session = Depends(get_session)) -> TenderOut:
     return _tender_out(session, _get_tender(session, tender_id))
+
+
+@router.get("/{tender_id}/ocr", response_model=OcrStatusOut)
+def ocr_status(tender_id: UUID, session: Session = Depends(get_session)) -> OcrStatusOut:
+    """扫描页状态：哪些页还没有文本层、OCR 能不能用、上一轮识别概要。"""
+    tender = _get_tender(session, tender_id)
+    cfg = get_settings()
+    ok, reason = ocr.available(cfg)
+    rows = session.execute(
+        select(Page.page_no, Page.text).where(Page.tender_id == tender_id).order_by(Page.page_no)
+    ).all()
+    meta_ocr = (tender.meta or {}).get("ocr") or None
+    pending = ocr.pending_scanned(
+        ocr.scanned_pages_in_texts([(no, text or "") for no, text in rows], cfg), meta_ocr
+    )
+    return OcrStatusOut(
+        available=ok,
+        reason=reason,
+        egress_host=ocr.egress_host(cfg),
+        total_pages=tender.page_count or len(rows),
+        scanned_pages=pending,
+        max_pages=cfg.ocr_max_pages,
+        model=cfg.ocr_model if ok else "",
+        ocr=OcrInfoOut.model_validate(meta_ocr) if meta_ocr else None,
+    )
+
+
+@router.post("/{tender_id}/ocr", response_model=JobOut, status_code=202)
+def start_ocr(
+    tender_id: UUID, body: OcrIn, session: Session = Depends(get_session)
+) -> JobOut:
+    """对扫描页做 OCR：手动确认出境后才发请求，完成后自动整本重跑。"""
+    tender = _get_tender(session, tender_id)
+    cfg = get_settings()
+    ok, reason = ocr.available(cfg)
+    if not ok:
+        raise HTTPException(
+            status_code=409, detail={"code": "ocr_unavailable", "message": f"OCR 不可用：{reason}"}
+        )
+    if not body.allow_ai_egress:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "egress_not_allowed",
+                "message": "OCR 会把扫描页图片发到第三方，需要显式确认后再发起",
+            },
+        )
+    if not Path(str((tender.meta or {}).get("pdf_path") or "")).is_file():
+        raise HTTPException(status_code=409, detail="原始 PDF 已丢失，请重新上传")
+    active = session.scalar(
+        select(Job).where(Job.tender_id == tender_id, Job.status.in_(("pending", "running")))
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再做 OCR")
+    rows = session.execute(
+        select(Page.page_no, Page.text).where(Page.tender_id == tender_id).order_by(Page.page_no)
+    ).all()
+    if not rows:
+        raise HTTPException(status_code=409, detail="还没有解析出页面，等初次解析完成后再试")
+    meta_ocr = (tender.meta or {}).get("ocr")
+    pending = ocr.pending_scanned(
+        ocr.scanned_pages_in_texts([(no, text or "") for no, text in rows], cfg), meta_ocr
+    )
+    if not pending:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "no_scanned_pages", "message": "未检测到需要 OCR 的扫描页"},
+        )
+    limit = max(int(cfg.ocr_max_pages), 1)
+    job = jobs.enqueue(session, tender_id, "ocr", {"allow_ai_egress": True})
+    audit.record(
+        session,
+        "tender.ocr",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={
+            "pages": pending[:limit],
+            "pending": len(pending),
+            "max_pages": limit,
+            "model": cfg.ocr_model,
+            "allow_ai_egress": True,
+            "job_id": job.id,
+        },
+    )
+    session.commit()
+    return JobOut.model_validate(job)
 
 
 @router.post("/{tender_id}/rerun", response_model=JobOut)

@@ -65,7 +65,7 @@ class Worker:
             self._finish(job_id, None, "failed", "任务缺少 tender_id")
             return
 
-        if kind == "full" and not pdf_path.exists():
+        if kind in ("full", "ocr") and not pdf_path.exists():
             self._finish(job_id, tender_id, "failed", "招标文件不存在或上传文件已丢失")
             return
 
@@ -83,6 +83,15 @@ class Worker:
             report(1, "开始")
             if kind == "full":
                 pipeline.run_full(tender_id, pdf_path, cfg, report)
+            elif kind == "ocr":
+                report(2, "检查 OCR 权限")
+                pipeline.run_ocr(
+                    tender_id,
+                    pdf_path,
+                    cfg,
+                    report,
+                    allow_ai_egress=bool(payload.get("allow_ai_egress")),
+                )
             elif kind == "section":
                 section_id = int(payload.get("section_id") or 0)
                 if not section_id:

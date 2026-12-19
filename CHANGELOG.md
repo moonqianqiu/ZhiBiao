@@ -2,6 +2,28 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，主要更新记录于此文件。
 
+## [Unreleased]
+
+## [0.5.1] - 2026-12-19
+
+### 新增
+
+- **扫描件 OCR 按需接入**：新增 `app/services/ocr.py`，逐页检测无文本层页（文本层 < 20 字/页）；项目页头、澄清答疑附件与素材库列表在检测到扫描页时显示“扫描件 N 页”标记与手动「OCR 识别」按钮，二次确认后只把扫描页图片发往已配置的第三方 OCR（默认硅基流动 `PaddleOCR-VL-1.5`，prompt 固定为 `OCR:`，清洗 `<|LOC_x|>` 内部标记）。
+- **主招标文件 OCR 任务**：`GET /api/tenders/{id}/ocr` 查扫描页与 OCR 状态，`POST /api/tenders/{id}/ocr` 入队 `ocr` 任务；逐页渲染后并发调用第三方 OCR（默认 4 路并发、单页超时 180 秒、单次最多 40 页），结果写入 `data/uploads/{id}.ocr.json` 缓存并记为 `tender.meta.ocr`（页码 / 模型 / 空页 / 失败页 / 截断数 / 耗时）；完成后自动重跑整本（抽取 → 大纲 → 生成 → 自查），`parse` 阶段只把 OCR 文本合并回无文本层的页，重跑不丢。
+- **附件与素材库 OCR**：`POST /api/tenders/{id}/documents/{doc_id}/ocr` 写回 `document_pages` 与字数，随即可重算跨文件对账；素材库扫描件 PDF 可先占位入库（0 切片），`POST /api/knowledge/{doc_id}/ocr` 后按 OCR 文本 + 原文重建切片（已有向量需重新生成）；`GET /api/ocr/capabilities` 返回 OCR 可用性、出境主机、页数上限与模型。
+- **数据出境双闸门与降级**：延续 `AI_ALLOW_TEXT_EGRESS` 部署级开关，接口层再要求请求显式 `allow_ai_egress=true`，未确认 / 不可用返回 4xx 并说明原因；不新增本地 OCR 依赖，未配置时保留“疑似扫描件、人工核对”的原提示。OCR 结果只标“来自 OCR”与页码 / 模型信息，不编置信度、不做印章判断、不承诺复杂表格精度。
+- **前端**：项目页头 OCR 提示条（待识别页 / 进度 / 完成摘要 / 失败提示）、澄清答疑附件行内标记与 OCR 按钮、素材库行内“扫描件 / OCR”标记与 OCR 按钮；首页上传提示同步更新。
+
+### 变更
+
+- 纯扫描件（无文本层且尚未 OCR）首次上传时，全量任务在解析完成即停下（状态“已解析”），不再对着空文本调用模型抽取 / 生成；页面提示按扫描页手动 OCR，OCR 完成后再整本重跑。
+- `.env.example` 增加 `OCR_PAGE_MIN_CHARS` / `OCR_RENDER_DPI` / `OCR_TIMEOUT_SECONDS` / `OCR_CONCURRENCY`，`OCR_MAX_PAGES` 默认值 8 → 40（实测单页约 75~90 秒，60 秒超时会大面积失败）。
+- 新增单测 14 条（全 mock 不联网：检测阈值、`OCR:` prompt、失败 / 空页处理、并发与顺序、闸门、缓存合并、parse 合并、主文件任务、纯扫描件跳过模型、附件与素材库 OCR），后端单测合计 317 条。
+
+### 数据库迁移
+
+- 无新迁移（复用 `tenders.meta` / `tender_documents.meta` / `knowledge_documents.meta` 与 OCR 文本缓存文件）。
+
 ## [0.5.0] - 2026-12-19
 
 ### 新增
@@ -100,7 +122,8 @@
 - **导出与交付**：生成 docx（封面、目录页码、页眉页脚、表格还原），提供自查表导出、导出历史管理、公司模板样式继承与页码证据校验。
 - **任务与运维**：后台任务队列、进度推送、任务取消 / 停止、运行记录与回收站；审计前的基础用量计量；云端 CI 与页面级冒烟测试。
 
-[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.0...main
+[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.1...main
+[0.5.1]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.2.0...v0.3.0

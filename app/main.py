@@ -15,6 +15,7 @@ from app.api.routes import documents as document_routes
 from app.api.routes import jobs as job_routes
 from app.api.routes import knowledge as knowledge_routes
 from app.api.routes import monitor as monitor_routes
+from app.api.routes import ocr as ocr_routes
 from app.api.routes import tenders as tender_routes
 from app.api.routes import users as user_routes
 from app.config import PROJECT_ROOT
@@ -27,7 +28,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="智标",
         description="招投标文档智能处理平台",
-        version="0.5.0",
+        version="0.5.1",
         docs_url=None,
         redoc_url=None,
     )
@@ -50,6 +51,7 @@ def create_app() -> FastAPI:
     app.include_router(bidcheck_routes.router, prefix="/api")
     app.include_router(monitor_routes.router, prefix="/api")
     app.include_router(knowledge_routes.router, prefix="/api")
+    app.include_router(ocr_routes.router, prefix="/api")
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

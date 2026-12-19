@@ -44,6 +44,43 @@ export interface Tender {
   has_template?: boolean;
 }
 
+export interface OcrFailedPage {
+  page: number;
+  error: string;
+}
+
+export interface OcrInfo {
+  at: number | null;
+  model: string;
+  dpi: number;
+  targets: number;
+  max_pages: number;
+  skipped: number;
+  elapsed_ms: number;
+  pages: number[];
+  empty: number[];
+  failed: OcrFailedPage[];
+}
+
+export interface OcrStatus {
+  available: boolean;
+  reason: string;
+  egress_host: string;
+  total_pages: number;
+  scanned_pages: number[];
+  max_pages: number;
+  model: string;
+  ocr: OcrInfo | null;
+}
+
+export interface OcrCapabilities {
+  available: boolean;
+  reason: string;
+  egress_host: string;
+  max_pages: number;
+  model: string;
+}
+
 export interface Fact {
   fact_key: string;
   value: string;
@@ -726,6 +763,21 @@ export const api = {
     ),
   clarifyConsistency: (id: string) =>
     fetch(`${BASE}/tenders/${id}/clarify-consistency`).then((r) => json<ConsistencyReport>(r)),
+  ocrCapabilities: () => fetch(`${BASE}/ocr/capabilities`).then((r) => json<OcrCapabilities>(r)),
+  ocrStatus: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/ocr`).then((r) => json<OcrStatus>(r)),
+  startOcr: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/ocr`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allow_ai_egress: true }),
+    }).then((r) => json<Job>(r)),
+  ocrDocument: (id: string, docId: string) =>
+    fetch(`${BASE}/tenders/${id}/documents/${docId}/ocr`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allow_ai_egress: true }),
+    }).then((r) => json<TenderDocument>(r)),
   facts: (id: string) => fetch(`${BASE}/tenders/${id}/facts`).then((r) => json<Fact[]>(r)),
   selfcheck: (id: string) =>
     fetch(`${BASE}/tenders/${id}/selfcheck`).then((r) => json<SelfCheckReport>(r)),
@@ -930,6 +982,12 @@ export const api = {
     fetch(`${BASE}/knowledge/${id}`, { method: "DELETE" }).then((r) => json<{ deleted: boolean }>(r)),
   embedKnowledge: (id: string) =>
     fetch(`${BASE}/knowledge/${id}/embed`, { method: "POST" }).then((r) => json<{ embedded: number }>(r)),
+  ocrKnowledge: (id: string) =>
+    fetch(`${BASE}/knowledge/${id}/ocr`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allow_ai_egress: true }),
+    }).then((r) => json<KnowledgeDoc>(r)),
   searchKnowledge: (payload: { query: string; top_k?: number; doc_type?: string; semantic?: boolean }) =>
     fetch(`${BASE}/knowledge/search`, {
       method: "POST",
@@ -1023,6 +1081,8 @@ export interface TenderDocument {
   size: number;
   error: string | null;
   created_at: string | null;
+  scanned_pages: number[];
+  ocr: OcrInfo | null;
 }
 
 export interface DocumentPageText {

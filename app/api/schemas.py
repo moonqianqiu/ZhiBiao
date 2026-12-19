@@ -526,6 +526,43 @@ class AuthStatusOut(BaseModel):
     authenticated: bool
     user: UserOut | None = None
 
+class OcrFailedPageOut(BaseModel):
+    page: int
+    error: str = ""
+
+
+class OcrInfoOut(BaseModel):
+    """一次或多次扫描页 OCR 的落库摘要（tender.meta.ocr / document.meta.ocr）。"""
+
+    at: float | None = None
+    model: str = ""
+    dpi: int = 0
+    targets: int = 0
+    max_pages: int = 0
+    skipped: int = 0
+    elapsed_ms: int = 0
+    pages: list[int] = []
+    empty: list[int] = []
+    failed: list[OcrFailedPageOut] = []
+
+
+class OcrStatusOut(BaseModel):
+    available: bool
+    reason: str = ""
+    egress_host: str = ""
+    total_pages: int = 0
+    scanned_pages: list[int] = []
+    max_pages: int = 40
+    model: str = ""
+    ocr: OcrInfoOut | None = None
+
+
+class OcrIn(BaseModel):
+    """OCR 是数据出境：必须显式确认后服务端才发请求。"""
+
+    allow_ai_egress: bool = False
+
+
 class TenderDocumentOut(BaseModel):
     """项目附件：主招标文件与澄清 / 答疑文件。"""
 
@@ -539,6 +576,8 @@ class TenderDocumentOut(BaseModel):
     size: int = 0
     error: str | None = None
     created_at: datetime | None = None
+    scanned_pages: list[int] = []
+    ocr: OcrInfoOut | None = None
 
 
 class DocumentPageOut(BaseModel):

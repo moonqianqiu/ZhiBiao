@@ -45,7 +45,7 @@ from app.outline import build_outline
 from app.outline.builder import ScoreItemBrief
 from app.outline.dto import OutlineSection
 from app.outline.forms import FormItem
-from app.services import knowledge
+from app.services import knowledge, ocr
 from app.services.placeholders import replace_occurrence
 from app.parsing import parse_tender
 from app.parsing.dto import ParsedTender
@@ -132,6 +132,70 @@ def _noop(_pct: int, _msg: str) -> None:
     pass
 
 
+def run_ocr(
+    tender_id: UUID,
+    pdf_path: Path,
+    cfg: Settings,
+    report: Report = _noop,
+    *,
+    allow_ai_egress: bool = False,
+) -> dict:
+    """对主招标文件的扫描页做 OCR，然后自动整本重跑（parse 会合并 OCR 文本）。"""
+    ok, reason = ocr.available(cfg)
+    if not ok:
+        raise ocr.OcrUnavailable(reason)
+    if not allow_ai_egress:
+        raise ocr.OcrError("需要显式确认：OCR 会把扫描页图片发到第三方，未确认不发")
+
+    with SessionLocal() as session:
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        prev = (tender.meta or {}).get("ocr") or {}
+
+    scanned = ocr.scanned_pages_in_pdf(pdf_path, cfg)
+    pending = ocr.pending_scanned(scanned, prev)
+    limit = max(int(cfg.ocr_max_pages), 1)
+    targets = pending[:limit]
+    skipped = max(len(pending) - len(targets), 0)
+    if not targets:
+        raise ocr.OcrError("没有需要 OCR 的扫描页")
+
+    report(3, f"OCR 扫描页：本轮 {len(targets)} 页（共 {len(pending)} 页待识别）")
+
+    def on_progress(done: int, total: int, page_no: int) -> None:
+        report(4 + int(36 * done / max(total, 1)), f"OCR 识别第 {page_no} 页（{done}/{total}）")
+
+    outcome = ocr.recognize(pdf_path, targets, cfg, on_progress=on_progress)
+    if not outcome.ok_pages:
+        first_error = outcome.failed[0]["error"] if outcome.failed else "模型没有识别出文字"
+        raise ocr.OcrError(f"OCR 没有识别出任何文字：{first_error}")
+
+    summary = outcome.summary(
+        targets=targets, skipped=skipped, max_pages=limit, dpi=cfg.ocr_render_dpi
+    )
+    # 缓存供 parse 合并；多轮 OCR 时不能丢上一轮的页
+    ocr.merge_cache(
+        ocr.tender_cache_path(tender_id, cfg),
+        outcome.texts,
+        model=outcome.model,
+        at=summary["at"],
+    )
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("招标文件记录不存在")
+        old = (tender.meta or {}).get("ocr") or {}
+        tender.meta = {**(tender.meta or {}), "ocr": ocr.merge_summary(old, summary)}
+    report(42, f"OCR 完成：识别 {len(outcome.ok_pages)}/{len(targets)} 页，开始重新解析并重跑整本")
+
+    def sub_report(pct: int, msg: str) -> None:
+        report(42 + int(pct * 0.58), msg)
+
+    run_full(tender_id, pdf_path, cfg, sub_report)
+    return summary
+
+
 def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _noop) -> None:
     """跑完整五阶段（parse/extract/outline/generate/check），失败抛异常由 worker 记失败。"""
     llm = LLMClient(cfg, on_usage=UsageRecorder(tender_id))
@@ -141,7 +205,9 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
     # ① parse --------------------------------------------------------------
     report(3, "解析 PDF：读文本与章节树")
     started = time.time()
-    parsed = parse_tender(pdf_path, cfg, with_tables=True)
+    # 用户确认过的扫描页 OCR 文本：只补无文本层的页，重跑时也不会丢
+    ocr_text = ocr.load_cache(ocr.tender_cache_path(tender_id, cfg))
+    parsed = parse_tender(pdf_path, cfg, with_tables=True, ocr_text=ocr_text)
     parsed_json = json.loads(parsed.model_dump_json())
     _save(tender_id, "parse", parsed_json)
 
@@ -155,6 +221,14 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
         tender.status = "parsed"
         tender.meta = {**(tender.meta or {}), "parse_ms": int((time.time() - started) * 1000)}
     report(20, f"解析完成：{pages} 页、{doc_sections} 章")
+
+    # 纯扫描件（没有文本层、也还没做 OCR）：先别让模型对着空文本“编”台账和大纲，
+    # 直接停在已解析，等用户在项目页手动点 OCR 后再整本重跑。
+    has_ocr_text = bool(ocr_text)
+    is_scanned_pdf = any(w.startswith("scanned_unsupported") for w in parsed.warnings)
+    if is_scanned_pdf and not has_ocr_text:
+        report(100, "PDF 几乎没有可提取的文字（疑似纯扫描件）：已跳过抽取与生成，请按页面提示先做 OCR")
+        return
 
     # ② extract ------------------------------------------------------------
     llm.stage = "extract"

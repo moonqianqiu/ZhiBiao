@@ -5,18 +5,22 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.schemas import (
     ConsistencyOut,
     DocumentPageOut,
+    OcrIn,
+    OcrInfoOut,
     TenderDocumentOut,
 )
+from app.config import Settings, get_settings
 from app.core.db import get_session
-from app.core.models import Tender, TenderDocument
+from app.core.models import DocumentPage, Page, Tender, TenderDocument
 from app.services import audit
 from app.services import auth as auth_service
-from app.services import clarify, documents
+from app.services import clarify, documents, ocr
 
 router = APIRouter(prefix="/tenders", tags=["documents"])
 
@@ -33,8 +37,27 @@ def _tender(session: Session, tender_id: UUID) -> Tender:
     return tender
 
 
-def _doc_out(doc: TenderDocument) -> TenderDocumentOut:
+def _doc_out(
+    session: Session, doc: TenderDocument, cfg: Settings | None = None
+) -> TenderDocumentOut:
+    settings = cfg or get_settings()
     meta = doc.meta or {}
+    ocr_meta = meta.get("ocr") or None
+    if doc.doc_type == "main":
+        tender = session.get(Tender, doc.tender_id)
+        ocr_meta = ((tender.meta or {}).get("ocr") if tender is not None else None) or None
+        rows = session.execute(
+            select(Page.page_no, Page.text).where(Page.tender_id == doc.tender_id)
+        ).all()
+    else:
+        rows = session.execute(
+            select(DocumentPage.page_no, DocumentPage.text).where(
+                DocumentPage.document_id == doc.id
+            )
+        ).all()
+    scanned = ocr.pending_scanned(
+        ocr.scanned_pages_in_texts([(no, text or "") for no, text in rows], settings), ocr_meta
+    )
     return TenderDocumentOut(
         id=doc.id,
         filename=doc.filename,
@@ -46,6 +69,8 @@ def _doc_out(doc: TenderDocument) -> TenderDocumentOut:
         size=int(meta.get("size") or 0),
         error=doc.error,
         created_at=doc.created_at,
+        scanned_pages=scanned,
+        ocr=OcrInfoOut.model_validate(ocr_meta) if ocr_meta else None,
     )
 
 
@@ -63,7 +88,8 @@ def list_documents(
     tender = _tender(session, tender_id)
     documents.ensure_main_document(session, tender)
     session.commit()
-    return [_doc_out(doc) for doc in documents.list_documents(session, tender_id)]
+    cfg = get_settings()
+    return [_doc_out(session, doc, cfg) for doc in documents.list_documents(session, tender_id)]
 
 
 @router.post("/{tender_id}/documents", response_model=TenderDocumentOut)
@@ -103,7 +129,68 @@ async def upload_document(
     )
     session.commit()
     session.refresh(doc)
-    return _doc_out(doc)
+    return _doc_out(session, doc)
+
+
+@router.post("/{tender_id}/documents/{doc_id}/ocr", response_model=TenderDocumentOut)
+def ocr_document(
+    tender_id: UUID,
+    doc_id: UUID,
+    body: OcrIn,
+    session: Session = Depends(get_session),
+) -> TenderDocumentOut:
+    """对附件里的扫描页做 OCR（同步返回）：只送无文本层的页，写回页文本与字数。"""
+    _tender(session, tender_id)
+    doc = _doc(session, tender_id, doc_id)
+    if doc.doc_type == "main":
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "main_document", "message": "主招标文件请在项目页做 OCR"},
+        )
+    if not body.allow_ai_egress:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "egress_not_allowed",
+                "message": "OCR 会把扫描页图片发到第三方，需要显式确认后再发起",
+            },
+        )
+    try:
+        summary = documents.ocr_document(session, doc, allow_ai_egress=True)
+    except documents.DocumentOcrUnavailable as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "ocr_unavailable", "message": f"OCR 不可用：{exc}"},
+        ) from exc
+    except documents.DocumentOcrFailed as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "ocr_failed", "message": str(exc)},
+        ) from exc
+    except documents.DocumentError as exc:
+        session.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit.record(
+        session,
+        "document.ocr",
+        object_type="document",
+        object_id=doc.id,
+        tender_id=tender_id,
+        detail={
+            "filename": doc.filename,
+            "pages": summary.get("pages") or [],
+            "empty": summary.get("empty") or [],
+            "failed": summary.get("failed") or [],
+            "skipped": int(summary.get("skipped") or 0),
+            "model": summary.get("model") or "",
+            "allow_ai_egress": True,
+        },
+    )
+    session.commit()
+    session.refresh(doc)
+    return _doc_out(session, doc)
 
 
 @router.delete("/{tender_id}/documents/{doc_id}")

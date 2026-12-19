@@ -4581,3 +4581,96 @@ button.ghost.small.danger:hover:not(:disabled) {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ---- 扫描件 OCR 提示条 ---- */
+.ocr-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  margin-top: 12px;
+  line-height: 1.5;
+}
+
+.ocr-banner.warn {
+  background: #fff7e8;
+  color: #8a5300;
+  border: 1px solid #f3ddb3;
+}
+
+.ocr-banner.ok {
+  background: #eef7f2;
+  color: #1f6b4a;
+  border: 1px solid #c9e8d8;
+}
+
+.ocr-banner-main {
+  flex: 1 1 380px;
+  min-width: 0;
+}
+
+.ocr-banner-main strong { font-weight: 600; }
+
+.ocr-banner-main small {
+  display: block;
+  margin-top: 3px;
+  opacity: .86;
+  line-height: 1.55;
+}
+
+.ocr-banner-main .ocr-banner-err {
+  color: var(--bad);
+  opacity: 1;
+  font-weight: 600;
+}
+
+.ocr-banner-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ocr-banner-side .progress {
+  min-width: 160px;
+  flex: 1;
+  background: rgba(138, 83, 0, .16);
+}
+
+.ocr-banner-side .progress .bar { background: #d98a00; }
+.ocr-banner-side > span.small { white-space: nowrap; opacity: .85; }
+
+/* 附件 / 素材库行内扫描件徽标 */
+.scan-flag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fff3dd;
+  color: #94600b;
+  border: 1px solid #f0d8a8;
+  font-size: 11px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.ocr-flag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #eaf4ef;
+  color: #1f6b4a;
+  border: 1px solid #c9e8d8;
+  font-size: 11px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+/* 素材库行内扫描件 / OCR 标记 */
+.know-scan-flag { color: #94600b; font-size: 11px; }
+.know-ocr-flag { color: #1f6b4a; font-size: 11px; }

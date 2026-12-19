@@ -75,6 +75,7 @@ def tender_disk_bytes(tender_id: UUID) -> int:
             meta_pdf = Path(str((tender.meta or {}).get("pdf_path") or ""))
     paths = [
         meta_pdf,
+        cfg.upload_dir / f"{tender_id}.ocr.json",
         cfg.export_dir / f"{tender_id}.docx",
         *cfg.export_dir.glob(f"{tender_id}-*.docx"),
         template_path(tender_id),
@@ -108,6 +109,9 @@ def purge_tender(tender_id: UUID) -> bool:
     upload_root = cfg.upload_dir.resolve()
     if pdf.exists() and pdf.resolve().parent == upload_root:
         pdf.unlink(missing_ok=True)
+    ocr_cache = cfg.upload_dir / f"{tender_id}.ocr.json"
+    if ocr_cache.is_file() and ocr_cache.resolve().parent == upload_root:
+        ocr_cache.unlink(missing_ok=True)
     (cfg.export_dir / f"{tender_id}.docx").unlink(missing_ok=True)
     for path in cfg.export_dir.glob(f"{tender_id}-*.docx"):
         path.unlink(missing_ok=True)
