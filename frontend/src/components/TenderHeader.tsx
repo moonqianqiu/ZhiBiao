@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type OcrStatus, type Tender } from "../api";
-import { STATUS_TEXT, STATUS_TONE } from "../format";
+import { STATUS_TEXT, STATUS_TONE, fmtPages } from "../format";
 import { useJob } from "../useJob";
 import { IconAlert } from "./Icons";
 import Pipeline from "./Pipeline";
@@ -17,10 +17,6 @@ const FLOW_STEPS: Array<{ key: FlowKey; label: string; hint: string }> = [
   { key: "export", label: "导出", hint: "标书、自查表与历史" },
 ];
 
-function fmtPages(pages: number[], max = 8): string {
-  const shown = pages.slice(0, max).join("、");
-  return pages.length > max ? `第 ${shown} 等页` : `第 ${shown} 页`;
-}
 
 export default function TenderHeader({ tender, active }: { tender: Tender | null; active: FlowKey }) {
   const base = tender ? `/tenders/${tender.id}` : "";

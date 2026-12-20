@@ -1006,74 +1006,75 @@ async function json<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+type QueryValue = string | number | boolean | undefined | null;
+
+function qs(params: Record<string, QueryValue>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : "";
+}
+
+function get<T>(path: string): Promise<T> {
+  return fetch(`${BASE}${path}`).then((r) => json<T>(r));
+}
+
+function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method };
+  if (body !== undefined) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(body);
+  }
+  return fetch(`${BASE}${path}`, init).then((r) => json<T>(r));
+}
+
+const post = <T>(path: string, body?: unknown) => send<T>("POST", path, body);
+const put = <T>(path: string, body: unknown) => send<T>("PUT", path, body);
+const patch = <T>(path: string, body: unknown) => send<T>("PATCH", path, body);
+const del = <T>(path: string) => send<T>("DELETE", path);
+const upload = <T>(path: string, data: FormData) =>
+  fetch(`${BASE}${path}`, { method: "POST", body: data }).then((r) => json<T>(r));
+
 export const api = {
-  list: () => fetch(`${BASE}/tenders`).then((r) => json<Tender[]>(r)),
-  get: (id: string) => fetch(`${BASE}/tenders/${id}`).then((r) => json<Tender>(r)),
-  documents: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/documents`).then((r) => json<TenderDocument[]>(r)),
+  list: () => get<Tender[]>("/tenders"),
+  get: (id: string) => get<Tender>(`/tenders/${id}`),
+  documents: (id: string) => get<TenderDocument[]>(`/tenders/${id}/documents`),
   uploadDocument: (id: string, file: File, docType: string) => {
     const data = new FormData();
     data.append("file", file);
     data.append("doc_type", docType);
-    return fetch(`${BASE}/tenders/${id}/documents`, { method: "POST", body: data }).then((r) =>
-      json<TenderDocument>(r),
-    );
+    return upload<TenderDocument>(`/tenders/${id}/documents`, data);
   },
   removeDocument: (id: string, docId: string) =>
-    fetch(`${BASE}/tenders/${id}/documents/${docId}`, { method: "DELETE" }).then((r) =>
-      json<{ status: string }>(r),
-    ),
+    del<{ status: string }>(`/tenders/${id}/documents/${docId}`),
   documentPage: (id: string, docId: string, pageNo: number) =>
-    fetch(`${BASE}/tenders/${id}/documents/${docId}/pages/${pageNo}`).then((r) =>
-      json<DocumentPageText>(r),
-    ),
+    get<DocumentPageText>(`/tenders/${id}/documents/${docId}/pages/${pageNo}`),
   clarifyConsistency: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/clarify-consistency`).then((r) => json<ConsistencyReport>(r)),
-  ocrCapabilities: () => fetch(`${BASE}/ocr/capabilities`).then((r) => json<OcrCapabilities>(r)),
-  ocrStatus: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/ocr`).then((r) => json<OcrStatus>(r)),
-  startOcr: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/ocr`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ allow_ai_egress: true }),
-    }).then((r) => json<Job>(r)),
+    get<ConsistencyReport>(`/tenders/${id}/clarify-consistency`),
+  ocrCapabilities: () => get<OcrCapabilities>("/ocr/capabilities"),
+  ocrStatus: (id: string) => get<OcrStatus>(`/tenders/${id}/ocr`),
+  startOcr: (id: string) => post<Job>(`/tenders/${id}/ocr`, { allow_ai_egress: true }),
   ocrDocument: (id: string, docId: string) =>
-    fetch(`${BASE}/tenders/${id}/documents/${docId}/ocr`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ allow_ai_egress: true }),
-    }).then((r) => json<TenderDocument>(r)),
-  facts: (id: string) => fetch(`${BASE}/tenders/${id}/facts`).then((r) => json<Fact[]>(r)),
-  selfcheck: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/selfcheck`).then((r) => json<SelfCheckReport>(r)),
-  scores: (id: string) => fetch(`${BASE}/tenders/${id}/scores`).then((r) => json<Score[]>(r)),
-  rejects: (id: string) => fetch(`${BASE}/tenders/${id}/rejects`).then((r) => json<Reject[]>(r)),
-  sections: (id: string) => fetch(`${BASE}/tenders/${id}/sections`).then((r) => json<Section[]>(r)),
-  issues: (id: string) => fetch(`${BASE}/tenders/${id}/issues`).then((r) => json<IssueReport>(r)),
-  runs: (id: string) => fetch(`${BASE}/tenders/${id}/runs`).then((r) => json<Runs>(r)),
+    post<TenderDocument>(`/tenders/${id}/documents/${docId}/ocr`, { allow_ai_egress: true }),
+  facts: (id: string) => get<Fact[]>(`/tenders/${id}/facts`),
+  selfcheck: (id: string) => get<SelfCheckReport>(`/tenders/${id}/selfcheck`),
+  scores: (id: string) => get<Score[]>(`/tenders/${id}/scores`),
+  rejects: (id: string) => get<Reject[]>(`/tenders/${id}/rejects`),
+  sections: (id: string) => get<Section[]>(`/tenders/${id}/sections`),
+  issues: (id: string) => get<IssueReport>(`/tenders/${id}/issues`),
+  runs: (id: string) => get<Runs>(`/tenders/${id}/runs`),
   regenerate: (id: string, sectionId: number) =>
-    fetch(`${BASE}/tenders/${id}/sections/${sectionId}/regenerate`, { method: "POST" }).then((r) =>
-      json<Job>(r),
-    ),
+    post<Job>(`/tenders/${id}/sections/${sectionId}/regenerate`),
   updateSection: (id: string, sectionId: number, blocks: Block[], version: number, title?: string) =>
-    fetch(`${BASE}/tenders/${id}/sections/${sectionId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ blocks, version, title }),
-    }).then((r) => json<Section>(r)),
+    patch<Section>(`/tenders/${id}/sections/${sectionId}`, { blocks, version, title }),
   revisions: (id: string, sectionId: number) =>
-    fetch(`${BASE}/tenders/${id}/sections/${sectionId}/revisions`).then((r) =>
-      json<Revision[]>(r),
-    ),
+    get<Revision[]>(`/tenders/${id}/sections/${sectionId}/revisions`),
   restoreRevision: (id: string, sectionId: number, revisionId: number) =>
-    fetch(`${BASE}/tenders/${id}/sections/${sectionId}/revisions/${revisionId}/restore`, {
-      method: "POST",
-    }).then((r) => json<Section>(r)),
+    post<Section>(`/tenders/${id}/sections/${sectionId}/revisions/${revisionId}/restore`),
   placeholders: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/placeholders`).then((r) =>
-      json<{ total: number; items: Placeholder[] }>(r),
-    ),
+    get<{ total: number; items: Placeholder[] }>(`/tenders/${id}/placeholders`),
   fillPlaceholder: (
     id: string,
     payload: {
@@ -1087,281 +1088,187 @@ export const api = {
       occurrence?: number;
       offset?: number | null;
     },
-  ) =>
-    fetch(`${BASE}/tenders/${id}/placeholders/fill`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).then((r) => json<Section>(r)),
-  quote: (id: string) => fetch(`${BASE}/tenders/${id}/quote`).then((r) => json<Quote>(r)),
+  ) => post<Section>(`/tenders/${id}/placeholders/fill`, payload),
+  quote: (id: string) => get<Quote>(`/tenders/${id}/quote`),
   saveQuote: (id: string, total: string, items: string[]) =>
-    fetch(`${BASE}/tenders/${id}/quote`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ total, items }),
-    }).then((r) => json<Quote>(r)),
-  rerun: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/rerun`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "full" }),
-    }).then((r) => json<Job>(r)),
-  rerunExtract: (id: string, module: string) =>
-    fetch(`${BASE}/tenders/${id}/extract/${module}`, { method: "POST" }).then((r) =>
-      json<Job>(r),
-    ),
+    put<Quote>(`/tenders/${id}/quote`, { total, items }),
+  rerun: (id: string) => post<Job>(`/tenders/${id}/rerun`, { kind: "full" }),
+  rerunExtract: (id: string, module: string) => post<Job>(`/tenders/${id}/extract/${module}`),
   upload: (file: File, mode: "auto" | "assist" = "assist") => {
     const data = new FormData();
     data.append("file", file);
     data.append("mode", mode);
-    return fetch(`${BASE}/tenders`, { method: "POST", body: data }).then((r) =>
-      json<{ tender: Tender; job: Job }>(r),
-    );
+    return upload<{ tender: Tender; job: Job }>("/tenders", data);
   },
   workflowOverview: (tenderId: string) =>
-    fetch(`${BASE}/workflow?tender_id=${encodeURIComponent(tenderId)}`).then((r) =>
-      json<WorkflowOverview>(r),
-    ),
+    get<WorkflowOverview>(`/workflow${qs({ tender_id: tenderId })}`),
   startWorkflow: (
     tenderId: string,
     mode: "full" | "improve",
     confirmOverwrite = false,
     maxIterations?: number,
   ) =>
-    fetch(`${BASE}/workflow/runs`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tender_id: tenderId,
-        mode,
-        confirm_overwrite: confirmOverwrite,
-        ...(maxIterations ? { max_iterations: maxIterations } : {}),
-      }),
-    }).then((r) => json<{ run: WorkflowRun; job: Job }>(r)),
-  workflowRun: (runId: string) =>
-    fetch(`${BASE}/workflow/runs/${runId}`).then((r) => json<{ run: WorkflowRun }>(r)),
+    post<{ run: WorkflowRun; job: Job }>("/workflow/runs", {
+      tender_id: tenderId,
+      mode,
+      confirm_overwrite: confirmOverwrite,
+      ...(maxIterations ? { max_iterations: maxIterations } : {}),
+    }),
+  workflowRun: (runId: string) => get<{ run: WorkflowRun }>(`/workflow/runs/${runId}`),
   workflowEvents: (runId: string, afterSeq = 0) =>
-    fetch(`${BASE}/workflow/runs/${runId}/events?after_seq=${afterSeq}`).then((r) =>
-      json<{ run_id: string; status: string; phase: string; events: WorkflowEvent[] }>(r),
+    get<{ run_id: string; status: string; phase: string; events: WorkflowEvent[] }>(
+      `/workflow/runs/${runId}/events${qs({ after_seq: afterSeq })}`,
     ),
   workflowFindings: (runId: string) =>
-    fetch(`${BASE}/workflow/runs/${runId}/findings`).then((r) => json<WorkflowFindingsOut>(r)),
+    get<WorkflowFindingsOut>(`/workflow/runs/${runId}/findings`),
   workflowResume: (
     runId: string,
     action: "continue" | "cancel",
     interruptId?: string,
     response: Record<string, unknown> = {},
   ) =>
-    fetch(`${BASE}/workflow/runs/${runId}/resume`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ interrupt_id: interruptId, action, response }),
-    }).then((r) => json<{ run: WorkflowRun; job?: Job }>(r)),
+    post<{ run: WorkflowRun; job?: Job }>(`/workflow/runs/${runId}/resume`, {
+      interrupt_id: interruptId,
+      action,
+      response,
+    }),
   workflowCancel: (runId: string) =>
-    fetch(`${BASE}/workflow/runs/${runId}/cancel`, { method: "POST" }).then((r) =>
-      json<{ run: WorkflowRun }>(r),
-    ),
+    post<{ run: WorkflowRun }>(`/workflow/runs/${runId}/cancel`),
   acceptFinding: (findingId: string, reason = "") =>
-    fetch(`${BASE}/workflow/findings/${findingId}/accept`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason }),
-    }).then((r) => json<{ finding: AgentFinding }>(r)),
+    post<{ finding: AgentFinding }>(`/workflow/findings/${findingId}/accept`, { reason }),
   retryFinding: (findingId: string) =>
-    fetch(`${BASE}/workflow/findings/${findingId}/retry`, { method: "POST" }).then((r) =>
-      json<{ finding: AgentFinding; run: WorkflowRun; job?: Job }>(r),
+    post<{ finding: AgentFinding; run: WorkflowRun; job?: Job }>(
+      `/workflow/findings/${findingId}/retry`,
     ),
   rollbackAttempt: (attemptId: string) =>
-    fetch(`${BASE}/workflow/fix-attempts/${attemptId}/rollback`, { method: "POST" }).then((r) =>
-      json<{ attempt: FixAttempt; finding: AgentFinding }>(r),
+    post<{ attempt: FixAttempt; finding: AgentFinding }>(
+      `/workflow/fix-attempts/${attemptId}/rollback`,
     ),
   searchWorkflowHistory: (runId: string, q: string) =>
-    fetch(
-      `${BASE}/workflow/runs/${runId}/history/search?q=${encodeURIComponent(q)}&limit=20`,
-    ).then((r) =>
-      json<{
-        run_id: string;
-        items: Array<{ ref: string; kind: string; summary: string; created_at: string | null; section_id: number | null }>;
-      }>(r),
-    ),
+    get<{
+      run_id: string;
+      items: Array<{
+        ref: string;
+        kind: string;
+        summary: string;
+        created_at: string | null;
+        section_id: number | null;
+      }>;
+    }>(`/workflow/runs/${runId}/history/search${qs({ q, limit: 20 })}`),
   autofill: (id: string, dryRun: boolean, highOnly = true) =>
-    fetch(`${BASE}/tenders/${id}/autofill`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dry_run: dryRun, high_only: highOnly }),
-    }).then((r) => json<FillResult>(r)),
+    post<FillResult>(`/tenders/${id}/autofill`, { dry_run: dryRun, high_only: highOnly }),
   autofillSelected: (id: string, items: FillApplyItem[]) =>
-    fetch(`${BASE}/tenders/${id}/autofill`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dry_run: false, items }),
-    }).then((r) => json<FillResult>(r)),
-  bidder: () => fetch(`${BASE}/bidder`).then((r) => json<BidderProfile>(r)),
-  materials: () => fetch(`${BASE}/bidder/materials`).then((r) => json<Materials>(r)),
+    post<FillResult>(`/tenders/${id}/autofill`, { dry_run: false, items }),
+  bidder: () => get<BidderProfile>("/bidder"),
+  materials: () => get<Materials>("/bidder/materials"),
   saveMaterials: (m: Materials) =>
-    fetch(`${BASE}/bidder/materials`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ performances: m.performances, personnel: m.personnel }),
-    }).then((r) => json<Materials>(r)),
-  techParams: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/tech-params`).then((r) => json<TechParams>(r)),
+    put<Materials>("/bidder/materials", {
+      performances: m.performances,
+      personnel: m.personnel,
+    }),
+  techParams: (id: string) => get<TechParams>(`/tenders/${id}/tech-params`),
   saveTechParams: (id: string, items: TechParamItem[]) =>
-    fetch(`${BASE}/tenders/${id}/tech-params`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items }),
-    }).then((r) => json<TechParams>(r)),
-  saveBidder: (profile: BidderProfile) =>
-    fetch(`${BASE}/bidder`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(profile),
-    }).then((r) => json<BidderProfile>(r)),
+    put<TechParams>(`/tenders/${id}/tech-params`, { items }),
+  saveBidder: (profile: BidderProfile) => put<BidderProfile>("/bidder", profile),
   uploadStamp: (kind: string, file: File, name = "", heightCm?: number) => {
     const data = new FormData();
     data.append("file", file);
     data.append("kind", kind);
     if (name) data.append("name", name);
     if (heightCm) data.append("height_cm", String(heightCm));
-    return fetch(`${BASE}/bidder/stamps`, { method: "POST", body: data }).then((r) =>
-      json<Stamp[]>(r),
-    );
+    return upload<Stamp[]>("/bidder/stamps", data);
   },
-  deleteStamp: (id: string) =>
-    fetch(`${BASE}/bidder/stamps/${id}`, { method: "DELETE" }).then((r) => json<Stamp[]>(r)),
+  deleteStamp: (id: string) => del<Stamp[]>(`/bidder/stamps/${id}`),
   stampImageUrl: (stamp: Stamp) =>
     `${BASE}/bidder/stamps/${stamp.id}/image?v=${encodeURIComponent(stamp.created_at || stamp.id)}`,
   exportUrl: (id: string, toc = false, verify = false) =>
-    `${BASE}/tenders/${id}/export?toc=${toc ? "true" : "false"}&verify=${verify ? "true" : "false"}`,
+    `${BASE}/tenders/${id}/export${qs({ toc, verify })}`,
   exportJob: (id: string, toc = false, verify = false) =>
-    fetch(
-      `${BASE}/tenders/${id}/export/jobs?toc=${toc ? "true" : "false"}&verify=${verify ? "true" : "false"}`,
-      { method: "POST" },
-    ).then((r) => json<Job>(r)),
+    post<Job>(`/tenders/${id}/export/jobs${qs({ toc, verify })}`),
   exportDownloadUrl: (id: string, file?: string) =>
     `${BASE}/tenders/${id}/export/download${file ? `?file=${encodeURIComponent(file)}` : ""}`,
   checkReportUrl: (id: string) => `${BASE}/tenders/${id}/check/report`,
-  review: (id: string) => fetch(`${BASE}/tenders/${id}/review`).then((r) => json<ReviewReport>(r)),
-  startReview: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/review`, { method: "POST" }).then((r) => json<Job>(r)),
+  review: (id: string) => get<ReviewReport>(`/tenders/${id}/review`),
+  startReview: (id: string) => post<Job>(`/tenders/${id}/review`),
   exportHistory: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/export/history`).then((r) => json<{ items: ExportRecord[] }>(r)),
+    get<{ items: ExportRecord[] }>(`/tenders/${id}/export/history`),
   deleteExportHistory: (id: string, file: string) =>
-    fetch(`${BASE}/tenders/${id}/export/history?file=${encodeURIComponent(file)}`, {
-      method: "DELETE",
-    }).then((r) => json<{ removed: boolean; count: number; last_export: ExportRecord | null }>(r)),
+    del<{ removed: boolean; count: number; last_export: ExportRecord | null }>(
+      `/tenders/${id}/export/history${qs({ file })}`,
+    ),
   pruneExportHistory: (id: string, keep = 1) =>
-    fetch(`${BASE}/tenders/${id}/export/history/prune?keep=${keep}`, { method: "DELETE" }).then((r) =>
-      json<{ removed: number; count: number; last_export: ExportRecord | null }>(r),
+    del<{ removed: number; count: number; last_export: ExportRecord | null }>(
+      `/tenders/${id}/export/history/prune${qs({ keep })}`,
     ),
   uploadTemplate: (id: string, file: File) => {
     const data = new FormData();
     data.append("file", file);
-    return fetch(`${BASE}/tenders/${id}/export/template`, { method: "POST", body: data }).then((r) =>
-      json<Tender>(r),
-    );
+    return upload<Tender>(`/tenders/${id}/export/template`, data);
   },
-  deleteTemplate: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/export/template`, { method: "DELETE" }).then((r) => json<Tender>(r)),
+  deleteTemplate: (id: string) => del<Tender>(`/tenders/${id}/export/template`),
   cancelJob: (jobId: string) =>
-    fetch(`${BASE}/jobs/${jobId}/cancel`, { method: "POST" }).then((r) =>
-      json<{ status: string; cancelled: boolean; cancelling: boolean }>(r),
-    ),
+    post<{ status: string; cancelled: boolean; cancelling: boolean }>(`/jobs/${jobId}/cancel`),
   deleteTender: (id: string) =>
-    fetch(`${BASE}/tenders/${id}`, { method: "DELETE" }).then((r) =>
-      json<{ deleted: boolean; purged: boolean }>(r),
-    ),
-  bidDocs: () => fetch(`${BASE}/bidcheck`).then((r) => json<BidDoc[]>(r)),
+    del<{ deleted: boolean; purged: boolean }>(`/tenders/${id}`),
+  bidDocs: () => get<BidDoc[]>("/bidcheck"),
   bidCheckCapabilities: () =>
-    fetch(`${BASE}/bidcheck/capabilities`).then((r) => json<{ semantic: boolean; reason: string }>(r)),
+    get<{ semantic: boolean; reason: string }>("/bidcheck/capabilities"),
   uploadBidDoc: (file: File, tenderId?: string, allowAiEgress?: boolean) => {
     const data = new FormData();
     data.append("file", file);
     if (tenderId) data.append("tender_id", tenderId);
     if (allowAiEgress) data.append("allow_ai_egress", "true");
-    return fetch(`${BASE}/bidcheck`, { method: "POST", body: data }).then((r) => json<BidDoc>(r));
+    return upload<BidDoc>("/bidcheck", data);
   },
   deleteBidDoc: (id: string) =>
     fetch(`${BASE}/bidcheck/${id}`, { method: "DELETE" }).then((r) => {
       if (!r.ok) throw new Error(`删除失败：${r.status}`);
     }),
-  recycleBin: () => fetch(`${BASE}/tenders/recycle-bin`).then((r) => json<RecycleBin>(r)),
-  restoreTender: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/restore`, { method: "POST" }).then((r) => json<Tender>(r)),
-  purgeTender: (id: string) =>
-    fetch(`${BASE}/tenders/${id}/purge`, { method: "POST" }).then((r) => json<{ purged: boolean }>(r)),
-  usage: (days = 30) =>
-    fetch(`${BASE}/usage/summary?days=${days}`).then((r) => json<UsageDashboard>(r)),
-  clearUsage: (tenderId?: string) => {
-    const sp = new URLSearchParams();
-    if (tenderId) sp.set("tender_id", tenderId);
-    const qs = sp.toString();
-    return fetch(`${BASE}/usage${qs ? `?${qs}` : ""}`, { method: "DELETE" }).then((r) =>
-      json<{ deleted: number }>(r),
-    );
-  },
-  audit: (params: {
-    action?: string;
-    result?: string;
-    limit?: number;
-    offset?: number;
-  } = {}) => {
-    const sp = new URLSearchParams();
-    if (params.action) sp.set("action", params.action);
-    if (params.result) sp.set("result", params.result);
-    if (params.limit !== undefined) sp.set("limit", String(params.limit));
-    if (params.offset !== undefined) sp.set("offset", String(params.offset));
-    return fetch(`${BASE}/audit?${sp.toString()}`).then((r) => json<AuditResult>(r));
-  },
-  clearAudit: (params: { action?: string; result?: string } = {}) => {
-    const sp = new URLSearchParams();
-    if (params.action) sp.set("action", params.action);
-    if (params.result) sp.set("result", params.result);
-    const qs = sp.toString();
-    return fetch(`${BASE}/audit${qs ? `?${qs}` : ""}`, { method: "DELETE" }).then((r) =>
-      json<{ deleted: number }>(r),
-    );
-  },
-  knowledgeDocs: () => fetch(`${BASE}/knowledge`).then((r) => json<KnowledgeDoc[]>(r)),
+  recycleBin: () => get<RecycleBin>("/tenders/recycle-bin"),
+  restoreTender: (id: string) => post<Tender>(`/tenders/${id}/restore`),
+  purgeTender: (id: string) => post<{ purged: boolean }>(`/tenders/${id}/purge`),
+  usage: (days = 30) => get<UsageDashboard>(`/usage/summary${qs({ days })}`),
+  clearUsage: (tenderId?: string) => del<{ deleted: number }>(`/usage${qs({ tender_id: tenderId })}`),
+  audit: (
+    params: {
+      action?: string;
+      result?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) => get<AuditResult>(`/audit${qs({ ...params })}`),
+  clearAudit: (params: { action?: string; result?: string } = {}) =>
+    del<{ deleted: number }>(`/audit${qs({ ...params })}`),
+  knowledgeDocs: () => get<KnowledgeDoc[]>("/knowledge"),
   knowledgeTypes: () =>
-    fetch(`${BASE}/knowledge/types`).then((r) => json<{ types: Array<{ value: string; label: string }> }>(r)),
-  uploadKnowledge: (file: File, meta: { title?: string; doc_type?: string; tags?: string; expiry_date?: string }) => {
+    get<{ types: Array<{ value: string; label: string }> }>("/knowledge/types"),
+  uploadKnowledge: (
+    file: File,
+    meta: { title?: string; doc_type?: string; tags?: string; expiry_date?: string },
+  ) => {
     const data = new FormData();
     data.append("file", file);
     data.append("title", meta.title ?? "");
     data.append("doc_type", meta.doc_type ?? "other");
     data.append("tags", meta.tags ?? "");
     data.append("expiry_date", meta.expiry_date ?? "");
-    return fetch(`${BASE}/knowledge`, { method: "POST", body: data }).then((r) => json<KnowledgeDoc>(r));
+    return upload<KnowledgeDoc>("/knowledge", data);
   },
-  knowledgeDetail: (id: string) =>
-    fetch(`${BASE}/knowledge/${id}`).then((r) => json<KnowledgeDetail>(r)),
+  knowledgeDetail: (id: string) => get<KnowledgeDetail>(`/knowledge/${id}`),
   updateKnowledge: (
     id: string,
-    patch: { title?: string; doc_type?: string; tags?: string[]; expiry_date?: string; enabled?: boolean },
-  ) =>
-    fetch(`${BASE}/knowledge/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    }).then((r) => json<KnowledgeDoc>(r)),
-  deleteKnowledge: (id: string) =>
-    fetch(`${BASE}/knowledge/${id}`, { method: "DELETE" }).then((r) => json<{ deleted: boolean }>(r)),
-  embedKnowledge: (id: string) =>
-    fetch(`${BASE}/knowledge/${id}/embed`, { method: "POST" }).then((r) => json<{ embedded: number }>(r)),
+    patchBody: { title?: string; doc_type?: string; tags?: string[]; expiry_date?: string; enabled?: boolean },
+  ) => patch<KnowledgeDoc>(`/knowledge/${id}`, patchBody),
+  deleteKnowledge: (id: string) => del<{ deleted: boolean }>(`/knowledge/${id}`),
+  embedKnowledge: (id: string) => post<{ embedded: number }>(`/knowledge/${id}/embed`),
   ocrKnowledge: (id: string) =>
-    fetch(`${BASE}/knowledge/${id}/ocr`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ allow_ai_egress: true }),
-    }).then((r) => json<KnowledgeDoc>(r)),
-  searchKnowledge: (payload: { query: string; top_k?: number; doc_type?: string; semantic?: boolean }) =>
-    fetch(`${BASE}/knowledge/search`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).then((r) => json<KnowledgeSearchResult>(r)),
+    post<KnowledgeDoc>(`/knowledge/${id}/ocr`, { allow_ai_egress: true }),
+  searchKnowledge: (payload: {
+    query: string;
+    top_k?: number;
+    doc_type?: string;
+    semantic?: boolean;
+  }) => post<KnowledgeSearchResult>("/knowledge/search", payload),
   rewriteSection: (
     tenderId: string,
     sectionId: number,
@@ -1372,70 +1279,35 @@ export const api = {
       instruction?: string;
       use_materials?: boolean;
     },
-  ) =>
-    fetch(`${BASE}/tenders/${tenderId}/sections/${sectionId}/rewrite`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).then((r) => json<Job>(r)),
+  ) => post<Job>(`/tenders/${tenderId}/sections/${sectionId}/rewrite`, payload),
   rewriteSuggestion: (tenderId: string, rewriteId: string) =>
-    fetch(`${BASE}/tenders/${tenderId}/rewrites/${rewriteId}`).then((r) => json<RewriteSuggestion>(r)),
+    get<RewriteSuggestion>(`/tenders/${tenderId}/rewrites/${rewriteId}`),
   applyRewrite: (tenderId: string, rewriteId: string) =>
-    fetch(`${BASE}/tenders/${tenderId}/rewrites/${rewriteId}/apply`, { method: "POST" }).then((r) =>
-      json<Section>(r),
-    ),
+    post<Section>(`/tenders/${tenderId}/rewrites/${rewriteId}/apply`),
   discardRewrite: (tenderId: string, rewriteId: string) =>
-    fetch(`${BASE}/tenders/${tenderId}/rewrites/${rewriteId}/discard`, { method: "POST" }).then((r) =>
-      json<{ discarded: boolean }>(r),
-    ),
-  anonymity: (tenderId: string) =>
-    fetch(`${BASE}/tenders/${tenderId}/anonymity`).then((r) => json<AnonymityReport>(r)),
-  scoreMatrix: (tenderId: string) =>
-    fetch(`${BASE}/tenders/${tenderId}/score-matrix`).then((r) => json<ScoreMatrix>(r)),
-  decisionSheet: (tenderId: string) =>
-    fetch(`${BASE}/tenders/${tenderId}/decision-sheet`).then((r) => json<DecisionSheet>(r)),
-  page: (tenderId: string, pageNo: number) =>
-    fetch(`${BASE}/tenders/${tenderId}/pages/${pageNo}`).then((r) => json<PageContent>(r)),
+    post<{ discarded: boolean }>(`/tenders/${tenderId}/rewrites/${rewriteId}/discard`),
+  anonymity: (tenderId: string) => get<AnonymityReport>(`/tenders/${tenderId}/anonymity`),
+  scoreMatrix: (tenderId: string) => get<ScoreMatrix>(`/tenders/${tenderId}/score-matrix`),
+  decisionSheet: (tenderId: string) => get<DecisionSheet>(`/tenders/${tenderId}/decision-sheet`),
+  page: (tenderId: string, pageNo: number) => get<PageContent>(`/tenders/${tenderId}/pages/${pageNo}`),
   pdfUrl: (tenderId: string, pageNo?: number | null) =>
     `${BASE}/tenders/${tenderId}/pdf${pageNo ? `#page=${pageNo}` : ""}`,
-  authStatus: () => fetch(`${BASE}/auth/status`).then((r) => json<AuthStatus>(r)),
+  authStatus: () => get<AuthStatus>("/auth/status"),
   bootstrap: (payload: { username: string; password: string; display_name: string }) =>
-    fetch(`${BASE}/auth/bootstrap`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).then((r) => json<AuthStatus>(r)),
+    post<AuthStatus>("/auth/bootstrap", payload),
   login: (payload: { username: string; password: string }) =>
-    fetch(`${BASE}/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).then((r) => json<AuthStatus>(r)),
-  logout: () => fetch(`${BASE}/auth/logout`, { method: "POST" }).then((r) => json<{ ok: boolean }>(r)),
+    post<AuthStatus>("/auth/login", payload),
+  logout: () => post<{ ok: boolean }>("/auth/logout"),
   changePassword: (payload: { current_password: string; new_password: string }) =>
-    fetch(`${BASE}/auth/password`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).then((r) => json<AuthStatus>(r)),
-  users: () => fetch(`${BASE}/users`).then((r) => json<User[]>(r)),
+    post<AuthStatus>("/auth/password", payload),
+  users: () => get<User[]>("/users"),
   createUser: (payload: { username: string; password: string; display_name: string; role: string }) =>
-    fetch(`${BASE}/users`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).then((r) => json<User>(r)),
+    post<User>("/users", payload),
   updateUser: (
     id: string,
     payload: { display_name?: string; role?: string; is_active?: boolean; password?: string },
-  ) =>
-    fetch(`${BASE}/users/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).then((r) => json<User>(r)),
-  deleteUser: (id: string) =>
-    fetch(`${BASE}/users/${id}`, { method: "DELETE" }).then((r) => json<void>(r)),
+  ) => patch<User>(`/users/${id}`, payload),
+  deleteUser: (id: string) => del<void>(`/users/${id}`),
 };
 
 export interface TenderDocument {

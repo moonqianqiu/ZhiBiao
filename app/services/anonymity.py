@@ -384,29 +384,236 @@ def _item(
     }
 
 
+def _read_comments(zf: zipfile.ZipFile) -> list[dict[str, Any]]:
+    if "word/comments.xml" not in zf.namelist():
+        return []
+    try:
+        root = ET.fromstring(zf.read("word/comments.xml"))
+    except ET.ParseError:
+        return []
+    comments: list[dict[str, Any]] = []
+    for c in root.iter(W + "comment"):
+        text = "".join(t.text or "" for t in c.iter(W + "t")).strip()
+        comments.append(
+            {
+                "author": c.get(W + "author") or "",
+                "date": c.get(W + "date") or "",
+                "snippet": text[:120],
+            }
+        )
+    return comments
+
+
+def _core_author_item(core: dict[str, Any]) -> dict[str, Any]:
+    author = core.get("author") or ""
+    last_by = core.get("last_modified_by") or ""
+    if not (author or last_by):
+        return _item(
+            "core_author",
+            "文档作者 / 最后修改人",
+            "pass",
+            0,
+            "未发现作者或最后修改人",
+            suggestion="保持为空；导出后再次确认",
+        )
+    bits = []
+    if author:
+        bits.append(f"作者：{author}")
+    if last_by:
+        bits.append(f"最后修改人：{last_by}")
+    return _item(
+        "core_author",
+        "文档作者 / 最后修改人",
+        "high",
+        len(bits),
+        "文档属性仍保留个人信息（" + "；".join(bits) + "）",
+        suggestion="在 Word「文件 → 信息 → 检查问题」中清除作者与最后修改人，或用导出时重置元数据",
+        locations=[{"where": "文档属性", "snippet": "；".join(bits)}],
+    )
+
+
+def _doc_company_item(app: dict[str, Any]) -> dict[str, Any]:
+    comp_meta = app.get("company") or ""
+    manager = app.get("manager") or ""
+    if not (comp_meta or manager):
+        return _item(
+            "doc_company",
+            "文档属性中的单位 / 管理者",
+            "pass",
+            0,
+            "文档属性未记录单位或管理者",
+            suggestion="保持为空",
+        )
+    bits = []
+    if comp_meta:
+        bits.append(f"公司：{comp_meta}")
+    if manager:
+        bits.append(f"管理者：{manager}")
+    return _item(
+        "doc_company",
+        "文档属性中的单位 / 管理者",
+        "high",
+        len(bits),
+        "文档属性仍记录单位信息（" + "；".join(bits) + "）",
+        suggestion="清除文档属性中的 Company / Manager 字段",
+        locations=[{"where": "文档属性", "snippet": "；".join(bits)}],
+    )
+
+
+def _company_name_item(names: list[str], hits: list[dict[str, Any]]) -> dict[str, Any]:
+    if not names:
+        return _item(
+            "company_name",
+            "正文 / 封面出现公司名",
+            "pass",
+            0,
+            "未配置投标人公司名称，跳过正文公司名比对",
+            suggestion="先在「投标人资料」填写公司名称后重新扫描",
+        )
+    if hits:
+        return _item(
+            "company_name",
+            "正文 / 封面出现公司名",
+            "high",
+            len(hits),
+            f"正文中命中投标人公司名 {len(hits)} 处，暗标场景可能暴露身份",
+            suggestion="暗标要求匿名时，删除或替换正文与封面中的公司名称",
+            locations=hits,
+        )
+    return _item(
+        "company_name",
+        "正文 / 封面出现公司名",
+        "pass",
+        0,
+        f"未在正文 / 封面发现配置的公司名（{names[0]}）",
+        suggestion="若项目为暗标，仍需人工通读封面与落款",
+    )
+
+
+def _header_footer_item(
+    hf_company: list[dict[str, Any]], hf_images: list[str]
+) -> dict[str, Any]:
+    if not (hf_company or hf_images):
+        return _item(
+            "header_footer_identity",
+            "页眉页脚公司名 / Logo",
+            "pass",
+            0,
+            "页眉页脚未发现公司名或图片",
+            suggestion="保持页眉页脚只含项目信息",
+        )
+    count = len(hf_company) + len(hf_images)
+    bits = []
+    if hf_company:
+        bits.append(f"公司名 {len(hf_company)} 处")
+    if hf_images:
+        bits.append(f"图片 {len(hf_images)} 处（可能是 Logo）")
+    locs = list(hf_company) + [
+        {"where": "页眉 / 页脚", "snippet": f"含图片：{part}"} for part in hf_images
+    ]
+    return _item(
+        "header_footer_identity",
+        "页眉页脚公司名 / Logo",
+        "high" if hf_company else "medium",
+        count,
+        "页眉或页脚可能带出投标人身份：" + "，".join(bits),
+        suggestion="暗标专用模板请去掉页眉页脚的 Logo 与公司名，只保留项目名称",
+        locations=locs,
+    )
+
+
+def _suspicious_text_item(
+    key: str,
+    label: str,
+    locations: list[dict[str, Any]],
+    high_message: str,
+    pass_message: str,
+    suggestion: str,
+) -> dict[str, Any]:
+    return _item(
+        key,
+        label,
+        "high" if locations else "pass",
+        len(locations),
+        high_message if locations else pass_message,
+        suggestion=suggestion,
+        locations=locations,
+    )
+
+
+def _comments_item(comments: list[dict[str, Any]]) -> dict[str, Any]:
+    if not comments:
+        return _item("comments", "批注", "pass", 0, "未发现批注", suggestion="保持无批注")
+    locs = [
+        {
+            "where": c.get("author") or "批注",
+            "snippet": (f"{c.get('date', '')} " + c.get("snippet", "")).strip(),
+        }
+        for c in comments
+    ]
+    return _item(
+        "comments",
+        "批注",
+        "medium",
+        len(comments),
+        f"文档里还留有 {len(comments)} 条批注",
+        suggestion="导出前在 Word 中删除全部批注",
+        locations=locs,
+    )
+
+
+def _revisions_item(revisions: list[dict[str, Any]]) -> dict[str, Any]:
+    if not revisions:
+        return _item(
+            "revisions", "修订痕迹", "pass", 0, "未发现修订痕迹", suggestion="保持修订已接受"
+        )
+    locs = [
+        {"where": r["where"], "snippet": f"{r['kind']}：{r['snippet']}"} for r in revisions[:12]
+    ]
+    return _item(
+        "revisions",
+        "修订痕迹",
+        "medium",
+        len(revisions),
+        f"发现 {len(revisions)} 处修订 / 属性变更痕迹（插入、删除等）",
+        suggestion="在 Word「审阅 → 接受所有更改」并关闭修订后再导出",
+        locations=locs,
+    )
+
+
+def _duplicates_item(duplicates: list[dict[str, Any]]) -> dict[str, Any]:
+    if not duplicates:
+        return _item(
+            "duplicates",
+            "文档内部重复段落",
+            "pass",
+            0,
+            "未发现重复或高相似段落",
+            suggestion="保持段落独立表述",
+        )
+    exact_n = sum(1 for g in duplicates if g["kind"] == "exact")
+    similar_n = len(duplicates) - exact_n
+    locs = [
+        {"where": g["locations"][0]["where"], "snippet": g["preview"]} for g in duplicates[:8]
+    ]
+    return _item(
+        "duplicates",
+        "文档内部重复段落",
+        "medium",
+        len(duplicates),
+        f"发现 {len(duplicates)} 组重复/高相似段落（完全重复 {exact_n} 组，高相似 {similar_n} 组）",
+        suggestion="逐组核对是否为复制粘贴冗余；保留一处或改写其中一处",
+        locations=locs,
+    )
+
+
 def scan_docx(data: bytes, *, company_names: list[str] | None = None) -> dict[str, Any]:
     """扫描一份 docx 字节流，返回可直接落 JSONB / 给页面渲染的结构。"""
     names = [n.strip() for n in (company_names or []) if n and n.strip()]
     with zipfile.ZipFile(BytesIO(data)) as zf:
         core, app = _read_props(zf)
         header_footer = _header_footer_scan(zf, names)
-        names_set = set(zf.namelist())
-        comments: list[dict[str, Any]] = []
-        if "word/comments.xml" in names_set:
-            try:
-                root = ET.fromstring(zf.read("word/comments.xml"))
-            except ET.ParseError:
-                root = None
-            if root is not None:
-                for c in root.iter(W + "comment"):
-                    text = "".join(t.text or "" for t in c.iter(W + "t")).strip()
-                    comments.append(
-                        {
-                            "author": c.get(W + "author") or "",
-                            "date": c.get(W + "date") or "",
-                            "snippet": text[:120],
-                        }
-                    )
+        comments = _read_comments(zf)
     doc = Document(BytesIO(data))
     body = _scan_document_body(doc, names)
     hidden = body["hidden"] + header_footer["hidden"]
@@ -414,239 +621,36 @@ def scan_docx(data: bytes, *, company_names: list[str] | None = None) -> dict[st
     revisions = body["revisions"]
     duplicates, truncated = find_duplicates(body["entries"])
 
-    items: list[dict[str, Any]] = []
-
-    author = core.get("author") or ""
-    last_by = core.get("last_modified_by") or ""
-    if author or last_by:
-        bits = []
-        if author:
-            bits.append(f"作者：{author}")
-        if last_by:
-            bits.append(f"最后修改人：{last_by}")
-        items.append(
-            _item(
-                "core_author",
-                "文档作者 / 最后修改人",
-                "high",
-                len(bits),
-                "文档属性仍保留个人信息（" + "；".join(bits) + "）",
-                suggestion="在 Word「文件 → 信息 → 检查问题」中清除作者与最后修改人，或用导出时重置元数据",
-                locations=[{"where": "文档属性", "snippet": "；".join(bits)}],
-            )
-        )
-    else:
-        items.append(
-            _item(
-                "core_author",
-                "文档作者 / 最后修改人",
-                "pass",
-                0,
-                "未发现作者或最后修改人",
-                suggestion="保持为空；导出后再次确认",
-            )
-        )
-
-    comp_meta = app.get("company") or ""
-    manager = app.get("manager") or ""
-    if comp_meta or manager:
-        bits = []
-        if comp_meta:
-            bits.append(f"公司：{comp_meta}")
-        if manager:
-            bits.append(f"管理者：{manager}")
-        items.append(
-            _item(
-                "doc_company",
-                "文档属性中的单位 / 管理者",
-                "high",
-                len(bits),
-                "文档属性仍记录单位信息（" + "；".join(bits) + "）",
-                suggestion="清除文档属性中的 Company / Manager 字段",
-                locations=[{"where": "文档属性", "snippet": "；".join(bits)}],
-            )
-        )
-    else:
-        items.append(
-            _item(
-                "doc_company",
-                "文档属性中的单位 / 管理者",
-                "pass",
-                0,
-                "文档属性未记录单位或管理者",
-                suggestion="保持为空",
-            )
-        )
-
-    if names:
-        hits = body["company_hits"]
-        if hits:
-            items.append(
-                _item(
-                    "company_name",
-                    "正文 / 封面出现公司名",
-                    "high",
-                    len(hits),
-                    f"正文中命中投标人公司名 {len(hits)} 处，暗标场景可能暴露身份",
-                    suggestion="暗标要求匿名时，删除或替换正文与封面中的公司名称",
-                    locations=hits,
-                )
-            )
-        else:
-            items.append(
-                _item(
-                    "company_name",
-                    "正文 / 封面出现公司名",
-                    "pass",
-                    0,
-                    f"未在正文 / 封面发现配置的公司名（{names[0]}）",
-                    suggestion="若项目为暗标，仍需人工通读封面与落款",
-                )
-            )
-    else:
-        items.append(
-            _item(
-                "company_name",
-                "正文 / 封面出现公司名",
-                "pass",
-                0,
-                "未配置投标人公司名称，跳过正文公司名比对",
-                suggestion="先在「投标人资料」填写公司名称后重新扫描",
-            )
-        )
-
-    hf_company = header_footer["company_hits"]
-    hf_images = header_footer["images"]
-    if hf_company or hf_images:
-        count = len(hf_company) + len(hf_images)
-        bits = []
-        if hf_company:
-            bits.append(f"公司名 {len(hf_company)} 处")
-        if hf_images:
-            bits.append(f"图片 {len(hf_images)} 处（可能是 Logo）")
-        risk = "high" if hf_company else "medium"
-        locs = list(hf_company) + [
-            {"where": "页眉 / 页脚", "snippet": f"含图片：{part}"} for part in hf_images
-        ]
-        items.append(
-            _item(
-                "header_footer_identity",
-                "页眉页脚公司名 / Logo",
-                risk,
-                count,
-                "页眉或页脚可能带出投标人身份：" + "，".join(bits),
-                suggestion="暗标专用模板请去掉页眉页脚的 Logo 与公司名，只保留项目名称",
-                locations=locs,
-            )
-        )
-    else:
-        items.append(
-            _item(
-                "header_footer_identity",
-                "页眉页脚公司名 / Logo",
-                "pass",
-                0,
-                "页眉页脚未发现公司名或图片",
-                suggestion="保持页眉页脚只含项目信息",
-            )
-        )
-
-    items.append(
-        _item(
+    items = [
+        _core_author_item(core),
+        _doc_company_item(app),
+        _company_name_item(names, body["company_hits"]),
+        _header_footer_item(header_footer["company_hits"], header_footer["images"]),
+        _suspicious_text_item(
             "hidden_text",
             "隐藏文字",
-            "high" if hidden else "pass",
-            len(hidden),
-            f"发现 {len(hidden)} 处隐藏文字（w:vanish），评委看不到但文件里仍在" if hidden else "未发现隐藏文字",
-            suggestion="取消隐藏并删除隐藏内容后再导出",
-            locations=hidden,
-        )
-    )
-    items.append(
-        _item(
+            hidden,
+            f"发现 {len(hidden)} 处隐藏文字（w:vanish），评委看不到但文件里仍在",
+            "未发现隐藏文字",
+            "取消隐藏并删除隐藏内容后再导出",
+        ),
+        _suspicious_text_item(
             "white_text",
             "白色字体",
-            "high" if white else "pass",
-            len(white),
-            f"发现 {len(white)} 处白色字体，可能被用来藏匿信息" if white else "未发现白色字体",
-            suggestion="检查白色字体的来源，确认无隐藏内容后改为正文颜色或删除",
-            locations=white,
-        )
-    )
-    if comments:
-        locs = [
-            {
-                "where": c.get("author") or "批注",
-                "snippet": (f"{c.get('date', '')} " + c.get("snippet", "")).strip(),
-            }
-            for c in comments
-        ]
-        items.append(
-            _item(
-                "comments",
-                "批注",
-                "medium",
-                len(comments),
-                f"文档里还留有 {len(comments)} 条批注",
-                suggestion="导出前在 Word 中删除全部批注",
-                locations=locs,
-            )
-        )
-    else:
-        items.append(
-            _item("comments", "批注", "pass", 0, "未发现批注", suggestion="保持无批注")
-        )
+            white,
+            f"发现 {len(white)} 处白色字体，可能被用来藏匿信息",
+            "未发现白色字体",
+            "检查白色字体的来源，确认无隐藏内容后改为正文颜色或删除",
+        ),
+        _comments_item(comments),
+        _revisions_item(revisions),
+        _duplicates_item(duplicates),
+    ]
 
-    if revisions:
-        locs = [
-            {"where": r["where"], "snippet": f"{r['kind']}：{r['snippet']}"} for r in revisions[:12]
-        ]
-        items.append(
-            _item(
-                "revisions",
-                "修订痕迹",
-                "medium",
-                len(revisions),
-                f"发现 {len(revisions)} 处修订 / 属性变更痕迹（插入、删除等）",
-                suggestion="在 Word「审阅 → 接受所有更改」并关闭修订后再导出",
-                locations=locs,
-            )
-        )
-    else:
-        items.append(
-            _item("revisions", "修订痕迹", "pass", 0, "未发现修订痕迹", suggestion="保持修订已接受")
-        )
-
-    if duplicates:
-        exact_n = sum(1 for g in duplicates if g["kind"] == "exact")
-        similar_n = len(duplicates) - exact_n
-        locs = [
-            {"where": g["locations"][0]["where"], "snippet": g["preview"]} for g in duplicates[:8]
-        ]
-        items.append(
-            _item(
-                "duplicates",
-                "文档内部重复段落",
-                "medium",
-                len(duplicates),
-                f"发现 {len(duplicates)} 组重复/高相似段落（完全重复 {exact_n} 组，高相似 {similar_n} 组）",
-                suggestion="逐组核对是否为复制粘贴冗余；保留一处或改写其中一处",
-                locations=locs,
-            )
-        )
-    else:
-        items.append(
-            _item(
-                "duplicates",
-                "文档内部重复段落",
-                "pass",
-                0,
-                "未发现重复或高相似段落",
-                suggestion="保持段落独立表述",
-            )
-        )
-
-    counts = {level: sum(1 for i in items if i["risk"] == level) for level in ("high", "medium", "low", "pass")}
+    counts = {
+        level: sum(1 for i in items if i["risk"] == level)
+        for level in ("high", "medium", "low", "pass")
+    }
     return {
         "items": items,
         "duplicates": duplicates,

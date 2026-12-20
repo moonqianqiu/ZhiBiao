@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { FillSuggestion } from "../api";
+import { slotKey } from "../format";
 import { IconAlert, IconEdit, IconStamp, IconText } from "./Icons";
 
 interface Props {
@@ -19,10 +20,6 @@ const CONF_LABEL: Record<string, string> = {
 };
 
 const CONF_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 };
-
-function keyOf(s: FillSuggestion) {
-  return `${s.section_id}:${s.block_index}:${s.row ?? "-"}:${s.col ?? "-"}:${s.pattern}:${s.occurrence}`;
-}
 
 function renderSnippet(s: FillSuggestion): ReactNode[] {
   const text = s.context || s.snippet;
@@ -83,7 +80,7 @@ export default function FillPreviewModal({
     if (!open) return;
     const next: Record<string, { checked: boolean; value: string }> = {};
     for (const s of suggestions) {
-      next[keyOf(s)] = { checked: s.confidence === "high", value: s.value };
+      next[slotKey(s)] = { checked: s.confidence === "high", value: s.value };
     }
     setDrafts(next);
   }, [open, suggestions]);
@@ -106,7 +103,7 @@ export default function FillPreviewModal({
     return { high, medium, low, manual: Math.max(total - suggestions.length, 0) };
   }, [suggestions, total]);
 
-  const selected = ordered.filter((s) => drafts[keyOf(s)]?.checked);
+  const selected = ordered.filter((s) => drafts[slotKey(s)]?.checked);
   const selectable = ordered.length;
   const signCount = selected.filter((s) => s.kind === "sign").length;
 
@@ -180,7 +177,7 @@ export default function FillPreviewModal({
               onClick={() =>
                 setDrafts((d) => {
                   const next = { ...d };
-                  for (const s of suggestions) next[keyOf(s)] = { ...next[keyOf(s)], checked: true };
+                  for (const s of suggestions) next[slotKey(s)] = { ...next[slotKey(s)], checked: true };
                   return next;
                 })
               }
@@ -193,7 +190,7 @@ export default function FillPreviewModal({
               onClick={() =>
                 setDrafts((d) => {
                   const next = { ...d };
-                  for (const s of suggestions) next[keyOf(s)] = { ...next[keyOf(s)], checked: false };
+                  for (const s of suggestions) next[slotKey(s)] = { ...next[slotKey(s)], checked: false };
                   return next;
                 })
               }
@@ -218,7 +215,7 @@ export default function FillPreviewModal({
             </div>
           ) : (
             ordered.map((s) => {
-              const key = keyOf(s);
+              const key = slotKey(s);
               const draft = drafts[key] ?? { checked: false, value: s.value };
               return (
                 <div key={key} className={`fp-row conf-${s.confidence}${draft.checked ? " checked" : ""}`}>
@@ -291,12 +288,12 @@ export default function FillPreviewModal({
             </button>
             <button
               className="primary"
-              disabled={busy || selected.length === 0 || selected.some((s) => !(drafts[keyOf(s)]?.value || "").trim())}
+              disabled={busy || selected.length === 0 || selected.some((s) => !(drafts[slotKey(s)]?.value || "").trim())}
               onClick={() =>
                 void onApply(
                   selected.map((s) => ({
                     suggestion: s,
-                    value: (drafts[keyOf(s)]?.value || "").trim(),
+                    value: (drafts[slotKey(s)]?.value || "").trim(),
                   })),
                 )
               }

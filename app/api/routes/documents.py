@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_tender_or_404
 from app.api.schemas import (
     ConsistencyOut,
     DocumentPageOut,
@@ -19,22 +20,12 @@ from app.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.models import DocumentPage, Page, Tender, TenderDocument
 from app.services import audit
-from app.services import auth as auth_service
 from app.services import clarify, documents, ocr
 
 router = APIRouter(prefix="/tenders", tags=["documents"])
 
 
-def _tender(session: Session, tender_id: UUID) -> Tender:
-    tender = session.get(Tender, tender_id)
-    if tender is None or tender.deleted_at is not None:
-        raise HTTPException(status_code=404, detail="招标文件不存在")
-    if not auth_service.can_access_tender(auth_service.current_actor(), tender):
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "forbidden", "message": "无权访问其他人的项目"},
-        )
-    return tender
+_tender = get_tender_or_404
 
 
 def _doc_out(

@@ -51,6 +51,3 @@ class ParsedTender(BaseModel):
     sections: list[ParsedSection] = Field(default_factory=list)
     toc_pages: list[int] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
-
-    def section_titles(self) -> list[str]:
-        return [s.title for s in self.sections]

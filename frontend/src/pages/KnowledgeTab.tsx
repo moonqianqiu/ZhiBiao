@@ -7,7 +7,7 @@ import {
   type OcrCapabilities,
 } from "../api";
 import { IconBook, IconDoc, IconSpark } from "../components/Icons";
-import { fmtTime } from "../format";
+import { fmtPages, fmtTime } from "../format";
 
 type DocTypeOption = { value: string; label: string };
 
@@ -21,10 +21,6 @@ function ocrPagesOf(doc: KnowledgeDoc): number[] {
   return Array.isArray(info?.pages) ? info!.pages.filter((n): n is number => typeof n === "number") : [];
 }
 
-function fmtPages(pages: number[], max = 8): string {
-  const shown = pages.slice(0, max).join("、");
-  return pages.length > max ? `第 ${shown} 等页` : `第 ${shown} 页`;
-}
 
 function expiryStatus(raw: string): { label: string; cls: string } {
   const text = (raw || "").trim();

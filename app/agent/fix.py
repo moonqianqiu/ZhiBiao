@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -14,15 +16,10 @@ from sqlalchemy.orm import Session
 from app.agent.context import fix_context_block
 from app.config import Settings
 from app.core.db import SessionLocal
-from app.core.models import (
-    AgentFinding,
-    AgentFixAttempt,
-    Section,
-)
+from app.core.models import AgentFinding, AgentFixAttempt, Section
 from app.generation.blocks import split_paragraphs
 from app.llm.client import LLMClient, LLMUnavailable
 from app.services import pipeline
-from pathlib import Path
 
 log = logging.getLogger("zhibiao.agent.fix")
 PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "fix.md"
@@ -138,6 +135,275 @@ def _prior_attempts (session: Session, finding_ids: list[UUID]) -> str:
     return "\n".join(lines)
 
 
+def _run_fix_llm(
+    cfg: Settings,
+    usage: Any,
+    llm: LLMClient | None,
+    *,
+    extract: dict[str, Any],
+    outline: dict[str, Any],
+    section_seq: int,
+    section_title: str,
+    current_body: str,
+    finding_payload: list[dict[str, Any]],
+    bidder_text: str,
+    decision_text: str,
+    prior: str,
+) -> dict[str, Any]:
+    client = llm or LLMClient(cfg, on_usage=usage)
+    client.stage = "workflow:fix"
+    system = PROMPT_PATH.read_text(encoding="utf-8")
+    ctx = fix_context_block(
+        extract=extract,
+        outline=outline,
+        seq=section_seq,
+        bidder_text=bidder_text,
+        decision_text=decision_text,
+    )
+    prior_block = f"【该问题历史失败尝试】\n{prior}\n\n" if prior else ""
+    user = (
+        f"{ctx}\n\n"
+        f"【当前章节】第 {section_seq} 章《{section_title}》\n"
+        f"【当前正文】\n{current_body}\n\n"
+        f"【待修复问题（最多处理这些）】\n"
+        f"{json.dumps(finding_payload, ensure_ascii=False, indent=2)}\n\n"
+        f"{prior_block}请输出严格 JSON 修复结果。"
+    )
+    try:
+        return client.call_json(system, user)
+    except LLMUnavailable as exc:
+        raise RuntimeError(f"修复模型调用失败：{exc}") from exc
+
+
+def _evaluate_rewrite(
+    candidate: str,
+    current_body: str,
+    evidence_text: str,
+    cfg: Settings,
+    target_words: int,
+) -> str | None:
+    if not candidate:
+        return "rewrite_section 缺少 new_body"
+    if len(candidate) > max(int(target_words * 3), int(len(current_body) * 1.8) + 400):
+        return "rewrite_section 篇幅超出限制"
+    if candidate == current_body:
+        return "正文没有变化"
+    hits = [w for w in (*cfg.gen_banned_words, *cfg.self_damage_patterns) if w in candidate]
+    if hits:
+        return "重写正文命中禁用词：" + "、".join(sorted(set(hits)))
+    for m in _NUMBER_RE.finditer(candidate):
+        token = m.group(0).strip()
+        if token and token not in evidence_text and token not in current_body:
+            return f"出现证据中没有的新数值：{token}"
+    return None
+
+
+def _apply_patch_batch(
+    patches: list[Any],
+    current_body: str,
+    evidence_text: str,
+    cfg: Settings,
+    target_words: int,
+) -> tuple[str | None, str, list[dict[str, str]]]:
+    if not patches:
+        return "patch 结果缺少 patches", current_body, []
+    if len(patches) > 3:
+        return "patch 数量超过 3 个", current_body, []
+    draft = current_body
+    applied: list[dict[str, str]] = []
+    for idx, patch in enumerate(patches, start=1):
+        if not isinstance(patch, dict):
+            return f"第 {idx} 个 patch 格式不正确", draft, applied
+        old_text = str(patch.get("old_text") or "")
+        new_text = str(patch.get("new_text") or "")
+        if not old_text:
+            return f"第 {idx} 个 patch 缺少 old_text", draft, applied
+        positions = _find_all(draft, old_text)
+        if len(positions) != 1:
+            return (
+                f"第 {idx} 个 patch 的 old_text 在当前正文中出现 {len(positions)} 次（需恰好 1 次）",
+                draft,
+                applied,
+            )
+        err = _validate_new_text(
+            new_text=new_text,
+            old_text=old_text,
+            evidence_text=evidence_text,
+            cfg=cfg,
+            target_words=target_words,
+        )
+        if err:
+            return f"第 {idx} 个 patch 未通过校验：{err}", draft, applied
+        draft = draft[: positions[0]] + new_text + draft[positions[0] + len(old_text) :]
+        applied.append({"old_text": old_text, "new_text": new_text})
+    if draft == current_body or not draft.strip():
+        return "补丁没有产生有效变更", draft, applied
+    if len(draft) > max(int(target_words * 3), int(len(current_body) * 1.8) + 400):
+        return "修复后正文长度超出限制", draft, applied
+    return None, draft, applied
+
+
+def _build_candidate(
+    action: str,
+    raw: dict[str, Any],
+    current_body: str,
+    evidence_text: str,
+    cfg: Settings,
+    target_words: int,
+) -> tuple[str | None, str, list[dict[str, str]]]:
+    if action == "rewrite_section":
+        candidate = str(raw.get("new_body") or "").strip()
+        rejection = _evaluate_rewrite(candidate, current_body, evidence_text, cfg, target_words)
+        if rejection is not None:
+            return rejection, current_body, []
+        return None, candidate, [{"old_text": current_body, "new_text": candidate}]
+    if action == "patch":
+        patches = raw.get("patches") if isinstance(raw.get("patches"), list) else []
+        rejection, draft, applied = _apply_patch_batch(
+            patches, current_body, evidence_text, cfg, target_words
+        )
+        if rejection is not None:
+            return rejection, current_body, []
+        return None, draft, applied
+    return f"不支持的 action：{action or '空'}", current_body, []
+
+
+def _record_rejected_findings(
+    finding_ids: list[UUID],
+    *,
+    task_id: UUID | None,
+    section_id: int,
+    before_version: int,
+    action: str,
+    diff: dict[str, Any],
+    used_refs: list[Any],
+    reason: str,
+    always_needs_user: bool,
+) -> None:
+    with SessionLocal() as session, session.begin():
+        for f in session.scalars(select(AgentFinding).where(AgentFinding.id.in_(finding_ids))):
+            f.attempts += 1
+            if always_needs_user or f.attempts >= f.max_attempts:
+                f.status = "needs_user"
+                f.requires_user_input = True
+            _record_attempt(
+                session,
+                finding=f,
+                task_id=task_id,
+                section_id=section_id,
+                before_version=before_version,
+                action=action,
+                diff=diff,
+                used_refs=used_refs,
+                status="rejected",
+                reason=reason,
+            )
+
+
+def _apply_fix(
+    *,
+    tender_id: UUID,
+    section_id: int,
+    section_seq: int,
+    finding_ids: list[UUID],
+    task_id: UUID | None,
+    before_version: int,
+    current_body: str,
+    new_body: str,
+    action: str,
+    summary: str,
+    applied_patches: list[dict[str, str]],
+    returned_ids: list[str],
+    used_refs: list[Any],
+    extract: dict[str, Any],
+    outline: dict[str, Any],
+    elapsed_ms: int,
+) -> dict[str, Any]:
+    new_blocks = split_paragraphs(new_body)
+    with SessionLocal() as session, session.begin():
+        row = session.get(Section, section_id)
+        if row is None or row.tender_id != tender_id:
+            raise RuntimeError("章节不存在")
+        if row.version != before_version:
+            # 这期间被人工改过：不覆盖，交由主控重新规划
+            for f in session.scalars(select(AgentFinding).where(AgentFinding.id.in_(finding_ids))):
+                _record_attempt(
+                    session,
+                    finding=f,
+                    task_id=task_id,
+                    section_id=section_id,
+                    before_version=before_version,
+                    action=action,
+                    diff={"summary": summary, "patches": applied_patches, "stale": True},
+                    used_refs=used_refs,
+                    status="failed",
+                    reason="章节版本已变化，放弃本次修复",
+                )
+            return {
+                "status": "stale",
+                "changed": False,
+                "reason": "章节版本已变化",
+                "elapsed_ms": elapsed_ms,
+            }
+
+        before_revision_id = pipeline._snapshot(session, row, "agent_fix")
+        row.blocks = new_blocks
+        row.body = new_body
+        row.word_count = len(new_body)
+        row.blocking_issues = []
+        row.version += 1
+        after_version = row.version
+        session.flush()
+
+        gen = pipeline._gen_from_session(session, tender_id)
+        pipeline._save(tender_id, "gen", gen)
+        pipeline._refresh_checks(
+            session,
+            tender_id,
+            extract,
+            outline,
+            gen,
+            content_changed=True,
+            mark_ai_review_stale=False,
+        )
+
+        for f in session.scalars(select(AgentFinding).where(AgentFinding.id.in_(finding_ids))):
+            f.attempts += 1
+            f.status = "fixed_candidate"
+            f.requires_user_input = False
+            f.resolved_by_task_id = task_id
+            _record_attempt(
+                session,
+                finding=f,
+                task_id=task_id,
+                section_id=section_id,
+                before_version=before_version,
+                after_version=after_version,
+                before_revision_id=before_revision_id,
+                action=action,
+                diff={
+                    "summary": summary,
+                    "patches": applied_patches,
+                    "before_excerpt": current_body[:300],
+                    "after_excerpt": new_body[:300],
+                    "finding_ids": returned_ids,
+                },
+                used_refs=used_refs,
+                status="applied",
+            )
+    return {
+        "status": "applied",
+        "changed": True,
+        "action": action,
+        "summary": summary or "已应用自动修复",
+        "before_version": before_version,
+        "after_version": after_version,
+        "section_seq": section_seq,
+        "patches": applied_patches,
+        "elapsed_ms": elapsed_ms,
+    }
+
+
 def fix_findings_group(
     *,
     tender_id: UUID,
@@ -188,29 +454,20 @@ def fix_findings_group(
             for f in findings
         ]
 
-    llm = llm or LLMClient(cfg, on_usage=usage)
-    llm.stage = "workflow:fix"
-    system = PROMPT_PATH.read_text(encoding="utf-8")
-    ctx = fix_context_block(
+    raw = _run_fix_llm(
+        cfg,
+        usage,
+        llm,
         extract=extract,
         outline=outline,
-        seq=section_seq,
+        section_seq=section_seq,
+        section_title=section_title,
+        current_body=current_body,
+        finding_payload=finding_payload,
         bidder_text=bidder_text,
         decision_text=decision_text,
+        prior=prior,
     )
-    user = (
-        f"{ctx}\n\n"
-        f"【当前章节】第 {section_seq} 章《{section_title}》\n"
-        f"【当前正文】\n{current_body}\n\n"
-        f"【待修复问题（最多处理这些）】\n"
-        f"{__import__('json').dumps(finding_payload, ensure_ascii=False, indent=2)}\n\n"
-        + (f"【该问题历史失败尝试】\n{prior}\n\n" if prior else "")
-        + "请输出严格 JSON 修复结果。"
-    )
-    try:
-        raw = llm.call_json(system, user)
-    except LLMUnavailable as exc:
-        raise RuntimeError(f"修复模型调用失败：{exc}") from exc
     elapsed_ms = int((time.perf_counter() - started) * 1000)
 
     finding_id_set = {str(f.id) for f in findings}
@@ -220,34 +477,20 @@ def fix_findings_group(
     action = str(raw.get("action") or "").strip()
     summary = str(raw.get("summary") or "").strip()[:400]
     used_refs = raw.get("used_evidence_refs") if isinstance(raw.get("used_evidence_refs"), list) else []
-    evidence_text = _evidence_text(current_body, extract, bidder_text, decision_text)
-    patches = raw.get("patches") if isinstance(raw.get("patches"), list) else []
-
-    rejection: str | None = None
-    new_body = current_body
-    applied_patches: list[dict[str, str]] = []
 
     if action == "cannot_fix":
-        with SessionLocal() as session, session.begin():
-            for f in session.scalars(
-                select(AgentFinding).where(AgentFinding.id.in_(finding_ids))
-            ):
-                f.attempts += 1
-                f.status = "needs_user"
-                f.requires_user_input = True
-                f.last_seen_iteration = f.last_seen_iteration
-                _record_attempt(
-                    session,
-                    finding=f,
-                    task_id=task_id,
-                    section_id=section_id,
-                    before_version=before_version,
-                    action="cannot_fix",
-                    diff={"summary": summary, "finding_ids": returned_ids},
-                    used_refs=used_refs,
-                    status="rejected",
-                    reason=summary or str(raw.get("reason_code") or "模型判断无法自动修复"),
-                )
+        reason = summary or str(raw.get("reason_code") or "模型判断无法自动修复")
+        _record_rejected_findings(
+            finding_ids,
+            task_id=task_id,
+            section_id=section_id,
+            before_version=before_version,
+            action="cannot_fix",
+            diff={"summary": summary, "finding_ids": returned_ids},
+            used_refs=used_refs,
+            reason=reason,
+            always_needs_user=True,
+        )
         return {
             "status": "cannot_fix",
             "changed": False,
@@ -256,90 +499,28 @@ def fix_findings_group(
             "elapsed_ms": elapsed_ms,
         }
 
-    if action == "rewrite_section":
-        candidate = str(raw.get("new_body") or "").strip()
-        if not candidate:
-            rejection = "rewrite_section 缺少 new_body"
-        elif len(candidate) > max(int(target_words * 3), int(len(current_body) * 1.8) + 400):
-            rejection = "rewrite_section 篇幅超出限制"
-        elif candidate == current_body:
-            rejection = "正文没有变化"
-        else:
-            hits = [w for w in (*cfg.gen_banned_words, *cfg.self_damage_patterns) if w in candidate]
-            if hits:
-                rejection = "重写正文命中禁用词：" + "、".join(sorted(set(hits)))
-            else:
-                for m in _NUMBER_RE.finditer(candidate):
-                    token = m.group(0).strip()
-                    if token and token not in evidence_text and token not in current_body:
-                        rejection = f"出现证据中没有的新数值：{token}"
-                        break
-        if rejection is None:
-            new_body = candidate
-            applied_patches = [{"old_text": current_body, "new_text": candidate}]
-    elif action == "patch":
-        if not patches:
-            rejection = "patch 结果缺少 patches"
-        elif len(patches) > 3:
-            rejection = "patch 数量超过 3 个"
-        else:
-            draft = current_body
-            for idx, patch in enumerate(patches, start=1):
-                if not isinstance(patch, dict):
-                    rejection = f"第 {idx} 个 patch 格式不正确"
-                    break
-                old_text = str(patch.get("old_text") or "")
-                new_text = str(patch.get("new_text") or "")
-                if not old_text:
-                    rejection = f"第 {idx} 个 patch 缺少 old_text"
-                    break
-                positions = _find_all(draft, old_text)
-                if len(positions) != 1:
-                    rejection = f"第 {idx} 个 patch 的 old_text 在当前正文中出现 {len(positions)} 次（需恰好 1 次）"
-                    break
-                err = _validate_new_text(
-                    new_text=new_text,
-                    old_text=old_text,
-                    evidence_text=evidence_text,
-                    cfg=cfg,
-                    target_words=target_words,
-                )
-                if err:
-                    rejection = f"第 {idx} 个 patch 未通过校验：{err}"
-                    break
-                draft = draft[: positions[0]] + new_text + draft[positions[0] + len(old_text):]
-                applied_patches.append({"old_text": old_text, "new_text": new_text})
-            if rejection is None:
-                if draft == current_body or not draft.strip():
-                    rejection = "补丁没有产生有效变更"
-                elif len(draft) > max(int(target_words * 3), int(len(current_body) * 1.8) + 400):
-                    rejection = "修复后正文长度超出限制"
-                else:
-                    new_body = draft
-    else:
-        rejection = f"不支持的 action：{action or '空'}"
-
+    evidence_text = _evidence_text(current_body, extract, bidder_text, decision_text)
+    rejection, new_body, applied_patches = _build_candidate(
+        action, raw, current_body, evidence_text, cfg, target_words
+    )
     if rejection is not None:
-        with SessionLocal() as session, session.begin():
-            for f in session.scalars(
-                select(AgentFinding).where(AgentFinding.id.in_(finding_ids))
-            ):
-                f.attempts += 1
-                if f.attempts >= f.max_attempts:
-                    f.status = "needs_user"
-                    f.requires_user_input = True
-                _record_attempt(
-                    session,
-                    finding=f,
-                    task_id=task_id,
-                    section_id=section_id,
-                    before_version=before_version,
-                    action=action or "invalid",
-                    diff={"summary": summary, "patches": patches, "rejection": rejection, "finding_ids": returned_ids},
-                    used_refs=used_refs,
-                    status="rejected",
-                    reason=rejection,
-                )
+        raw_patches = raw.get("patches") if isinstance(raw.get("patches"), list) else []
+        _record_rejected_findings(
+            finding_ids,
+            task_id=task_id,
+            section_id=section_id,
+            before_version=before_version,
+            action=action or "invalid",
+            diff={
+                "summary": summary,
+                "patches": raw_patches,
+                "rejection": rejection,
+                "finding_ids": returned_ids,
+            },
+            used_refs=used_refs,
+            reason=rejection,
+            always_needs_user=False,
+        )
         return {
             "status": "rejected",
             "changed": False,
@@ -348,88 +529,24 @@ def fix_findings_group(
             "elapsed_ms": elapsed_ms,
         }
 
-    new_blocks = split_paragraphs(new_body)
-    with SessionLocal() as session, session.begin():
-        row = session.get(Section, section_id)
-        if row is None or row.tender_id != tender_id:
-            raise RuntimeError("章节不存在")
-        if row.version != before_version:
-            # 这期间被人工改过：不覆盖，交由主控重新规划
-            for f in session.scalars(
-                select(AgentFinding).where(AgentFinding.id.in_(finding_ids))
-            ):
-                _record_attempt(
-                    session,
-                    finding=f,
-                    task_id=task_id,
-                    section_id=section_id,
-                    before_version=before_version,
-                    action=action,
-                    diff={"summary": summary, "patches": applied_patches, "stale": True},
-                    used_refs=used_refs,
-                    status="failed",
-                    reason="章节版本已变化，放弃本次修复",
-                )
-            return {"status": "stale", "changed": False, "reason": "章节版本已变化", "elapsed_ms": elapsed_ms}
-
-        before_revision_id = pipeline._snapshot(session, row, "agent_fix")
-        row.blocks = new_blocks
-        row.body = new_body
-        row.word_count = len(new_body)
-        row.blocking_issues = []
-        row.version += 1
-        after_version = row.version
-        session.flush()
-
-        gen = pipeline._gen_from_session(session, tender_id)
-        pipeline._save(tender_id, "gen", gen)
-        pipeline._refresh_checks(
-            session,
-            tender_id,
-            extract,
-            outline,
-            gen,
-            content_changed=True,
-            mark_ai_review_stale=False,
-        )
-
-        for f in session.scalars(
-            select(AgentFinding).where(AgentFinding.id.in_(finding_ids))
-        ):
-            f.attempts += 1
-            f.status = "fixed_candidate"
-            f.requires_user_input = False
-            f.resolved_by_task_id = task_id
-            _record_attempt(
-                session,
-                finding=f,
-                task_id=task_id,
-                section_id=section_id,
-                before_version=before_version,
-                after_version=after_version,
-                before_revision_id=before_revision_id,
-                action=action,
-                diff={
-                    "summary": summary,
-                    "patches": applied_patches,
-                    "before_excerpt": current_body[:300],
-                    "after_excerpt": new_body[:300],
-                    "finding_ids": returned_ids,
-                },
-                used_refs=used_refs,
-                status="applied",
-            )
-    return {
-        "status": "applied",
-        "changed": True,
-        "action": action,
-        "summary": summary or "已应用自动修复",
-        "before_version": before_version,
-        "after_version": after_version,
-        "section_seq": section_seq,
-        "patches": applied_patches,
-        "elapsed_ms": elapsed_ms,
-    }
+    return _apply_fix(
+        tender_id=tender_id,
+        section_id=section_id,
+        section_seq=section_seq,
+        finding_ids=finding_ids,
+        task_id=task_id,
+        before_version=before_version,
+        current_body=current_body,
+        new_body=new_body,
+        action=action,
+        summary=summary,
+        applied_patches=applied_patches,
+        returned_ids=returned_ids,
+        used_refs=used_refs,
+        extract=extract,
+        outline=outline,
+        elapsed_ms=elapsed_ms,
+    )
 
 
 def rollback_attempt(tender_id: UUID, attempt_id: UUID) -> dict[str, Any]:

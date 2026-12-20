@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, type Placeholder } from "../api";
+import { slotKey } from "../format";
 import { IconCalendar, IconCheck, IconEdit, IconStamp, IconText } from "./Icons";
 
 interface Props {
@@ -21,10 +22,6 @@ const KIND_META: Record<string, { label: string; icon: ReactNode; cls: string }>
 
 function kindOf(t: Placeholder) {
   return KIND_META[t.kind] ? t.kind : "text";
-}
-
-function keyOf(t: Placeholder) {
-  return `${t.section_id}:${t.block_index}:${t.row ?? "-"}:${t.col ?? "-"}:${t.pattern}:${t.occurrence}`;
 }
 
 function todayISO() {
@@ -113,8 +110,8 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
       setSelectedKey(null);
       return;
     }
-    const keys = new Set(todos.map(keyOf));
-    if (selectedKey && keys.has(selectedKey) && filtered.some((t) => keyOf(t) === selectedKey)) {
+    const keys = new Set(todos.map(slotKey));
+    if (selectedKey && keys.has(selectedKey) && filtered.some((t) => slotKey(t) === selectedKey)) {
       return;
     }
     if (pendingNext.current && keys.has(pendingNext.current)) {
@@ -124,12 +121,12 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
       return;
     }
     const first = filtered[0] ?? todos[0];
-    if (first) setSelectedKey(keyOf(first));
+    if (first) setSelectedKey(slotKey(first));
   }, [todos, filtered, selectedKey]);
 
   const selected =
-    todos.find((t) => keyOf(t) === selectedKey) ?? filtered[0] ?? todos[0] ?? null;
-  const selectedId = selected ? keyOf(selected) : "";
+    todos.find((t) => slotKey(t) === selectedKey) ?? filtered[0] ?? todos[0] ?? null;
+  const selectedId = selected ? slotKey(selected) : "";
 
   useEffect(() => {
     setDraft("");
@@ -159,9 +156,9 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
         occurrence: t.occurrence,
         offset: t.offset,
       });
-      const index = todos.findIndex((x) => keyOf(x) === keyOf(t));
+      const index = todos.findIndex((x) => slotKey(x) === slotKey(t));
       const next = todos[index + 1] ?? todos[index - 1] ?? null;
-      pendingNext.current = next && keyOf(next) !== keyOf(t) ? keyOf(next) : null;
+      pendingNext.current = next && slotKey(next) !== slotKey(t) ? slotKey(next) : null;
       await onRefresh();
       setDraft("");
       setDateValue(todayISO());
@@ -272,13 +269,13 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
                   <em>{g.items.length}</em>
                 </div>
                 {g.items.map((t) => {
-                  const active = selected && keyOf(t) === keyOf(selected);
+                  const active = selected && slotKey(t) === slotKey(selected);
                   const m = KIND_META[kindOf(t)];
                   return (
                     <button
-                      key={keyOf(t)}
+                      key={slotKey(t)}
                       className={`ph-item${active ? " active" : ""}`}
-                      onClick={() => setSelectedKey(keyOf(t))}
+                      onClick={() => setSelectedKey(slotKey(t))}
                     >
                       <span className={`ph-kind ${m.cls}`}>
                         {m.icon}

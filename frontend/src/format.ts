@@ -40,9 +40,26 @@ export function fmtTime(iso: string | null): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+export function fmtPages(pages: number[], max = 8): string {
+  const shown = pages.slice(0, max).join("、");
+  return pages.length > max ? `第 ${shown} 等页` : `第 ${shown} 页`;
+}
+
 export function fmtBytes(n: number): string {
   if (!n) return "0 B";
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** 占位符 / 回填建议在前端的稳定定位键。 */
+export function slotKey(slot: {
+  section_id: number;
+  block_index: number;
+  row: number | null;
+  col: number | null;
+  pattern: string;
+  occurrence: number;
+}): string {
+  return `${slot.section_id}:${slot.block_index}:${slot.row ?? "-"}:${slot.col ?? "-"}:${slot.pattern}:${slot.occurrence}`;
 }

@@ -153,16 +153,16 @@ def _risk(
     }
 
 
-def build(session, tender_id: UUID) -> dict[str, Any]:
+def _load_context(session, tender_id: UUID):
     from app.core.models import Issue, RejectItem, Section, Tender, TenderDocument, TenderFact
 
     tender = session.get(Tender, tender_id)
     if tender is None or tender.deleted_at is not None:
         raise RuntimeError("招标文件不存在")
-    fact_rows = session.scalars(
-        select(TenderFact).where(TenderFact.tender_id == tender_id)
-    ).all()
-    facts_by_key = {f.fact_key: f for f in fact_rows}
+    facts_by_key = {
+        f.fact_key: f
+        for f in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id)).all()
+    }
     issues = session.scalars(
         select(Issue).where(Issue.tender_id == tender_id).order_by(Issue.rule_id, Issue.id)
     ).all()
@@ -180,13 +180,16 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
             )
         ).all()
     )
+    return tender, facts_by_key, issues, rejects, sections, attachment_count
 
-    project_facts = []
+
+def _project_facts(facts_by_key) -> list[dict[str, Any]]:
+    rows = []
     for key, label in FACT_LABELS:
         row = facts_by_key.get(key)
         if row is None:
             continue
-        project_facts.append(
+        rows.append(
             {
                 "key": key,
                 "label": label,
@@ -196,9 +199,10 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
                 "source_quote": row.source_quote or "",
             }
         )
-    deadline_text = _fact_value(facts_by_key["deadline"]) if "deadline" in facts_by_key else ""
-    countdown_info = countdown(deadline_text)
+    return rows
 
+
+def _check_summary(issues, tender) -> tuple[dict[str, int], int, bool, str]:
     pass_n = sum(1 for i in issues if i.state == "pass")
     must_n = sum(1 for i in issues if i.state == "must_fix")
     unv_n = sum(1 for i in issues if i.state == "unverifiable")
@@ -206,7 +210,6 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         1 for i in issues if i.state == "must_fix" and (i.severity or "major") == "blocker"
     )
     can_export = bool((tender.meta or {}).get("can_export")) and blockers == 0
-
     if blockers:
         verdict = f"暂不可提交：存在 {blockers} 条 blocker 级问题，必须先修复。"
     elif must_n:
@@ -215,15 +218,23 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         verdict = f"没有必须修，有 {unv_n} 条无法核验，建议补齐数据后复核。"
     else:
         verdict = "检查全部通过，可以提交。"
+    three_state = {
+        "total": len(issues),
+        "pass": pass_n,
+        "must_fix": must_n,
+        "unverifiable": unv_n,
+    }
+    return three_state, blockers, can_export, verdict
 
-    risks: list[dict[str, Any]] = []
+
+def _check_risks(issues) -> list[dict[str, Any]]:
+    risks = []
     for row in issues:
         if row.state == "must_fix":
-            level = "high"
             kind = "阻断项" if (row.severity or "major") == "blocker" else "必须修"
             risks.append(
                 _risk(
-                    level,
+                    "high",
                     "check",
                     kind,
                     f"{row.rule_id} {_rule_title(row.rule_id)}",
@@ -246,8 +257,12 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
                     hint=row.suggestion or "",
                 )
             )
+    return risks
 
+
+def _load_selfcheck(session, tender_id: UUID):
     self_result = selfcheck.build(session, tender_id)
+    risks = []
     for finding in self_result.findings:
         detail = "；".join(
             f"p{item.page} {item.value}" for item in finding.items[:4] if item.value
@@ -263,12 +278,16 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
                 hint=finding.note,
             )
         )
+    return self_result, risks
 
+
+def _load_consistency(session, tender_id: UUID):
     try:
         consistency = clarify.build_consistency(session, tender_id)
     except Exception as exc:  # noqa: BLE001 - 汇总页不因附件对账失败整体报错
         consistency = {"summary": {}, "items": [], "error": f"{type(exc).__name__}: {exc}"}
     conflict_items = [i for i in consistency.get("items", []) if i.get("state") == "conflict"]
+    risks = []
     for item in conflict_items:
         source_name = item.get("document_name") or "澄清/答疑"
         risks.append(
@@ -282,7 +301,10 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
                 hint=item.get("message") or "",
             )
         )
+    return consistency, conflict_items, risks
 
+
+def _load_anonymity(session, tender_id: UUID):
     try:
         anon = anonymity.scan_tender(session, tender_id)
     except Exception as exc:  # noqa: BLE001 - 汇总页不因扫描失败整体报错
@@ -292,6 +314,7 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
             "stats": {"high": 0, "medium": 0, "low": 0, "pass": 0, "duplicate_groups": 0},
             "error": f"{type(exc).__name__}: {exc}",
         }
+    risks = []
     for item in anon.get("items", []):
         if item.get("risk") not in {"high", "medium"}:
             continue
@@ -308,7 +331,10 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
                 hint="；".join(x for x in (item.get("suggestion") or "", snippet) if x),
             )
         )
+    return anon, risks
 
+
+def _load_matrix(session, tender_id: UUID):
     try:
         matrix_payload = matrix.build(session, tender_id)
     except Exception as exc:  # noqa: BLE001
@@ -317,6 +343,7 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
             "stats": {"total": 0, "error": f"{type(exc).__name__}: {exc}"},
             "status_labels": {},
         }
+    risks = []
     for item in matrix_payload.get("items", []):
         if item.get("status") != "partial":
             continue
@@ -332,7 +359,10 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
                 hint="到「读标台账 → 响应矩阵」查看对应章节",
             )
         )
+    return matrix_payload, risks
 
+
+def _sort_risks(risks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     risks.sort(
         key=lambda r: (
             _LEVEL_ORDER.get(r["level"], 9),
@@ -340,12 +370,11 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
             r.get("title") or "",
         )
     )
-    risks = risks[:16]
-    risk_counts = {
-        level: sum(1 for r in risks if r["level"] == level) for level in ("high", "medium", "low")
-    }
+    return risks[:16]
 
-    redlines = [
+
+def _redlines(rejects) -> list[dict[str, Any]]:
+    rows = [
         {
             "id": r.id,
             "clause": r.clause,
@@ -356,10 +385,12 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         }
         for r in rejects
     ]
-    redlines.sort(key=lambda r: (0 if r["stage"] == "opening" else 1, r["id"]))
+    rows.sort(key=lambda r: (0 if r["stage"] == "opening" else 1, r["id"]))
+    return rows
 
-    mstats = matrix_payload.get("stats") or {}
-    unresolved = [
+
+def _unresolved_items(matrix_payload: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
         {
             "seq": i.get("seq"),
             "factor": i.get("factor"),
@@ -377,15 +408,20 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         if i.get("status") in {"must_fix", "unverifiable", "partial"}
     ]
 
-    strategy_counts = {"llm": 0, "template": 0, "quoted": 0, "placeholder": 0, "heading": 0, "other": 0}
+
+def _strategy_counts(sections) -> dict[str, int]:
+    counts = {"llm": 0, "template": 0, "quoted": 0, "placeholder": 0, "heading": 0, "other": 0}
     for sec in sections:
-        key = sec.strategy if sec.strategy in strategy_counts else "other"
-        strategy_counts[key] += 1
-    meta = tender.meta or {}
+        key = sec.strategy if sec.strategy in counts else "other"
+        counts[key] += 1
+    return counts
+
+
+def _review_summary(meta: dict[str, Any]) -> dict[str, Any]:
     review = meta.get("ai_review") if isinstance(meta.get("ai_review"), dict) else None
     review_stats = review.get("stats") if review and isinstance(review.get("stats"), dict) else {}
     review_findings = review.get("findings") if review and isinstance(review.get("findings"), list) else []
-    review_summary = {
+    return {
         "present": review is not None,
         "stale": bool(review.get("stale")) if review else False,
         "stale_reason": review.get("stale_reason") if review else None,
@@ -396,6 +432,45 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         "medium": int(review_stats.get("medium", 0)) if review else 0,
         "low": int(review_stats.get("low", 0)) if review else 0,
     }
+
+
+def _conflict_items(conflict_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "label": i.get("label") or i.get("fact_key") or "",
+            "main_value": i.get("main_value") or "",
+            "doc_value": i.get("doc_value") or "",
+            "document_name": i.get("document_name") or "",
+            "page": i.get("page"),
+            "main_page": i.get("main_page"),
+            "message": i.get("message") or "",
+        }
+        for i in conflict_items[:8]
+    ]
+
+
+def build(session, tender_id: UUID) -> dict[str, Any]:
+    tender, facts_by_key, issues, rejects, sections, attachment_count = _load_context(
+        session, tender_id
+    )
+    project_facts = _project_facts(facts_by_key)
+    deadline_text = _fact_value(facts_by_key["deadline"]) if "deadline" in facts_by_key else ""
+    countdown_info = countdown(deadline_text)
+    three_state, blockers, can_export, verdict = _check_summary(issues, tender)
+
+    self_result, self_risks = _load_selfcheck(session, tender_id)
+    consistency, conflict_items, clarify_risks = _load_consistency(session, tender_id)
+    anon, anon_risks = _load_anonymity(session, tender_id)
+    matrix_payload, matrix_risks = _load_matrix(session, tender_id)
+    risks = _sort_risks(
+        _check_risks(issues) + self_risks + clarify_risks + anon_risks + matrix_risks
+    )
+    risk_counts = {
+        level: sum(1 for r in risks if r["level"] == level) for level in ("high", "medium", "low")
+    }
+    redlines = _redlines(rejects)
+    mstats = matrix_payload.get("stats") or {}
+    strategy_counts = _strategy_counts(sections)
     clarify_summary = consistency.get("summary") or {}
 
     return {
@@ -408,12 +483,7 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         "generated_at": datetime.now(TZ).strftime("%Y-%m-%d %H:%M"),
         "verdict": verdict,
         "export": {"can_export": can_export, "blockers": blockers},
-        "three_state": {
-            "total": len(issues),
-            "pass": pass_n,
-            "must_fix": must_n,
-            "unverifiable": unv_n,
-        },
+        "three_state": three_state,
         "countdown": countdown_info,
         "facts": project_facts,
         "redlines": {
@@ -424,7 +494,7 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         },
         "score_matrix": {
             "stats": mstats,
-            "unresolved": unresolved[:10],
+            "unresolved": _unresolved_items(matrix_payload)[:10],
             "resolved_rate": mstats.get("coverage_rate", 0.0),
         },
         "selfcheck": {
@@ -458,25 +528,14 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
             "placeholder_sections": strategy_counts["placeholder"],
             "cited_sections": sum(1 for sec in sections if sec.citations),
             "citations": sum(len(sec.citations or []) for sec in sections),
-            "review": review_summary,
+            "review": _review_summary(tender.meta or {}),
         },
         "clarifications": {
             "attachments": attachment_count,
             "conflicts": int(clarify_summary.get("conflict", 0)),
             "consistent": int(clarify_summary.get("consistent", 0)),
             "unverifiable": int(clarify_summary.get("unverifiable", 0)),
-            "items": [
-                {
-                    "label": i.get("label") or i.get("fact_key") or "",
-                    "main_value": i.get("main_value") or "",
-                    "doc_value": i.get("doc_value") or "",
-                    "document_name": i.get("document_name") or "",
-                    "page": i.get("page"),
-                    "main_page": i.get("main_page"),
-                    "message": i.get("message") or "",
-                }
-                for i in conflict_items[:8]
-            ],
+            "items": _conflict_items(conflict_items),
             "error": consistency.get("error"),
         },
     }

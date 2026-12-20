@@ -46,14 +46,6 @@ def chapter_lister(titles: list[str], limit: int = 4) -> str:
     return head + (f" 等 {len(titles)} 章" if len(titles) > limit else "")
 
 
-def iter_sentences(body: str) -> list[tuple[int, int, str]]:
-    """粗粒度切句，正则扫描时给证据用。"""
-    out: list[tuple[int, int, str]] = []
-    for m in re.finditer(r"[^。！？\n]{4,}[。！？]?", body):
-        out.append((m.start(), m.end(), m.group(0)))
-    return out
-
-
 def labeled_values(text: str, labels: list[str] | tuple[str, ...], max_len: int = 80) -> list[str]:
     """抓“项目名称：XXX”“投标人名称：XXX”这类字段值，按行截断。"""
     if not labels:

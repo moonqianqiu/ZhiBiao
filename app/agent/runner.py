@@ -648,10 +648,8 @@ class WorkflowRunner:
         ]
         simple_sections = [sec for sec in to_generate if (sec.get("strategy") or "llm") != "llm"]
 
-        def _generate_one(sec: dict[str, Any]) -> Any:
+        def _write(sec: dict[str, Any], *, llm: LLMClient | None, force_degraded: bool = False) -> Any:
             seq = int(sec["seq"])
-            llm = LLMClient(self.cfg, on_usage=usage)
-            llm.stage = "workflow:write"
             material_block, citations = materials.get(seq, ("", []))
             return write.write_section(
                 sec,
@@ -666,7 +664,19 @@ class WorkflowRunner:
                 material_block=material_block,
                 citations=citations,
                 neighbor_text=context.neighbor_block(neighbor_rows, seq),
+                force_degraded=force_degraded,
             )
+
+        def _generate_one(sec: dict[str, Any]) -> Any:
+            llm = LLMClient(self.cfg, on_usage=usage)
+            llm.stage = "workflow:write"
+            return _write(sec, llm=llm)
+
+        def _block_dicts(d: Any) -> list[Any]:
+            return [
+                b.model_dump(mode="json") if hasattr(b, "model_dump") else b
+                for b in d.blocks
+            ]
 
         if llm_sections:
             workers = max(1, min(int(self.cfg.agent_write_concurrency), len(llm_sections)))
@@ -697,32 +707,17 @@ class WorkflowRunner:
             seq = int(sec["seq"])
             if seq in drafts:
                 continue
-            llm = LLMClient(self.cfg) if (sec.get("strategy") or "llm") == "llm" else None
-            material_block, citations = materials.get(seq, ("", []))
+            is_llm = (sec.get("strategy") or "llm") == "llm"
+            llm = LLMClient(self.cfg) if is_llm else None
             try:
-                draft = write.write_section(
-                    sec,
-                    extract=extract,
-                    outline=outline,
-                    parse=parse,
-                    llm=llm if (sec.get("strategy") or "llm") == "llm" else None,
-                    cfg=self.cfg,
-                    neighbor_rows=neighbor_rows,
-                    bidder_text=bidder_text,
-                    decision_text=decision_text,
-                    material_block=material_block,
-                    citations=citations,
-                    neighbor_text=context.neighbor_block(neighbor_rows, seq),
-                    force_degraded=True,
-                )
+                draft = _write(sec, llm=llm, force_degraded=True)
                 if errors.get(seq):
                     draft.warnings = [*draft.warnings, f"模型写作失败，已生成结构草稿：{errors[seq][:120]}"]
                 drafts[seq] = draft
             except Exception as exc:  # noqa: BLE001
                 log.warning("section %s degraded fallback failed: %s", seq, exc)
                 # 最后兜底：最小占位草稿
-                draft = write.make_degraded_draft(sec, f"写作失败：{errors.get(seq) or exc}")
-                drafts[seq] = draft
+                drafts[seq] = write.make_degraded_draft(sec, f"写作失败：{errors.get(seq) or exc}")
 
         # 落库
         preserved_blocks: dict[int, Any] = {}
@@ -751,7 +746,7 @@ class WorkflowRunner:
                             "body": d.body,
                             "word_count": d.word_count,
                             "blocking_issues": list(d.warnings),
-                            "blocks": [b.model_dump(mode="json") if hasattr(b, "model_dump") else b for b in d.blocks],
+                            "blocks": _block_dicts(d),
                             "citations": d.citations or citations,
                         }
                     )
@@ -778,7 +773,7 @@ class WorkflowRunner:
                             strategy=d.strategy,
                             target_words=int(meta.get("target_words") or 600),
                             body=d.body,
-                            blocks=[b.model_dump(mode="json") if hasattr(b, "model_dump") else b for b in d.blocks],
+                            blocks=_block_dicts(d),
                             word_count=d.word_count,
                             version=1,
                             citations=d.citations or materials.get(seq, ("", []))[1],
@@ -789,7 +784,7 @@ class WorkflowRunner:
                     else:
                         pipeline._snapshot(session, row, "agent_write")
                         row.body = d.body
-                        row.blocks = [b.model_dump(mode="json") if hasattr(b, "model_dump") else b for b in d.blocks]
+                        row.blocks = _block_dicts(d)
                         row.word_count = d.word_count
                         row.title = sec.get("title") or row.title
                         row.citations = d.citations or materials.get(seq, ("", []))[1]
@@ -806,37 +801,38 @@ class WorkflowRunner:
             for sec in sections:
                 seq = int(sec["seq"])
                 row = rows_by_seq.get(seq)
-                if row is not None and seq in task_ids:
-                    task = session.get(store.WorkflowTask, task_ids[seq])
-                    if task is not None and task.status != "done":
-                        d = drafts[seq]
-                        summary = f"第 {seq} 章写作完成（{d.word_count} 字）"
-                        if d.warnings:
-                            summary += f"；注意：{d.warnings[0][:80]}"
-                        store.finish_task(
-                            session,
-                            task,
-                            status="done",
-                            summary=summary,
-                            result={
-                                "word_count": d.word_count,
-                                "status": d.status,
-                                "warnings": list(d.warnings),
-                                "citations": len(d.citations or materials.get(seq, ("", []))[1]),
-                            },
-                        )
-                        store.add_event(
-                            session,
-                            run.id,
-                            "section_written",
-                            f"第 {seq} 章《{row.title}》完成：{d.word_count} 字（{outline_strategy_label(row.strategy)}）",
-                            {"seq": seq, "word_count": d.word_count, "status": d.status, "warnings": list(d.warnings)},
-                            level="warn" if d.warnings else "info",
-                        )
-                if row is not None and seq in task_ids:
-                    task = session.get(store.WorkflowTask, task_ids[seq])
-                    if task is not None and task.section_id is None:
-                        task.section_id = row.id
+                if row is None or seq not in task_ids:
+                    continue
+                task = session.get(store.WorkflowTask, task_ids[seq])
+                if task is None:
+                    continue
+                if task.status != "done":
+                    d = drafts[seq]
+                    summary = f"第 {seq} 章写作完成（{d.word_count} 字）"
+                    if d.warnings:
+                        summary += f"；注意：{d.warnings[0][:80]}"
+                    store.finish_task(
+                        session,
+                        task,
+                        status="done",
+                        summary=summary,
+                        result={
+                            "word_count": d.word_count,
+                            "status": d.status,
+                            "warnings": list(d.warnings),
+                            "citations": len(d.citations or materials.get(seq, ("", []))[1]),
+                        },
+                    )
+                    store.add_event(
+                        session,
+                        run.id,
+                        "section_written",
+                        f"第 {seq} 章《{row.title}》完成：{d.word_count} 字（{outline_strategy_label(row.strategy)}）",
+                        {"seq": seq, "word_count": d.word_count, "status": d.status, "warnings": list(d.warnings)},
+                        level="warn" if d.warnings else "info",
+                    )
+                if task.section_id is None:
+                    task.section_id = row.id
 
             tender = session.get(Tender, tender_id)
             if tender is not None:

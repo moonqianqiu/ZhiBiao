@@ -482,16 +482,6 @@ class RunsOut(BaseModel):
     items: list[RunOut]
 
 
-class RegenerateOut(BaseModel):
-    id: int
-    seq: int
-    title: str
-    strategy: str
-    word_count: int
-    status: str
-    warnings: list[str]
-
-
 class BidDocOut(BaseModel):
     """既有标书体检结果。issues 直接透传规则的 RuleResult。"""
 

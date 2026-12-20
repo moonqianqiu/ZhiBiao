@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent import context, fix, review, store
+from app.api.deps import get_tender_or_404
 from app.api.schemas import JobOut
 from app.config import get_settings
 from app.core.db import get_session
@@ -47,13 +48,7 @@ class AcceptIn(BaseModel):
     reason: str = ""
 
 
-def _tender_or_404(session: Session, tender_id: UUID) -> Tender:
-    tender = session.get(Tender, tender_id)
-    if tender is None or tender.deleted_at is not None:
-        raise HTTPException(status_code=404, detail="招标文件不存在")
-    if not auth_service.can_access_tender(auth_service.current_actor(), tender):
-        raise HTTPException(status_code=403, detail={"code": "forbidden", "message": "无权访问其他人的项目"})
-    return tender
+_tender_or_404 = get_tender_or_404
 
 
 def _run_or_404(session: Session, run_id: UUID) -> tuple[WorkflowRun, Tender]:

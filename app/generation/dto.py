@@ -35,6 +35,3 @@ class SectionDraft(BaseModel):
 class GenerateResult(BaseModel):
     sections: list[SectionDraft] = Field(default_factory=list)
     stats: dict[str, float | int] = Field(default_factory=dict)
-
-    def has_failed(self) -> bool:
-        return any(s.status == "failed" for s in self.sections)

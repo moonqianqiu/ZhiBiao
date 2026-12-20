@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import hashlib
 import shutil
-from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -55,13 +54,6 @@ class DocumentOcrUnavailable(DocumentError):
 
 class DocumentOcrFailed(DocumentError):
     """OCR 调用完成，但没有识别出可用文字。"""
-
-
-@dataclass
-class ParsedDocument:
-    page_count: int
-    text_chars: int
-    warnings: list[str]
 
 
 def doc_type_label(doc_type: str) -> str:

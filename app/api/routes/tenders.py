@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_any_tender_or_404, get_tender_or_404
 from app.api.schemas import (
     FactOut,
     FillIn,
@@ -135,29 +136,8 @@ def _tender_out(session: Session, tender: Tender) -> TenderOut:
     )
 
 
-def _get_tender(session: Session, tender_id: UUID) -> Tender:
-    tender = session.get(Tender, tender_id)
-    if tender is None or tender.deleted_at is not None:
-        raise HTTPException(status_code=404, detail="招标文件不存在")
-    if not auth_service.can_access_tender(auth_service.current_actor(), tender):
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "forbidden", "message": "无权访问其他人的项目"},
-        )
-    return tender
-
-
-def _get_any_tender(session: Session, tender_id: UUID) -> Tender:
-    """含回收站里的项目：恢复、彻底删除、清理这三个动作要用。"""
-    tender = session.get(Tender, tender_id)
-    if tender is None:
-        raise HTTPException(status_code=404, detail="招标文件不存在")
-    if not auth_service.can_access_tender(auth_service.current_actor(), tender):
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "forbidden", "message": "无权访问其他人的项目"},
-        )
-    return tender
+_get_tender = get_tender_or_404
+_get_any_tender = get_any_tender_or_404
 
 
 @router.post("", response_model=UploadOut)

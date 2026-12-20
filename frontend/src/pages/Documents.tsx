@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, type ConsistencyReport, type DocumentPageText, type OcrCapabilities, type TenderDocument } from "../api";
-import { fmtBytes, fmtTime } from "../format";
-
-function fmtPages(pages: number[], max = 8): string {
-  const shown = pages.slice(0, max).join("、");
-  return pages.length > max ? `第 ${shown} 等页` : `第 ${shown} 页`;
-}
+import { fmtBytes, fmtPages, fmtTime } from "../format";
 
 const DOC_TYPES = [
   { value: "clarification", label: "澄清 / 更正" },
