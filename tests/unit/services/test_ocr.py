@@ -327,6 +327,50 @@ def test_pipeline_run_ocr_truncates_and_triggers_full_rerun(tmp_path, monkeypatc
         ocr.clear_cache(ocr.tender_cache_path(tender_id, cfg))
 
 
+def test_pipeline_run_ocr_uses_stored_pages_when_pdf_has_header_only_scan(tmp_path, monkeypatch) -> None:
+    """扫描页在原始 PDF 文本层里只剩页眉页脚（「公开公平公正诚信」+页码，8 个汉字），
+    入库文本去掉页眉页脚后为空。OCR 要按入库文本判定扫描页，不能一启动就报“没有需要 OCR 的扫描页”。"""
+    pdf = _pdf(
+        tmp_path / "scan-header.pdf",
+        [["公开公平公正诚信", "1"], ["公开公平公正诚信", "2"], ["公开公平公正诚信", "3"]],
+    )
+    cfg = _cfg(upload_dir=tmp_path / "uploads")
+    with SessionLocal() as session, session.begin():
+        row = Tender(filename=f"带页眉扫描_{uuid4().hex[:8]}.pdf", status="parsed", meta={"pdf_path": str(pdf)})
+        session.add(row)
+        session.flush()
+        tender_id = row.id
+        session.add_all([Page(tender_id=tender_id, page_no=no, text="") for no in (1, 2, 3)])
+
+    calls: list[object] = []
+
+    def fake_recognize(pdf_path, page_nos, settings, on_progress=None):
+        calls.append(list(page_nos))
+        pages = [
+            ocr.PageOcr(page_no=no, text=f"第 {no} 页 OCR 正文内容，长度足够二十字以上", status="ok")
+            for no in page_nos
+        ]
+        return ocr.OcrOutcome(pages=pages, model=settings.ocr_model, elapsed_ms=12)
+
+    def fake_run_full(tid, pdf_path, settings, report=None):
+        calls.append(("full", tid))
+
+    monkeypatch.setattr(ocr, "recognize", fake_recognize)
+    monkeypatch.setattr(pipeline, "run_full", fake_run_full)
+    try:
+        summary = pipeline.run_ocr(tender_id, pdf, cfg, lambda p, m: None, allow_ai_egress=True)
+        assert calls[0] == [1, 2, 3], "只剩页眉页脚文字的扫描页也要进 OCR"
+        assert summary["pages"] == [1, 2, 3]
+        assert calls[1] == ("full", tender_id)
+    finally:
+        with SessionLocal() as session, session.begin():
+            row = session.get(Tender, tender_id)
+            if row is not None:
+                session.execute(Page.__table__.delete().where(Page.tender_id == tender_id))
+                session.delete(row)
+        ocr.clear_cache(ocr.tender_cache_path(tender_id, cfg))
+
+
 # ---- 澄清答疑附件 ---------------------------------------------------------------
 
 

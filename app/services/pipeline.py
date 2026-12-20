@@ -28,6 +28,7 @@ from app.core.models import (
     Extraction,
     Issue,
     Job,
+    Page,
     RejectItem,
     RewriteSuggestion,
     ScoreItem,
@@ -147,13 +148,25 @@ def run_ocr(
     if not allow_ai_egress:
         raise ocr.OcrError("需要显式确认：OCR 会把扫描页图片发到第三方，未确认不发")
 
+    prev: dict[str, Any]
+    db_pages: list[tuple[int, str]] = []
     with SessionLocal() as session:
         tender = session.get(Tender, tender_id)
         if tender is None:
             raise RuntimeError("招标文件记录不存在")
         prev = (tender.meta or {}).get("ocr") or {}
+        rows = session.execute(
+            select(Page.page_no, Page.text).where(Page.tender_id == tender_id)
+        ).all()
+        db_pages = [(int(no), text or "") for no, text in rows]
 
-    scanned = ocr.scanned_pages_in_pdf(pdf_path, cfg)
+    # 扫描页判定要和 /ocr 状态接口用同一份文本：入库文本已去掉页眉页脚，
+    # 而原始 PDF 文本层里扫描页常只剩「公开公平公正诚信 + 页码」这类页眉页脚（≥6 个汉字），
+    # 直接读原始文本层会把它们判成有文本层，OCR 一启动就报“没有需要 OCR 的扫描页”。
+    if db_pages:
+        scanned = ocr.scanned_pages_in_texts(db_pages, cfg)
+    else:
+        scanned = ocr.scanned_pages_in_pdf(pdf_path, cfg)
     pending = ocr.pending_scanned(scanned, prev)
     limit = max(int(cfg.ocr_max_pages), 1)
     targets = pending[:limit]
