@@ -121,7 +121,9 @@ class Settings(BaseSettings):
     )
 
     # 大纲
-    outline_max_sections: int = 25
+    # 政府采购格式章常见 20+ 份必备表单（响应偏差表/简历表/承诺函等），上限要给表单留足位置：
+    # 低于实际表单数时会把靠后的表单并进"其他格式与附件"（合并章没有内容），R01 会判必备章节缺失
+    outline_max_sections: int = 40
     outline_min_sections: int = 15
     outline_words_llm: int = 900
     outline_words_template: int = 400

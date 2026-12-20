@@ -50,7 +50,9 @@ def labeled_values(text: str, labels: list[str] | tuple[str, ...], max_len: int 
     """抓“项目名称：XXX”“投标人名称：XXX”这类字段值，按行截断。"""
     if not labels:
         return []
-    pattern = rf"(?:{'|'.join(re.escape(x) for x in labels)})\s*[:：]\s*([^\n，,。；;]{{1,{max_len}}})"
+    # 冒号后只吃同一行的值：全角/半角空格可以，换行不行——
+    # 否则「项目名称：\n政府采购计划编号：」会把下一行的标签当成项目名（R04 假不一致）。
+    pattern = rf"(?:{'|'.join(re.escape(x) for x in labels)})\s*[:：][^\S\n]*([^\n，,。；;]{{1,{max_len}}})"
     return [m.group(1).strip() for m in re.finditer(pattern, text)]
 
 

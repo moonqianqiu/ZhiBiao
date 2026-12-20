@@ -100,3 +100,34 @@ def test_veto_and_rule_kinds_are_ignored_not_chaptered() -> None:
     assert result.stats["ignored"] == 2
     assert result.stats["eligible"] == 1
     assert set(result.mapping) == {3}
+
+
+def test_price_sheet_form_replaces_builtin_price_chapter() -> None:
+    """格式章已给「开标一览表」时复用它，不再另起内置报价章（否则标书里两张开标一览表）。"""
+    fs = [
+        FormItem(title="封面", page=60),
+        FormItem(title="开标一览表", page=63),
+        FormItem(title="投标函", page=61),
+    ]
+    items = [
+        ScoreItemBrief(id=1, factor="投标报价", standard="", page=45),
+        ScoreItemBrief(id=2, factor="施工组织设计", standard="", page=46),
+    ]
+    result = build_outline(fs, items)
+    titles = [s.title for s in result.sections]
+    assert "开标一览表" in titles
+    assert not any(t.startswith("投标报价说明") for t in titles)
+    sheet = next(s for s in result.sections if s.title == "开标一览表")
+    assert result.mapping[1] == sheet.seq
+    assert 1 in sheet.score_item_ids
+    assert result.mapping[2] > 0
+
+
+def test_required_forms_are_not_merged_away_under_cap() -> None:
+    """真实政府采购格式章常有 20+ 份表单：上限内每个必备表单都要独立成章，不能被并进“其他格式与附件”。"""
+    many = [FormItem(title=f"格式{i}：表单{i}声明函", page=100 + i) for i in range(1, 22)]
+    result = build_outline(many, scores(30))
+    titles = [s.title for s in result.sections]
+    for i in range(1, 22):
+        assert f"格式{i}：表单{i}声明函" in titles
+    assert all(s.source != "builtin:merge" for s in result.sections)

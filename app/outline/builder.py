@@ -164,16 +164,31 @@ def build_outline(
         )
 
     # 4) 报价（即使没有报价类评分项也保留：开标一览表是硬要求）
-    drafts.append(
-        _Draft(
-            title=PRICE_TITLE,
-            strategy="template",
-            score_item_ids=[i.id for i in price_items],
-            source="builtin:price",
-            reason="开标一览表与分项报价表，必填",
-            order=200,
-        )
+    #    格式章里已经给了「开标一览表」时直接复用它承载报价类评分项，
+    #    不再另起内置报价章，免得标书里前后出现两张开标一览表。
+    price_form = next(
+        (
+            d
+            for d in drafts
+            if d.source
+            and d.source.startswith("format")
+            and any(k in "".join(d.title.split()) for k in ("开标一览表", "报价一览表"))
+        ),
+        None,
     )
+    if price_form is not None:
+        price_form.score_item_ids = [*price_form.score_item_ids, *(i.id for i in price_items)]
+    else:
+        drafts.append(
+            _Draft(
+                title=PRICE_TITLE,
+                strategy="template",
+                score_item_ids=[i.id for i in price_items],
+                source="builtin:price",
+                reason="开标一览表与分项报价表，必填",
+                order=200,
+            )
+        )
 
     # 5) 资格与资信保底：招标文件没给资格评分项时也要有这一章
     if not any(d.title == QUALIFICATION_TITLE for d in drafts) and not by_cat.get("资格与资信"):

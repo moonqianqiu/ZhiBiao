@@ -150,3 +150,21 @@ def test_threshold_sentence_like_budget_over_10m_is_ignored() -> None:
     result = scan_pages(pages)
     assert "price_cap" not in _keys(result)
     assert "budget" not in _keys(result)
+
+
+def test_multi_lot_deposits_ignore_project_code_before_lot_word() -> None:
+    # “玮元-A2026064标段编号：一标段”里的项目编号不能被当成标段号，否则四个标段又被并成一组
+    pages = [
+        (15, "3.4.1投标保证金一标段：投标保证金金额：¥40000.00元。项目编号：玮元-A2026064标段编号：一标段保证金金额：¥40000.00元。"),
+        (118, "3.4.1投标保证金二标段：投标保证金金额：¥50000.00元。项目编号：玮元-A2026064标段编号：二标段保证金金额：¥50000.00元。"),
+        (325, "3.4.1投标保证金四标段：投标保证金金额：¥30000.00元。项目编号：玮元-A2026064标段编号：四标段保证金金额：¥30000.00元。"),
+    ]
+    assert "deposit" not in _keys(scan_pages(pages))
+
+
+def test_project_name_strips_trailing_list_number_and_contract_clause() -> None:
+    pages = [
+        (13, "2、项目名称：偃师区智慧城管建设项目信息化服务3、采购方式：公开招标"),
+        (46, "1.项目名称：偃师区智慧城管建设项目信息化服务2.合同履行地点：甲方所在地"),
+    ]
+    assert "project_name" not in _keys(scan_pages(pages))

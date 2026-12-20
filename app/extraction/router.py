@@ -20,11 +20,28 @@ MAX_PAGES_PER_MODULE = 60
 BASIC_FRONT_PAGES = 10
 
 
+def _range_pages(sections: list[ParsedSection]) -> list[tuple[ParsedSection, range]]:
+    """章节页码区间。
+
+    一级书签常常只占章名所在的那一页，真正的正文挂在更深的二级书签下
+    （如「第八章 投标文件格式」p60 目录页 + 「一、投标函」p61 起）。
+    所以向后并入紧随其后的更深层级子章节，直到遇到同级或更浅的标题为止。
+    """
+    out: list[tuple[ParsedSection, range]] = []
+    for i, sec in enumerate(sections):
+        end = sec.end_page
+        for nxt in sections[i + 1 :]:
+            if nxt.level <= sec.level:
+                break
+            end = max(end, nxt.end_page)
+        out.append((sec, range(sec.start_page, end + 1)))
+    return out
+
+
 def route(parsed: ParsedTender) -> dict[str, list[int]]:
     routes: dict[str, list[int]] = {name: [] for name in KEYWORDS}
-    for sec in parsed.sections:
+    for sec, pages in _range_pages(parsed.sections):
         title = sec.title
-        pages = range(sec.start_page, sec.end_page + 1)
         for name, words in KEYWORDS.items():
             if name == "format" and "合同" in title:
                 continue  # "合同条款及格式"不是投标文件格式章
