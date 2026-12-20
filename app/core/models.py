@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     Text,
@@ -461,4 +462,180 @@ class RewriteSuggestion(Base):
     citations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     status: Mapped[str] = mapped_column(Text, default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WorkflowRun(Base):
+    """一次 AI 自动写标运行：状态机、阶段、轮次、预算与工作记忆。"""
+
+    __tablename__ = "workflow_runs"
+    __table_args__ = (Index("ix_workflow_runs_tender_created", "tender_id", "created_at"),)
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    tender_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), index=True
+    )
+    mode: Mapped[str] = mapped_column(Text, default="full")  # full | improve
+    status: Mapped[str] = mapped_column(Text, default="queued")
+    phase: Mapped[str] = mapped_column(Text, default="preparing")
+    iteration: Mapped[int] = mapped_column(Integer, default=0)
+    max_iterations: Mapped[int] = mapped_column(Integer, default=3)
+    state: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    budget: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    usage: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    pause_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class WorkflowTask(Base):
+    """主控派发给子 Agent / 服务的一个步骤任务。"""
+
+    __tablename__ = "workflow_tasks"
+    __table_args__ = (UniqueConstraint("run_id", "task_key", name="uq_workflow_tasks_key"),)
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("workflow_runs.id", ondelete="CASCADE"), index=True
+    )
+    task_key: Mapped[str] = mapped_column(Text)
+    task_type: Mapped[str] = mapped_column(Text)
+    section_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    section_seq: Mapped[int] = mapped_column(Integer, default=0)
+    iteration: Mapped[int] = mapped_column(Integer, default=0)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(Text, default="pending")
+    input_brief: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    elapsed_ms: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WorkflowEvent(Base):
+    """流程事件流：驱动页面时间线与审计。"""
+
+    __tablename__ = "workflow_events"
+    __table_args__ = (UniqueConstraint("run_id", "seq", name="uq_workflow_events_seq"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("workflow_runs.id", ondelete="CASCADE"), index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer)
+    event_type: Mapped[str] = mapped_column(Text)
+    level: Mapped[str] = mapped_column(Text, default="info")
+    message: Mapped[str] = mapped_column(Text, default="")
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WorkflowInterrupt(Base):
+    """需要用户介入后才能继续的中断。"""
+
+    __tablename__ = "workflow_interrupts"
+    __table_args__ = (Index("ix_workflow_interrupts_run_status", "run_id", "status"),)
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("workflow_runs.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text, default="")
+    message: Mapped[str] = mapped_column(Text, default="")
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    options: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    status: Mapped[str] = mapped_column(Text, default="open")
+    response: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentFinding(Base):
+    """独立审查产出的 finding 台账：跨轮去重、可追踪修复状态。"""
+
+    __tablename__ = "agent_findings"
+    __table_args__ = (UniqueConstraint("run_id", "fingerprint", name="uq_agent_findings_fp"),)
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("workflow_runs.id", ondelete="CASCADE"), index=True
+    )
+    tender_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), index=True
+    )
+    section_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    section_seq: Mapped[int] = mapped_column(Integer, default=0)
+    fingerprint: Mapped[str] = mapped_column(Text)
+    severity: Mapped[str] = mapped_column(Text, default="medium")
+    category: Mapped[str] = mapped_column(Text, default="其他")
+    quote: Mapped[str] = mapped_column(Text, default="")
+    issue: Mapped[str] = mapped_column(Text, default="")
+    suggestion: Mapped[str] = mapped_column(Text, default="")
+    evidence_refs: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    source: Mapped[str] = mapped_column(Text, default="review")
+    auto_fixable: Mapped[bool] = mapped_column(Boolean, default=False)
+    requires_user_input: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(Text, default="open")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=2)
+    first_seen_iteration: Mapped[int] = mapped_column(Integer, default=0)
+    last_seen_iteration: Mapped[int] = mapped_column(Integer, default=0)
+    resolved_by_task_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AgentFixAttempt(Base):
+    """一次自动修复尝试：保留补丁、前后版本与验证/回滚状态。"""
+
+    __tablename__ = "agent_fix_attempts"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    finding_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("agent_findings.id", ondelete="CASCADE"), index=True
+    )
+    task_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    section_id: Mapped[int] = mapped_column(Integer, index=True)
+    before_version: Mapped[int] = mapped_column(Integer, default=0)
+    after_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    before_revision_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    action: Mapped[str] = mapped_column(Text, default="patch")
+    diff: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    used_evidence_refs: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    status: Mapped[str] = mapped_column(Text, default="applied")
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AgentMemoryEntry(Base):
+    """运行内的轮次摘要与章节摘要，用于历史检索与压缩回取。"""
+
+    __tablename__ = "agent_memory_entries"
+    __table_args__ = (Index("ix_agent_memory_run_kind_section", "run_id", "kind", "section_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("workflow_runs.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(Text, default="round_summary")
+    section_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    finding_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    iteration: Mapped[int] = mapped_column(Integer, default=0)
+    summary_text: Mapped[str] = mapped_column(Text, default="")
+    content: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    token_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

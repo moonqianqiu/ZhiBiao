@@ -1,6 +1,6 @@
 [project]
 name = "zhibiao"
-version = "0.5.1"
+version = "0.6.0"
 description = "招投标文档智能处理平台：招标解读、标书生成、合规检查、文档导出"
 requires-python = ">=3.14"
 

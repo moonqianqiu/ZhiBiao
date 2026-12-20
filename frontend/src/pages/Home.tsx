@@ -11,6 +11,8 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [mode, setMode] = useState<"assist" | "auto">("assist");
+  const [lastTenderId, setLastTenderId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const job = useJob(jobId, () => {
     setJobId(null);
@@ -62,8 +64,9 @@ export default function Home() {
     setError(null);
     setUploading(true);
     try {
-      const { tender, job: nextJob } = await api.upload(file);
+      const { tender, job: nextJob } = await api.upload(file, mode);
       setJobId(nextJob.id);
+      setLastTenderId(tender.id);
       setTenders((prev) => [tender, ...prev.filter((t) => t.id !== tender.id)]);
     } catch (e) {
       setError((e as Error).message);
@@ -84,30 +87,57 @@ export default function Home() {
             自动提炼台账、评分项与否决条款，按大纲写出可编辑草稿，再用 24 条规则检查并回溯原文页码。
           </p>
         </div>
-        <div
-          className={`dropzone ${dragging ? "dragging" : ""}`}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            void upload(e.dataTransfer.files?.[0]);
-          }}
-          onClick={() => inputRef.current?.click()}
-        >
-          <input
-            ref={inputRef}
-            type="file"
-            accept="application/pdf"
-            hidden
-            onChange={(e) => void upload(e.target.files?.[0])}
-          />
-          <span className="drop-icon">PDF</span>
-          <strong>{uploading ? "正在上传…" : "拖入招标文件，或点击选择"}</strong>
-          <small>单个 PDF，120MB 以内</small>
+        <div className="upload-side">
+          <div className="upload-mode" role="radiogroup" aria-label="导入后的处理方式">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === "assist"}
+              className={mode === "assist" ? "upload-mode-opt active" : "upload-mode-opt"}
+              onClick={() => setMode("assist")}
+            >
+              <strong>AI 辅助写标</strong>
+              <small>生成草稿与检查，逐章人工调整</small>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === "auto"}
+              className={mode === "auto" ? "upload-mode-opt active" : "upload-mode-opt"}
+              onClick={() => setMode("auto")}
+            >
+              <strong>全 AI 自动写标</strong>
+              <small>自动写作 + 审查 + 修复循环</small>
+            </button>
+          </div>
+          <div
+            className={`dropzone ${dragging ? "dragging" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              void upload(e.dataTransfer.files?.[0]);
+            }}
+            onClick={() => inputRef.current?.click()}
+          >
+            <input
+              ref={inputRef}
+              type="file"
+              accept="application/pdf"
+              hidden
+              onChange={(e) => {
+                void upload(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <span className="drop-icon">PDF</span>
+            <strong>{uploading ? "正在上传…" : "拖入招标文件，或点击选择"}</strong>
+            <small>单个 PDF，120MB 以内{mode === "auto" ? " · 自动流程随后在后台启动" : ""}</small>
+          </div>
         </div>
       </section>
 
@@ -116,7 +146,7 @@ export default function Home() {
       {job && (
         <div className="alert info job-banner">
           <div className="job-line">
-            <span>正在处理</span>
+            <span>{job.kind === "workflow" ? "AI 自动写标流程运行中" : "正在处理"}</span>
             <span className="mono">{job.progress}%</span>
           </div>
           <div className="progress">
@@ -124,14 +154,21 @@ export default function Home() {
           </div>
           <small>
             {job.status === "pending" && "已入队，等待 worker 领取…"}
-            {job.status === "running" && "正在处理，进度按阶段更新…"}
+            {job.status === "running" && (job.kind === "workflow" ? "主控正在推进各阶段，可进入项目查看流程" : "正在处理，进度按阶段更新…")}
             {job.status === "failed" && `失败：${job.error ?? "未知原因"}`}
           </small>
-          {(job.status === "pending" || job.status === "running") && (
-            <button className="button ghost small" onClick={() => void stopJob(job.id)}>
-              {job.status === "running" ? "停止（当前步骤结束后生效）" : "取消排队"}
-            </button>
-          )}
+          <div className="job-actions">
+            {job.kind === "workflow" && lastTenderId && (
+              <Link className="button ghost small" to={`/tenders/${lastTenderId}/workflow`}>
+                查看 AI 流程
+              </Link>
+            )}
+            {(job.status === "pending" || job.status === "running") && (
+              <button className="button ghost small" onClick={() => void stopJob(job.id)}>
+                {job.status === "running" ? "停止（当前步骤结束后生效）" : "取消排队"}
+              </button>
+            )}
+          </div>
         </div>
       )}
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -45,6 +45,7 @@ from app.api.schemas import (
     TenderOut,
     UploadOut,
 )
+from app.agent import store as workflow_store
 from app.config import get_settings
 from app.export.template_store import delete_template, has_template, save_template
 from app.core import repo
@@ -130,6 +131,7 @@ def _tender_out(session: Session, tender: Tender) -> TenderOut:
         job=JobOut.model_validate(job) if job else None,
         last_export=(tender.meta or {}).get("last_export"),
         has_template=has_template(tender.id),
+        workflow=(tender.meta or {}).get("workflow"),
     )
 
 
@@ -161,8 +163,12 @@ def _get_any_tender(session: Session, tender_id: UUID) -> Tender:
 @router.post("", response_model=UploadOut)
 async def upload_tender(
     file: UploadFile = File(...),
+    mode: str = Form("assist"),
     session: Session = Depends(get_session),
 ) -> UploadOut:
+    mode = (mode or "assist").strip().lower()
+    if mode not in ("auto", "assist"):
+        raise HTTPException(status_code=400, detail="mode 只能是 auto（全 AI 自动写标）或 assist（AI 辅助写标）")
     filename = file.filename or "未命名.pdf"
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="只支持 PDF")
@@ -203,7 +209,7 @@ async def upload_tender(
         meta = {
             k: v
             for k, v in (tender.meta or {}).items()
-            if k not in ("can_export", "issue_stats", "error", "ocr")
+            if k not in ("can_export", "issue_stats", "error", "ocr", "workflow")
         }
         tender.meta = {**meta, "pdf_path": str(path), "size": len(data)}
     else:
@@ -221,14 +227,34 @@ async def upload_tender(
         session.add(tender)
 
     session.flush()
-    job = jobs.enqueue(session, tender.id, "full")
+    workflow_run = None
+    if mode == "auto":
+        actor = auth_service.current_actor()
+        workflow_run = workflow_store.create_run(
+            session,
+            tender.id,
+            "full",
+            actor.id if actor and actor.id else None,
+            cfg,
+        )
+        workflow_store.add_event(
+            session,
+            workflow_run.id,
+            "run_queued",
+            "已创建全 AI 自动写标流程，等待开始",
+            {"mode": "full"},
+        )
+        workflow_store.sync_meta(session, workflow_run)
+        job = jobs.enqueue(session, tender.id, "workflow", {"run_id": str(workflow_run.id), "mode": "full"})
+    else:
+        job = jobs.enqueue(session, tender.id, "full")
     audit.record(
         session,
         "tender.upload",
         object_type="tender",
         object_id=tender.id,
         tender_id=tender.id,
-        detail={"filename": filename, "size": len(data), "job_id": job.id},
+        detail={"filename": filename, "size": len(data), "job_id": job.id, "mode": mode},
     )
     session.commit()
 

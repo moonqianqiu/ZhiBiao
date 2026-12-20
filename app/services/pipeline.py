@@ -434,6 +434,7 @@ def _refresh_checks(
     outline_json: dict,
     gen: dict,
     content_changed: bool = False,
+    mark_ai_review_stale: bool = True,
 ):
     tender = session.get(Tender, tender_id)
     quote = (tender.meta or {}).get("quote") if tender is not None else None
@@ -451,6 +452,7 @@ def _refresh_checks(
         }
     if (
         content_changed
+        and mark_ai_review_stale
         and isinstance(ai_review, dict)
         and ai_review.get("at")
         and not ai_review.get("stale")
@@ -524,18 +526,17 @@ def _clean_blocks(blocks: list[dict]) -> list[dict]:
 MAX_REVISIONS = 20
 
 
-def _snapshot(session, row: Section, source: str) -> None:
-    """保存前留一份当前内容的快照，只保留最近 20 版。"""
-    session.add(
-        SectionRevision(
-            section_id=row.id,
-            tender_id=row.tender_id,
-            version=row.version,
-            source=source,
-            word_count=row.word_count,
-            blocks=row.blocks or [],
-        )
+def _snapshot(session, row: Section, source: str) -> int:
+    """保存前留一份当前内容的快照，只保留最近 20 版；返回新快照的 id。"""
+    revision = SectionRevision(
+        section_id=row.id,
+        tender_id=row.tender_id,
+        version=row.version,
+        source=source,
+        word_count=row.word_count,
+        blocks=row.blocks or [],
     )
+    session.add(revision)
     session.flush()
     ids = session.scalars(
         select(SectionRevision.id)
@@ -544,6 +545,7 @@ def _snapshot(session, row: Section, source: str) -> None:
     ).all()
     if len(ids) > MAX_REVISIONS:
         session.execute(delete(SectionRevision).where(SectionRevision.id.in_(ids[MAX_REVISIONS:])))
+    return int(revision.id)
 
 
 def update_section(

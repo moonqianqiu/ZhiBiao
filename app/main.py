@@ -18,6 +18,7 @@ from app.api.routes import monitor as monitor_routes
 from app.api.routes import ocr as ocr_routes
 from app.api.routes import tenders as tender_routes
 from app.api.routes import users as user_routes
+from app.api.routes import workflow as workflow_routes
 from app.config import PROJECT_ROOT
 
 DIST = PROJECT_ROOT / "frontend" / "dist"
@@ -28,7 +29,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="智标",
         description="招投标文档智能处理平台",
-        version="0.5.1",
+        version="0.6.0",
         docs_url=None,
         redoc_url=None,
     )
@@ -52,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(monitor_routes.router, prefix="/api")
     app.include_router(knowledge_routes.router, prefix="/api")
     app.include_router(ocr_routes.router, prefix="/api")
+    app.include_router(workflow_routes.router, prefix="/api")
 
     @app.get("/api/health")
     def health() -> dict[str, str]:

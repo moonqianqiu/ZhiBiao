@@ -47,6 +47,7 @@ class TenderOut(BaseModel):
     job: JobOut | None = None
     last_export: dict | None = None
     has_template: bool = False
+    workflow: dict | None = None
 
 
 class UploadOut(BaseModel):

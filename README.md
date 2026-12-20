@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml/badge.svg)](https://github.com/moonqianqiu/ZhiBiao/actions/workflows/ci.yml)
 
-招投标文档智能处理平台：**项目总览 → 读标要求（含澄清与更正）→ 大纲与正文 → 检查 → 导出 → 企业素材库（RAG）→ 段落级改写 → 标书体检**。
+招投标文档智能处理平台：**项目总览 → 读标要求（含澄清与更正）→ 大纲与正文 → AI 流程 → 检查 → 导出 → 企业素材库（RAG）→ 段落级改写 → 标书体检**。
 
 核心主张只有一条：**每条结论都能回到原文第几页、引哪条规则**。检查结果分 `pass / must_fix / unverifiable` 三态，判不准就写"无法判定"，不猜测、不美化。
 
@@ -26,7 +26,8 @@
   → ④''' ops    用量看板（按天 / 模型 / 阶段 / 项目 / 用户）与审计日志（谁在什么时候改了什么）
   → ④'''' auth  本地多用户：管理员 / 编辑者 / 只读访客，项目归属、首次初始化引导与操作留痕（不做实时协作）
   → ⑤ check     24 条规则三态检查，有 blocker 不许导出；读标台账提供评分点响应矩阵
-  → ⑤⁺ review    独立审查：与写作分开的上下文复核成稿，只给严重度/位置/修改建议，不改正文也不占规则编号
+  → ⑤⁺ review    独立审查：与写作分开的上下文复核成稿，输出可追踪 finding
+  → ⑤⁺⁺ workflow AI 自动化写标：主控状态机串联 准备 → 规划 → 并行写作 → 规则检查 → 独立审查 → 自动修复 → 复核 → 定稿；支持全 AI 自动写标、AI 辅助写标与「AI 一键处理剩余问题」，人工中断可恢复，finding 台账可追踪修复 diff 并回滚
   → ⑤' anonym   暗标与内部重复自检：作者/修订/隐藏文字/白色字体/页眉 Logo/同文档重复段落
   → ⑥ export    docx（封面、目录页码、页眉页脚、表格还原；自动清空作者等核心属性）
   → ⑥' report   自查表 docx（三态结论、必须修、无法核验原因、待填清单）
@@ -44,7 +45,7 @@
 | 数据 | PostgreSQL 17.5 便携版（JSONB），端口 5433，库 `zhibiao` |
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
 | 生成 / 导出 | openai SDK 指向兼容网关、python-docx；需要真实分页时渲染 PDF（Windows 优先 Word COM，其次 LibreOffice headless） |
-| 前端 | React 19 + Vite + TypeScript（首次初始化 / 登录 / 首页 / 项目总览 / 读标要求与澄清更正 / 大纲与段落改写 / 检查 / 导出 / 投标人资料与素材库 / 用量与审计 / 用户管理 / 标书体检 / 回收站，无 UI 库） |
+| 前端 | React 19 + Vite + TypeScript（首次初始化 / 登录 / 首页模式选择 / 项目总览 / 读标要求与澄清更正 / 大纲与段落改写 / AI 流程 / 检查 / 导出 / 投标人资料与素材库 / 用量与审计 / 用户管理 / 标书体检 / 回收站，无 UI 库） |
 | 账号与权限 | 本地账号（PBKDF2-SHA256 密码哈希）+ 服务端会话（httpOnly Cookie，库内只存 token 哈希）；`admin` / `editor` / `viewer` 三档角色，项目按 `owner_id` 归属 |
 | 知识库 | 文档入库切块（PDF/DOCX/TXT/MD）、关键词检索；可选 bge-m3 向量语义检索（默认不调用第三方） |
 | 测试 | pytest（任务队列、计量、版本、取消、导出历史、项目删除与回收站、审计、知识库、段落改写、附件与对账、多用户与权限用真实 PG，其余不打网络） |
@@ -59,6 +60,7 @@ app/
   config.py          pydantic-settings，路径锚定项目根
   core/              db、models（业务表、用户与会话、审计、知识库、改写建议）、repo（落库）
   api/               auth_middleware、routes/auth、routes/users、routes/tenders、routes/jobs、routes/bidder、routes/bidcheck、routes/monitor、routes/knowledge、routes/documents、schemas
+  agent/             自动写标工作流：runner 主控状态机、write 章节写作子 Agent、review 独立审查、fix 自动修复与回滚、context 上下文工程与历史检索、store 运行/任务/事件/中断/finding 存储、prompts
   services/          jobs（原子领取/心跳/回收）、pipeline（六阶段编排/单章编辑/段落改写/回填）、worker、auth（密码/会话/权限）、usage、audit、knowledge、anonymity（暗标与内部重复）、matrix（评分响应矩阵）、decision（一页纸决策单）、documents（项目附件入库/解析/删除）、clarify（澄清答疑跨文件对账）、placeholders、fill、tenders
   parsing/           pdf、tables、clean、sections、blocks
   extraction/        六模块路由、提示词、校验
@@ -135,6 +137,7 @@ deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 | T54 | 项目附件与澄清答疑对账：澄清/更正、答疑、附件说明 PDF 独立入库并保留页文本与章节（`tender_documents` / `document_pages` / `document_sections`）；对 8 个字段（截止时间、预算、最高限价、保证金、投标有效期、工期、项目编号、名称）与主文件台账逐条比对，输出冲突 / 一致 / 无法核验三态；新增「澄清答疑」页与原文页弹窗 | 完成 |
 | T55 | 扫描件 OCR 按需接入：`app/services/ocr.py` 逐页检测无文本层页（<20 字/页）；项目页 / 澄清附件 / 素材库出现“扫描件 N 页”标记与手动「OCR 识别」按钮，二次确认后只把扫描页图片发往第三方（`AI_ALLOW_TEXT_EGRESS` + 请求显式 `allow_ai_egress` 双闸门），结果清洗后写回页文本并标注“来自 OCR”；主招标文件 OCR 完自动重跑整本且重跑不丢 OCR 页；默认单次最多 40 页、180 秒超时、4 路并发；无用户手动操作永不发请求 | 完成 |
 | T56 | 章节写作并行子任务 + 独立审查子 Agent：模型章节默认 3 路并行（`GENERATION_CONCURRENCY`，1 退回串行），共享只读台账、按 `seq` 顺序落库，单章异常降级为结构草稿不拖垮整本；独立审查用单独 prompt/上下文分批复核成稿，输出 `high/medium/low` 严重度、类别、章节定位、引用与建议，只给建议不改正文、不占 24 条规则编号；结果写入 `tender.meta.ai_review` 与 `data/artifacts/<id>/review.json`，正文修改后自动标过期；`POST/GET /api/tenders/{id}/review` 后台任务 + 检查页「AI 审查」子页签 | 完成 |
+| T57 | AI 自动化写标工作流与上下文工程：导入选「AI 辅助写标 / 全 AI 自动写标」；新增导航「AI 流程」与总览启动入口；`WorkflowRunner` 状态机编排读标/大纲/并行写作/检查/独立审查/自动修复/复核/定稿；finding 台账（指纹去重、状态流转）、最小补丁校验、修复快照与回滚；人工中断恢复；工作记忆压缩、历史检索与单 run 预算；7 张工作流表迁移 `a9f3c1d7e5b2`；新增 8 条本地单测（mock LLM） | 完成 |
 
 验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
 
@@ -234,6 +237,7 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 - 暗标与内部重复自检是独立检查包，不占 R01–R24 编号、也不拦导出：本地解析 docx（作者/最后修改人、文档属性公司/管理者、正文与封面公司名、页眉页脚公司名/图片、隐藏文字 `w:vanish`、白色字体、批注、修订痕迹），并比对同文档 40 字以上段落的完全重复/高相似（二元组 Jaccard ≥ 0.72，最多 700 个候选段、20 组）。公司名比对依赖「投标人资料」里的公司名称，未配置时会明确提示跳过；只查同一文档内部，不做全网/跨投标人查重；导出时已自动清空核心属性，若模板仍带 Company/Manager 会如实提示。
 - 评分点响应矩阵只汇总 `kind=score` 的评分项：状态口径与 R03 / R10–R12 一致（未映射且有分值为必须修、无分值为无法核验、程序说明为不需应答），关键词覆盖率只是“正文有没有出现评分因素相关词”的提示，不等同于评委打分；总分与 100 分不一致时只提示核对，不判错。
 - 项目总览（原一页纸决策单）为实时只读汇总，打印/存 PDF 走浏览器打印（已做 A4 打印样式）；截止时间支持常见中文/ISO 日期时刻，解析失败时保留原文并提示人工确认，不猜日期。总览还汇总 AI 参与摘要（模型写作章节、素材引用、独立审查状态）与澄清冲突数量。原文跳页接口 `GET /api/tenders/{id}/pdf` 内联返回原件，前端以 `#page=N` 打开对应页，同时用 `GET /api/tenders/{id}/pages/{n}` 展示该页文本并高亮引用片段；扫描件没有文本层时只能跳页，无法高亮。
+- AI 自动化写标工作流：导入时可选择「AI 辅助写标」（沿用现有整本流水线）或「全 AI 自动写标」（`mode=auto` 创建 `workflow` 任务）；已有项目可在总览或「AI 流程」页启动 `full`（重写模型章节，已有正文时需确认覆盖并保留快照）或 `improve`（保留正文，只做规则检查、独立审查、自动修复与复核）。自动修复仅允许 `llm` 章节的中/高风险且不含资质、证书、业绩、人员、项目经理、团队、报价、金额、价格、承诺、法定、签章、盖章、签字、授权、声明、社保、纳税、有效期等事实类词汇的 finding，仅做最小补丁或有证据局部改写，校验禁用词、新数值、长度与旧文本唯一性；低风险标为不改，其余转人工。默认最多 3 轮、同一 finding 最多修 2 次，单 run 30 万 token / 1800 秒 / 120 次调用；遇到需人工、规则 blocker、缺投标人信息、OCR、轮次上限、无进展或预算超限会中断并保留检查点，可在「AI 流程」页逐条处理、追加预算/轮次、重试或取消；每次修复保留 diff 可回滚。上下文由各子 Agent 独立构建，每轮压缩工作记忆并通过历史检索接口找回摘要；测试使用本地 fake LLM，不发起真实外部请求。
 - 章节写作并行与独立审查：只有走模型的章节参与并行（照录/模板/占位仍是本地即时生成），共享同一份只读台账与检索上下文，并发数由 `GENERATION_CONCURRENCY` 控制（默认 3，设 1 退回串行），结果按 `seq` 顺序写回，单章失败会降级为该章的结构草稿并在任务报告里留 warning，不会拖垮整本。独立审查用单独的 prompt 与一次独立模型调用（`stage=review`，可用 `REVIEW_MODEL` 指定模型），按字符预算（`REVIEW_BATCH_CHARS`，默认 9000）分批通读成稿，只依据成稿文本和只读台账给建议，不改正文、不占 R01–R24 编号、不参与导出闸门；单批最多 `REVIEW_MAX_FINDINGS_PER_BATCH` 条、总计最多 `REVIEW_MAX_FINDINGS_TOTAL` 条；结果存 `tender.meta.ai_review` 与 `data/artifacts/<id>/review.json`，正文发生变更后自动标记过期；检查页「AI 审查」子页签手动开始/重新审查并按严重度筛选，审核人点击「去这一章」可跳到大纲对应章节。
 - 章节编辑支持增删段落、调整顺序、表格加减行列和改标题；不能插入/删除整章，也不能合并单元格。
 - 章节保存用 `version` 乐观锁，冲突返回 409；历史保留最近 20 版，整体重跑会清空历史。
@@ -316,7 +320,7 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 ![待填清单](docs/screenshots/ui-placeholders.png)
 
-**检查与导出拆分：项目导航为「项目总览 / 读标要求 / 大纲与正文 / 检查 / 导出」五项；检查页保留「问题清单 / AI 审查 / 待填项 / 报价核对 / 技术参数」五个子页签，导出独立成页集中管理模板、导出选项与历史；澄清与更正收进读标要求子页签**
+**检查与导出拆分：项目导航为「项目总览 / 读标要求 / 大纲与正文 / AI 流程 / 检查 / 导出」六项；检查页保留「问题清单 / AI 审查 / 待填项 / 报价核对 / 技术参数」五个子页签，导出独立成页集中管理模板、导出选项与历史；澄清与更正收进读标要求子页签**
 
 ![检查与导出](docs/screenshots/ui-export-history.png)
 

@@ -29,6 +29,23 @@ export interface ExportRecord {
   size?: number;
 }
 
+export interface WorkflowMeta {
+  run_id: string;
+  mode: string;
+  status: string;
+  phase: string;
+  iteration: number;
+  max_iterations: number;
+  summary: string;
+  pause_reason: string | null;
+  open_findings: number;
+  needs_user: number;
+  tasks_total: number;
+  tasks_done: number;
+  interrupt_id: string | null;
+  updated_at: string | null;
+}
+
 export interface Tender {
   id: string;
   filename: string;
@@ -42,6 +59,7 @@ export interface Tender {
   job: Job | null;
   last_export?: ExportRecord | null;
   has_template?: boolean;
+  workflow?: WorkflowMeta | null;
 }
 
 export interface OcrFailedPage {
@@ -803,6 +821,166 @@ export interface PageContent {
   tables: unknown[];
 }
 
+export interface WorkflowCounts {
+  open: number;
+  fixing: number;
+  fixed_candidate: number;
+  verified: number;
+  fixed: number;
+  needs_user: number;
+  accepted: number;
+  wont_fix: number;
+  other: number;
+  high_open: number;
+  medium_open: number;
+  low_open: number;
+  total: number;
+  blocking: number;
+}
+
+export interface WorkflowTaskCounts {
+  total: number;
+  pending: number;
+  running: number;
+  done: number;
+  failed: number;
+  skipped: number;
+  needs_user: number;
+}
+
+export interface WorkflowInterrupt {
+  id: string;
+  kind: string;
+  title: string;
+  message: string;
+  payload: Record<string, unknown>;
+  options: Array<{ action: string; label: string }>;
+  created_at: string | null;
+}
+
+export interface WorkflowTask {
+  id: string;
+  task_type: string;
+  section_id: number | null;
+  section_seq: number;
+  iteration: number;
+  attempt: number;
+  status: string;
+  summary: string;
+  error: string | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  elapsed_ms: number;
+  created_at: string | null;
+  finished_at: string | null;
+}
+
+export interface WorkflowEvent {
+  seq: number;
+  event_type: string;
+  level: string;
+  message: string;
+  payload: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export interface WorkflowRun {
+  id: string;
+  tender_id: string;
+  mode: string;
+  status: string;
+  phase: string;
+  iteration: number;
+  max_iterations: number;
+  summary: string;
+  pause_reason: string | null;
+  paused_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  finished_at: string | null;
+  budget: Record<string, number>;
+  usage: { calls?: number; prompt_tokens?: number; completion_tokens?: number; ms?: number };
+  finding_counts: WorkflowCounts;
+  task_counts: WorkflowTaskCounts;
+  interrupt: WorkflowInterrupt | null;
+  state?: {
+    working_memory?: string;
+    decisions?: Array<Record<string, unknown>>;
+    changed_seqs?: number[];
+    write_seqs?: number[];
+    clarify_conflicts?: Array<Record<string, unknown>>;
+    allow_placeholders?: boolean;
+  };
+  tasks?: WorkflowTask[];
+  events?: WorkflowEvent[];
+}
+
+export interface WorkflowOverview {
+  tender_id: string;
+  active: WorkflowRun | null;
+  latest: WorkflowRun | null;
+  history: WorkflowRun[];
+  meta: WorkflowMeta | null;
+  finding_counts: WorkflowCounts | null;
+}
+
+export interface FixAttempt {
+  id: string;
+  finding_id: string;
+  task_id: string | null;
+  section_id: number;
+  before_version: number;
+  after_version: number | null;
+  before_revision_id: number | null;
+  action: string;
+  diff: {
+    summary?: string;
+    patches?: Array<{ old_text: string; new_text: string }>;
+    before_excerpt?: string;
+    after_excerpt?: string;
+    rejection?: string;
+    finding_ids?: string[];
+  };
+  used_evidence_refs: unknown[];
+  status: string;
+  reason: string | null;
+  created_at: string | null;
+}
+
+export interface AgentFinding {
+  id: string;
+  run_id: string;
+  tender_id: string;
+  section_id: number;
+  section_seq: number;
+  section_title: string;
+  fingerprint: string;
+  severity: string;
+  category: string;
+  quote: string;
+  issue: string;
+  suggestion: string;
+  evidence_refs: unknown[];
+  source: string;
+  auto_fixable: boolean;
+  requires_user_input: boolean;
+  status: string;
+  attempt_count: number;
+  max_attempts: number;
+  first_seen_iteration: number;
+  last_seen_iteration: number;
+  resolved_by_task_id: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  attempts_list: FixAttempt[];
+}
+
+export interface WorkflowFindingsOut {
+  run_id: string;
+  counts: WorkflowCounts;
+  findings: AgentFinding[];
+}
+
 const BASE = "/api";
 
 async function json<T>(res: Response): Promise<T> {
@@ -932,13 +1110,80 @@ export const api = {
     fetch(`${BASE}/tenders/${id}/extract/${module}`, { method: "POST" }).then((r) =>
       json<Job>(r),
     ),
-  upload: (file: File) => {
+  upload: (file: File, mode: "auto" | "assist" = "assist") => {
     const data = new FormData();
     data.append("file", file);
+    data.append("mode", mode);
     return fetch(`${BASE}/tenders`, { method: "POST", body: data }).then((r) =>
       json<{ tender: Tender; job: Job }>(r),
     );
   },
+  workflowOverview: (tenderId: string) =>
+    fetch(`${BASE}/workflow?tender_id=${encodeURIComponent(tenderId)}`).then((r) =>
+      json<WorkflowOverview>(r),
+    ),
+  startWorkflow: (
+    tenderId: string,
+    mode: "full" | "improve",
+    confirmOverwrite = false,
+    maxIterations?: number,
+  ) =>
+    fetch(`${BASE}/workflow/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tender_id: tenderId,
+        mode,
+        confirm_overwrite: confirmOverwrite,
+        ...(maxIterations ? { max_iterations: maxIterations } : {}),
+      }),
+    }).then((r) => json<{ run: WorkflowRun; job: Job }>(r)),
+  workflowRun: (runId: string) =>
+    fetch(`${BASE}/workflow/runs/${runId}`).then((r) => json<{ run: WorkflowRun }>(r)),
+  workflowEvents: (runId: string, afterSeq = 0) =>
+    fetch(`${BASE}/workflow/runs/${runId}/events?after_seq=${afterSeq}`).then((r) =>
+      json<{ run_id: string; status: string; phase: string; events: WorkflowEvent[] }>(r),
+    ),
+  workflowFindings: (runId: string) =>
+    fetch(`${BASE}/workflow/runs/${runId}/findings`).then((r) => json<WorkflowFindingsOut>(r)),
+  workflowResume: (
+    runId: string,
+    action: "continue" | "cancel",
+    interruptId?: string,
+    response: Record<string, unknown> = {},
+  ) =>
+    fetch(`${BASE}/workflow/runs/${runId}/resume`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ interrupt_id: interruptId, action, response }),
+    }).then((r) => json<{ run: WorkflowRun; job?: Job }>(r)),
+  workflowCancel: (runId: string) =>
+    fetch(`${BASE}/workflow/runs/${runId}/cancel`, { method: "POST" }).then((r) =>
+      json<{ run: WorkflowRun }>(r),
+    ),
+  acceptFinding: (findingId: string, reason = "") =>
+    fetch(`${BASE}/workflow/findings/${findingId}/accept`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    }).then((r) => json<{ finding: AgentFinding }>(r)),
+  retryFinding: (findingId: string) =>
+    fetch(`${BASE}/workflow/findings/${findingId}/retry`, { method: "POST" }).then((r) =>
+      json<{ finding: AgentFinding; run: WorkflowRun; job?: Job }>(r),
+    ),
+  rollbackAttempt: (attemptId: string) =>
+    fetch(`${BASE}/workflow/fix-attempts/${attemptId}/rollback`, { method: "POST" }).then((r) =>
+      json<{ attempt: FixAttempt; finding: AgentFinding }>(r),
+    ),
+  searchWorkflowHistory: (runId: string, q: string) =>
+    fetch(
+      `${BASE}/workflow/runs/${runId}/history/search?q=${encodeURIComponent(q)}&limit=20`,
+    ).then((r) =>
+      json<{
+        run_id: string;
+        items: Array<{ ref: string; kind: string; summary: string; created_at: string | null; section_id: number | null }>;
+      }>(r),
+    ),
   autofill: (id: string, dryRun: boolean, highOnly = true) =>
     fetch(`${BASE}/tenders/${id}/autofill`, {
       method: "POST",

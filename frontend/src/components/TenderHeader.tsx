@@ -6,12 +6,13 @@ import { useJob } from "../useJob";
 import { IconAlert } from "./Icons";
 import Pipeline from "./Pipeline";
 
-export type FlowKey = "overview" | "facts" | "outline" | "check" | "export";
+export type FlowKey = "overview" | "facts" | "outline" | "workflow" | "check" | "export";
 
 const FLOW_STEPS: Array<{ key: FlowKey; label: string; hint: string }> = [
   { key: "overview", label: "项目总览", hint: "风险、进度与 AI 参与" },
   { key: "facts", label: "读标要求", hint: "台账、评分、红线与澄清" },
   { key: "outline", label: "大纲与正文", hint: "写作与逐章修改" },
+  { key: "workflow", label: "AI 流程", hint: "自动写作、审查与修复追踪" },
   { key: "check", label: "检查", hint: "规则、AI 审查与待填项" },
   { key: "export", label: "导出", hint: "标书、自查表与历史" },
 ];
@@ -229,6 +230,15 @@ export default function TenderHeader({ tender, active }: { tender: Tender | null
               </span>
               {s.key === "check" && tender && tender.counts.must_fix > 0 && (
                 <em className="flow-badge">{tender.counts.must_fix}</em>
+              )}
+              {s.key === "workflow" && tender?.workflow && (
+                <em className="flow-badge">
+                  {tender.workflow.status === "awaiting_user"
+                    ? "!"
+                    : tender.workflow.status === "running" || tender.workflow.status === "queued"
+                      ? "…"
+                      : "✓"}
+                </em>
               )}
             </Link>
           ))}

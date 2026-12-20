@@ -4,8 +4,16 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
 ### 新增
 
+- **AI 自动化写标工作流**：新增 `app/agent/` 与第 6 项导航「AI 流程」。导入时可选择「AI 辅助写标」或「全 AI 自动写标」，项目总览提供「全 AI 自动写标」「AI 一键处理剩余问题」入口；主控状态机 `WorkflowRunner` 串联 准备 → 规划 → 并行写作 → 规则检查 → 独立审查 → 自动修复 → 复核 → 定稿，`improve` 模式保留已有正文只走检查/审查/修复。
+- **审查 finding 台账与自动修复**：独立审查输出升级为可追踪 finding（指纹去重、跨轮重开/验证）；仅 `llm` 章节的中/高风险且不涉及资质、证书、业绩、人员、报价、承诺、签章等事实类内容的 finding 允许自动修复。修复子 Agent 产出 `patch`/`rewrite_section` 最小改动，校验禁用词、证据中不存在的新数值、长度与旧文本唯一性后落库、留快照并重算检查；每次修复保留 diff，可逐条回滚，finding 回到待处理。
+- **人工中断与恢复**：遇到需人工确认的问题、规则 blocker、缺投标人信息、OCR、达到最大轮次、无进展或预算超限时暂停并保存检查点，前端按中断类型展示处理项；支持接受不改、重试修复、追加轮次或取消，恢复后从断点继续。
+- **上下文工程**：写作/审查/修复子 Agent 各自使用干净上下文，只拿相关台账、章节与 finding；每轮压缩 `working_memory` 保存目标、决策、失败尝试与近期动作，历史检索接口 `GET /api/workflow/runs/{id}/history/search` 从记忆条目按章节/finding/关键词找回内容；单 run 配置 token、调用次数、墙钟时间与迭代预算。
+- **AI 流程接口与前端页面**：`/api/workflow` 总览、启动/取消/恢复、事件流、finding 台账、历史检索、接受不改、重试修复与回滚修复；新增 `pages/Workflow.tsx` 展示阶段时间线、章节写作任务、修复子任务、finding 与 diff、上下文预算/工作记忆、事件流；上传接口支持 `mode=auto|assist`。
+- **工作流存储**：新增 `workflow_runs` / `workflow_tasks` / `workflow_events` / `workflow_interrupts` / `agent_findings` / `agent_fix_attempts` / `agent_memory_entries` 七张表（迁移 `a9f3c1d7e5b2`）。
 - **投标人资料扩展**：`bidder_profiles` 新增 11 个声明函/产品字段（从业人员、营业收入、资产总额、所属行业、产品名称/型号/生产厂/厂址、成本占比、关键组件/工序等）与 `stamps` JSONB；迁移 `c7e4b2a9d1f3`。
 - **盖章/签字模板**：`POST /api/bidder/stamps`（PNG/JPG，≤5MB，按 kind 覆盖旧图）、`DELETE /api/bidder/stamps/{id}`、`GET /api/bidder/stamps/{id}/image`；支持企业公章、法定代表人章、授权代表签字三类，默认高度分别为 2.4 / 1.6 / 1.4 cm，图片存 `data/bidder/stamps/`。投标人资料页新增第五个「盖章模板」页签，支持上传/替换/移除与预览。
 - **导出自动落章**：导出 docx 时按落款行自动追加对应模板图片（“投标人（盖章）”→企业公章、“法定代表人（签字或签章）”→法人章、“法定代表人或授权代表（签字）”→授权代表签字）；只匹配“标签（盖章/签字）：值”形式的落款行，正文中提及签字/盖章不会误加图片。
@@ -18,6 +26,8 @@
 
 ### 变更
 
+- **项目导航新增「AI 流程」**：项目页步骤条扩为「项目总览 / 读标要求 / 大纲与正文 / AI 流程 / 检查 / 导出」六项；`TenderOut` 增加 `workflow` 摘要，总览展示当前/上次流程状态与 finding 统计。
+- **worker 与用量**：新增 `workflow` 后台任务类型，长任务期间心跳保活；`RunUsage` 同时记录 `runs` 表与 `workflow_runs.usage`。
 - **项目信息架构重组**：项目导航改为「项目总览 / 读标要求 / 大纲与正文 / 检查 / 导出」五项并去掉步骤编号与「下一步」按钮；原「一页纸决策单」更名 **项目总览** 并放到项目首页（`/tenders/:id` 与旧 `/decision` 重定向到 `/overview`）；「检查与导出」拆成检查页（5 个子页签）与独立导出页（`/export`）；「澄清答疑」更名为「澄清与更正」并收进读标要求子页签（旧 `/documents` 重定向到 `/facts?tab=documents`）。
 - **总览新增 AI 参与摘要与澄清对账卡**：决策单接口新增 `ai`（章节总数、模型写作章节、模板/照录/占位章节、素材引用、独立审查状态与严重度）与 `clarifications`（附件数、冲突/一致/无法核验、冲突明细），冲突同时进入风险条；前端总览用四格摘要和冲突卡展示，并链接到 AI 审查与澄清对账。
 - **占位符识别增强**：支持无下划线日期模板（`日期：年月日`）、中文括号示例值（如 `（项目名称）`、`（企业名称）`、`（产品名称1）`）、行尾空标签（`单位名称（盖章）：`）；空位记录新增稳定 `offset`，替换时保留标签/日期前缀，批量回填与单个回填均优先按 `offset` 定位，过期位置要求刷新清单。
@@ -31,6 +41,12 @@
 ### 数据库迁移
 
 - `c7e4b2a9d1f3`：`bidder_profiles` 新增声明函/产品字段与 `stamps` JSONB。
+- `a9f3c1d7e5b2`：新增 `workflow_runs`、`workflow_tasks`、`workflow_events`、`workflow_interrupts`、`agent_findings`、`agent_fix_attempts`、`agent_memory_entries` 七张工作流/Agent 表。
+
+### 测试
+
+- 新增 `tests/unit/agent/test_workflow_core.py` 8 条本地测试（不联网）：上下文预算与工作记忆压缩、finding 指纹、自动修复策略、补丁校验、工作流存储与 finding 计数、按项目归属的接口权限，以及 mock LLM 的 `improve` 闭环（审查 → 修复 → 复核验证 → 回滚）。
+- 修复 `WorkflowRunner` 初始化 `RunUsage` 时缺少 `tender_id` 导致流程入口直接报错的问题。
 
 ## [0.5.1] - 2026-12-19
 
@@ -150,7 +166,8 @@
 - **导出与交付**：生成 docx（封面、目录页码、页眉页脚、表格还原），提供自查表导出、导出历史管理、公司模板样式继承与页码证据校验。
 - **任务与运维**：后台任务队列、进度推送、任务取消 / 停止、运行记录与回收站；审计前的基础用量计量；云端 CI 与页面级冒烟测试。
 
-[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.1...main
+[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.0...main
+[0.6.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.3.0...v0.4.0

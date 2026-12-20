@@ -70,12 +70,31 @@ class Worker:
             self._finish(job_id, tender_id, "failed", "招标文件不存在或上传文件已丢失")
             return
 
+        last_pct = [1]
+
         def report(pct: int, msg: str) -> None:
+            last_pct[0] = int(pct)
             log.info("[%s] %s%% %s", str(job_id)[:8], pct, msg)
             with SessionLocal() as session, session.begin():
                 if jobs.is_cancel_requested(session, job_id):
                     raise jobs.JobCancelled()
                 jobs.heartbeat(session, job_id, pct)
+
+        stop_hb = threading.Event()
+
+        def heartbeat_loop() -> None:
+            # 工作流里单个模型调用可能很久，靠心跳线程避免任务被误判为僵尸
+            while not stop_hb.wait(20):
+                try:
+                    with SessionLocal() as session, session.begin():
+                        jobs.heartbeat(session, job_id, last_pct[0])
+                except Exception:  # noqa: BLE001
+                    log.debug("workflow heartbeat failed", exc_info=True)
+
+        hb_thread = None
+        if kind == "workflow":
+            hb_thread = threading.Thread(target=heartbeat_loop, name=f"hb-{str(job_id)[:8]}", daemon=True)
+            hb_thread.start()
 
         started = time.time()
         try:
@@ -84,6 +103,14 @@ class Worker:
             report(1, "开始")
             if kind == "full":
                 pipeline.run_full(tender_id, pdf_path, cfg, report)
+            elif kind == "workflow":
+                from app.agent.runner import run_workflow_job
+
+                raw_run_id = str(payload.get("run_id") or "")
+                if not raw_run_id:
+                    raise RuntimeError("workflow 任务缺少 run_id")
+                report(3, "AI 流程启动")
+                run_workflow_job(UUID(raw_run_id), report)
             elif kind == "ocr":
                 report(2, "检查 OCR 权限")
                 pipeline.run_ocr(
@@ -148,6 +175,10 @@ class Worker:
                 job_id, tender_id, "failed", f"{type(exc).__name__}: {exc}", touch_tender=kind == "full"
             )
             return
+        finally:
+            stop_hb.set()
+            if hb_thread is not None:
+                hb_thread.join(timeout=1.0)
 
         self._finish(
             job_id,

@@ -138,6 +138,20 @@ class Settings(BaseSettings):
     review_max_findings_per_batch: int = 6
     review_max_findings_total: int = 18
 
+    # Agent 自动化写标工作流与上下文预算
+    agent_workflow_enabled: bool = True
+    agent_max_iterations: int = 3
+    agent_max_fix_attempts_per_finding: int = 2
+    agent_max_tokens_per_run: int = 300000
+    agent_max_wall_seconds: int = 1800
+    agent_max_llm_calls_per_run: int = 120
+    agent_max_no_progress_rounds: int = 2
+    agent_context_budget_tokens: int = 24000
+    agent_compact_trigger_ratio: float = 0.65
+    agent_working_memory_max_tokens: int = 1200
+    agent_knowledge_top_k: int = 4
+    agent_write_concurrency: int = 3
+
     libreoffice_bin: str = "soffice"
     libreoffice_timeout_seconds: int = 180
     # docx → PDF 渲染后端：auto（Windows 优先 Word COM，其次 LibreOffice）/ word / libreoffice

@@ -25,6 +25,7 @@ import Monitor from "./pages/Monitor";
 import Outline from "./pages/Outline";
 import Recycle from "./pages/Recycle";
 import Users from "./pages/Users";
+import Workflow from "./pages/Workflow";
 
 const navClass = ({ isActive }: { isActive: boolean }) => (isActive ? "nav-item active" : "nav-item");
 
@@ -233,6 +234,7 @@ export default function App() {
             <Route path="/tenders/:id/decision" element={<TenderRedirect to="overview" />} />
             <Route path="/tenders/:id/facts" element={<Facts />} />
             <Route path="/tenders/:id/outline" element={<Outline />} />
+            <Route path="/tenders/:id/workflow" element={<Workflow />} />
             <Route path="/tenders/:id/check" element={<Check />} />
             <Route path="/tenders/:id/export" element={<ExportPage />} />
             <Route path="/tenders/:id/documents" element={<TenderRedirect to="facts?tab=documents" />} />

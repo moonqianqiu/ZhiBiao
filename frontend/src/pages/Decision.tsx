@@ -1,11 +1,29 @@
-import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { api, type DecisionSheet } from "../api";
+import { useCallback, useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api, type DecisionSheet, type WorkflowOverview } from "../api";
 import SourcePageLink from "../components/SourcePageLink";
 import TenderHeader from "../components/TenderHeader";
 import { useTender } from "../useTender";
 
 const RISK_TEXT: Record<string, string> = { high: "高风险", medium: "提醒", low: "关注" };
+const WORKFLOW_STATUS: Record<string, string> = {
+  queued: "排队中",
+  running: "运行中",
+  awaiting_user: "等待你处理",
+  awaiting_export: "已完成，待导出",
+  failed: "异常中断",
+  cancelled: "已取消",
+};
+const WORKFLOW_PHASE: Record<string, string> = {
+  preparing: "准备台账与大纲",
+  planning: "规划写作",
+  writing: "章节写作",
+  checking: "规则检查",
+  reviewing: "独立审查",
+  fixing: "自动修复",
+  rechecking: "复核与验证",
+  finalizing: "定稿检查",
+};
 const SOURCE_TEXT: Record<string, string> = {
   check: "24 条规则",
   clarify: "澄清与更正",
@@ -16,10 +34,14 @@ const SOURCE_TEXT: Record<string, string> = {
 
 export default function Decision() {
   const { id } = useParams();
-  const { tender } = useTender(id);
+  const navigate = useNavigate();
+  const { tender, reload: reloadTender } = useTender(id);
   const [sheet, setSheet] = useState<DecisionSheet | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [wf, setWf] = useState<WorkflowOverview | null>(null);
+  const [wfBusy, setWfBusy] = useState<string | null>(null);
+  const [wfError, setWfError] = useState<string | null>(null);
 
   async function load() {
     if (!id) return;
@@ -34,9 +56,53 @@ export default function Decision() {
     }
   }
 
+  const loadWf = useCallback(async () => {
+    if (!id) return;
+    try {
+      setWf(await api.workflowOverview(id));
+    } catch {
+      // 总览里的流程卡片失败不打断主页面
+    }
+  }, [id]);
+
   useEffect(() => {
     void load();
-  }, [id]);
+    void loadWf();
+  }, [id, loadWf]);
+
+  const activeStatus = wf?.active?.status;
+  useEffect(() => {
+    if (!activeStatus || !["queued", "running"].includes(activeStatus)) return;
+    const timer = window.setInterval(() => void loadWf(), 2500);
+    return () => window.clearInterval(timer);
+  }, [activeStatus, loadWf]);
+
+  async function startWorkflow(mode: "full" | "improve") {
+    if (!id || wfBusy) return;
+    setWfError(null);
+    if (mode === "full") {
+      if (tender && tender.counts.sections > 0) {
+        const ok = window.confirm(
+          `当前已有 ${tender.counts.sections} 章草稿。全 AI 自动写标会重写模型写作章节（旧版本保留快照，可在流程页回滚）。\n\n确认开始？`,
+        );
+        if (!ok) return;
+      }
+    } else if (mode === "improve" && (!tender || tender.counts.sections === 0)) {
+      setWfError("当前项目还没有正文，先用全 AI 自动写标或 AI 辅助写标生成草稿");
+      return;
+    }
+    setWfBusy(mode);
+    try {
+      await api.startWorkflow(id, mode, true);
+      void reloadTender();
+      navigate(`/tenders/${id}/workflow`);
+    } catch (e) {
+      setWfError((e as Error).message);
+      void loadWf();
+    } finally {
+      setWfBusy(null);
+    }
+  }
 
   const fact = (key: string) => sheet?.facts.find((f) => f.key === key);
   const projectName = fact("project_name")?.value || tender?.filename || "—";
@@ -65,6 +131,80 @@ export default function Decision() {
           </button>
         </div>
       </div>
+
+      <section className="panel workflow-entry no-print">
+        <div className="workflow-entry-main">
+          <div className="workflow-entry-copy">
+            <p className="eyebrow">AI 流程</p>
+            {wf?.active ? (
+              <>
+                <h2>
+                  {wf.active.mode === "improve" ? "AI 正在处理剩余问题" : "全 AI 自动写标进行中"}
+                  <span className={`badge ${wf.active.status === "awaiting_user" ? "warn" : wf.active.status === "running" ? "info" : "muted"}`}>
+                    {WORKFLOW_STATUS[wf.active.status] ?? wf.active.status}
+                  </span>
+                </h2>
+                <p className="muted small">
+                  {WORKFLOW_PHASE[wf.active.phase] ?? wf.active.phase}
+                  {wf.active.summary ? ` · ${wf.active.summary}` : ""}
+                </p>
+                <div className="workflow-entry-stats">
+                  <span className="chip">可自动修复 {wf.active.finding_counts.open}</span>
+                  <span className="chip warn">待人工 {wf.active.finding_counts.needs_user}</span>
+                  <span className="chip ok">已验证 {wf.active.finding_counts.verified}</span>
+                  <span className="chip muted">第 {wf.active.iteration}/{wf.active.max_iterations} 轮</span>
+                </div>
+              </>
+            ) : wf?.latest ? (
+              <>
+                <h2>
+                  {wf.latest.mode === "improve" ? "上一次：AI 处理剩余问题" : "上一次：全 AI 自动写标"}
+                  <span className={`badge ${wf.latest.status === "awaiting_export" ? "ok" : wf.latest.status === "cancelled" || wf.latest.status === "failed" ? "bad" : "muted"}`}>
+                    {WORKFLOW_STATUS[wf.latest.status] ?? wf.latest.status}
+                  </span>
+                </h2>
+                <p className="muted small">{wf.latest.summary || "可以再次运行 AI 流程处理当前稿件"}</p>
+              </>
+            ) : (
+              <>
+                <h2>还没有运行过 AI 自动流程</h2>
+                <p className="muted small">让主控按「写作 → 检查 → 独立审查 → 自动修复 → 复核」跑完整个闭环。</p>
+              </>
+            )}
+          </div>
+          <div className="workflow-entry-actions">
+            {wf?.active ? (
+              <Link className="button primary" to={`/tenders/${id}/workflow`}>
+                查看 AI 流程 →
+              </Link>
+            ) : (
+              <>
+                <button
+                  className="button primary"
+                  disabled={Boolean(wfBusy)}
+                  onClick={() => void startWorkflow("full")}
+                >
+                  {wfBusy === "full" ? "正在启动…" : "全 AI 自动写标"}
+                </button>
+                <button
+                  className="button ghost"
+                  disabled={Boolean(wfBusy) || !tender || tender.counts.sections === 0}
+                  title={tender && tender.counts.sections === 0 ? "还没有正文，先生成草稿" : "保留现有正文，只处理剩余问题"}
+                  onClick={() => void startWorkflow("improve")}
+                >
+                  {wfBusy === "improve" ? "正在启动…" : "AI 一键处理剩余问题"}
+                </button>
+                {wf?.latest && (
+                  <Link className="small" to={`/tenders/${id}/workflow`}>
+                    查看上次流程 →
+                  </Link>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+        {wfError && <div className="alert bad">{wfError}</div>}
+      </section>
 
       {error && <div className="alert bad">{error}</div>}
       {loading && !sheet ? (
