@@ -13,6 +13,12 @@ from pydantic import BaseModel
 
 _SERIAL_ITEM = re.compile(r"^\d+[-－]\d+")
 _SERIAL_PREFIX = re.compile(r"^[\(（]?\s*(?:[一二三四五六七八九十百]+|\d+(?:[-－.]\d+)*)\s*[)）.、:：]?\s*")
+# 多标段招标每个标段各列一遍格式清单：「格式一：开标一览表」与「开标一览表」是同一条
+_LABELED_PREFIX = re.compile(
+    r"^(?:格式|附件)\s*[\(（]?\s*(?:[一二三四五六七八九十百]+|\d+(?:[-－.]\d+)*)"
+    r"\s*[)）.、:：-]?\s*[:：、.．]?\s*"
+)
+_TRAILING_FORMAT_SUFFIX = re.compile(r"格式$")
 _TRAILING_NOTE = re.compile(r"[（(][^（()）]*[)）]\s*$")
 _FORM_SUFFIXES = (
     "格式", "封面", "声明函", "声明书", "证明文件", "投标函", "授权委托书", "授权书", "报价表", "一览表", "承诺函",
@@ -29,8 +35,13 @@ QUOTED_KEYWORDS = ("投标函", "声明函", "声明书", "承诺函", "授权�
 
 
 def _dedupe_key(title: str) -> str:
-    """去掉编号前缀再比：'2-1 中小企业证明文件' 与 '中小企业证明文件' 视为同一条。"""
-    return _SERIAL_PREFIX.sub("", title).replace(" ", "").replace("　", "")
+    """去掉编号/「格式X：」「附件X：」前缀和末尾「格式」再比：
+    '2-1 中小企业证明文件'、'格式一：开标（唱标）一览表'、'投标文件封面格式' 与不带前缀的写法视为同一条。
+    """
+    core = _SERIAL_PREFIX.sub("", title)
+    core = _LABELED_PREFIX.sub("", core).replace(" ", "").replace("　", "")
+    trimmed = _TRAILING_FORMAT_SUFFIX.sub("", core)
+    return trimmed if len(trimmed) >= 4 else core
 
 
 def _has_form_tail(title: str) -> bool:

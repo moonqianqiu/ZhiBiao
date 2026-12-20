@@ -42,6 +42,30 @@ def test_dedupes_with_serial_prefix() -> None:
     assert picked[0].page == 47
 
 
+def test_dedupes_multi_lot_labeled_and_cover_format_titles() -> None:
+    """多标段招标每个标段各列一遍格式清单：前缀「格式X：」「附件X：」与末尾「格式」不能造成重复章节。"""
+    entries = [
+        FormItem(title="投标文件封面格式", page=52),
+        FormItem(title="格式一：开标（唱标）一览表", page=68),
+        FormItem(title="格式一：投标函", page=57),
+        FormItem(title="授权委托书", page=162),
+        FormItem(title="格式三：授权委托书", page=59),
+        FormItem(title="投标文件封面", page=260),
+        FormItem(title="开标（唱标）一览表", page=171),
+        FormItem(title="附件12:参与评审打分的证书（证件）一览表", page=114),
+        FormItem(title="附件13:参与评审打分的合同业绩一览表", page=116),
+    ]
+    picked = [f.title for f in derive_required_forms(entries)]
+    assert picked == [
+        "投标文件封面格式",
+        "格式一：开标（唱标）一览表",
+        "格式一：投标函",
+        "授权委托书",
+        "附件12:参与评审打分的证书（证件）一览表",
+        "附件13:参与评审打分的合同业绩一览表",
+    ]
+
+
 def test_empty_input_returns_empty() -> None:
     assert derive_required_forms([]) == []
 

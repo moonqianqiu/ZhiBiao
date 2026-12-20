@@ -123,6 +123,17 @@ def test_price_sheet_form_replaces_builtin_price_chapter() -> None:
     assert result.mapping[2] > 0
 
 
+def test_price_sheet_form_with_lot_label_replaces_builtin_price_chapter() -> None:
+    """多标段常见标题「格式一：开标（唱标）一览表」同样要认作报价一览表，不再另起内置报价章。"""
+    fs = [FormItem(title="格式一：开标（唱标）一览表", page=68), FormItem(title="投标总报价组成一览表", page=69)]
+    items = [ScoreItemBrief(id=1, factor="投标报价", standard="", page=45)]
+    result = build_outline(fs, items)
+    titles = [s.title for s in result.sections]
+    assert not any(t.startswith("投标报价说明") for t in titles)
+    sheet = next(s for s in result.sections if "开标（唱标）一览表" in s.title)
+    assert result.mapping[1] == sheet.seq
+
+
 def test_required_forms_are_not_merged_away_under_cap() -> None:
     """真实政府采购格式章常有 20+ 份表单：上限内每个必备表单都要独立成章，不能被并进“其他格式与附件”。"""
     many = [FormItem(title=f"格式{i}：表单{i}声明函", page=100 + i) for i in range(1, 22)]

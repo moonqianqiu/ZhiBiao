@@ -170,9 +170,7 @@ def build_outline(
         (
             d
             for d in drafts
-            if d.source
-            and d.source.startswith("format")
-            and any(k in "".join(d.title.split()) for k in ("开标一览表", "报价一览表"))
+            if d.source and d.source.startswith("format") and _is_price_form_title(d.title)
         ),
         None,
     )
@@ -221,6 +219,14 @@ def build_outline(
         },
         domain=domain,
     )
+
+
+def _is_price_form_title(title: str) -> bool:
+    """格式章里的报价一览表：「开标一览表」「开标（唱标）一览表」「报价一览表」等。"""
+    compact = "".join(title.split())
+    if any(k in compact for k in ("开标一览表", "报价一览表", "唱标一览表")):
+        return True
+    return "一览表" in compact and any(k in compact for k in ("开标", "唱标"))
 
 
 def _cap(drafts: list[_Draft], cfg: Settings) -> list[_Draft]:
