@@ -1397,6 +1397,9 @@ def build_export_payload(tender_id: UUID) -> tuple[dict, dict[str, object]]:
             f.fact_key: f.value
             for f in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id))
         }
+        from app.services.anonymity import resolve_mode as resolve_anonymity_mode
+
+        bid_mode = resolve_anonymity_mode(session, tender)["effective"]
         meta_extra = dict(tender.meta or {})
         bidder = session.get(BidderProfile, 1)
         profile: dict[str, str] = {}
@@ -1417,6 +1420,7 @@ def build_export_payload(tender_id: UUID) -> tuple[dict, dict[str, object]]:
     gen = load_gen(tender_id)
     meta: dict[str, object] = {
         "date": date.today().isoformat(),
+        "bid_mode": bid_mode,
         "bidder": profile.get("company_name", "") if profile else "",
         "profile": profile,
         "stamps": stamps,

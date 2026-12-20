@@ -305,7 +305,11 @@ def _cover(doc: Document, meta: dict[str, object]) -> None:
     for _ in range(4):
         doc.add_paragraph()
 
-    for label, key in (("投 标 人", "bidder"), ("日　　期", "date")):
+    # 暗标封面只留日期，不能印投标人公司名（会命中暗标自检的公司名风险项）
+    cover_lines: list[tuple[str, str]] = [("日　　期", "date")]
+    if str(meta.get("bid_mode") or "") != "dark":
+        cover_lines.insert(0, ("投 标 人", "bidder"))
+    for label, key in cover_lines:
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_after = Pt(12)

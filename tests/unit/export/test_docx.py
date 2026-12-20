@@ -87,6 +87,21 @@ def test_export_creates_docx_with_tables_and_pending_list(tmp_path) -> None:
     assert "投标文件" in doc.sections[1].header.paragraphs[0].text
 
 
+def test_dark_mode_cover_hides_bidder_name(tmp_path) -> None:
+    """暗标封面不能印投标人公司名；明标封面照常显示。"""
+    bidder = "北京示例环境科技有限公司"
+    dark = tmp_path / "dark.docx"
+    export_docx(sample_gen(), {"project_name": "某暗标项目", "bidder": bidder, "bid_mode": "dark"}, dark)
+    dark_texts = [p.text for p in Document(str(dark)).paragraphs]
+    assert not any(bidder in t for t in dark_texts)
+    assert any("某暗标项目" in t for t in dark_texts)
+
+    open_out = tmp_path / "open.docx"
+    export_docx(sample_gen(), {"project_name": "某明标项目", "bidder": bidder, "bid_mode": "open"}, open_out)
+    open_texts = [p.text for p in Document(str(open_out)).paragraphs]
+    assert any(bidder in t for t in open_texts)
+
+
 def test_export_can_omit_internal_pending_checklist(tmp_path) -> None:
     out = tmp_path / "bid_no_checklist.docx"
     path = export_docx(
