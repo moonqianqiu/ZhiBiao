@@ -17,7 +17,7 @@ _STATUS_OK = "ok"
 
 _CHAPTER_NO = re.compile(r"^\s*第[一二三四五六七八九十百零〇\d]+[章节][^\n]*\n?", re.M)
 _PLACEHOLDER = re.compile(r"(【待填写】|【待补充】|待填写|待补充|XXX|xxx|×××|—{2,}|_{2,}|\*{3,})")
-_SENTENCE_END = "。！？；\n"
+_SENTENCE_END = "。！？\n"
 
 
 def _truncate(body: str, limit: int) -> tuple[str, bool]:
@@ -26,7 +26,7 @@ def _truncate(body: str, limit: int) -> tuple[str, bool]:
     window = body[:limit]
     cut = max(window.rfind(ch) for ch in _SENTENCE_END)
     if cut < limit // 2:
-        cut = limit
+        return body[:limit].rstrip(), True
     return body[: cut + 1].rstrip(), True
 
 
@@ -53,9 +53,12 @@ def postprocess(
 
     if check_length:
         limit = max(int(target_words * cfg.gen_max_chars_ratio), 1)
-        body, truncated = _truncate(body, limit)
-        if truncated:
-            warnings.append(f"超长截断：目标 {target_words} 字，保留前 {limit} 字内完整句")
+        # 模型稍微超出目标（1.8x~2.5x）时保留全文，别为了凑上限把应急预案的后半段截掉
+        soft_limit = max(int(target_words * 2.5), limit)
+        if len(body) > soft_limit:
+            body, truncated = _truncate(body, limit)
+            if truncated:
+                warnings.append(f"超长截断：目标 {target_words} 字，保留前 {limit} 字内完整句")
 
     body, renumbered = _normalize_numbering(body)
     if renumbered:

@@ -439,6 +439,20 @@ def resume_workflow(
     elif interrupt.kind == "missing_bidder_info":
         state["allow_placeholders"] = True
         state["allow_missing_bidder"] = True
+    if interrupt.kind in ("max_iterations", "finding_needs_user", "no_progress"):
+        # 中断恢复不要重跑刚结束的审查阶段；有可自动修项就进入修复，否则直接定稿
+        has_open_fixable = session.scalar(
+            select(AgentFinding.id)
+            .where(
+                AgentFinding.run_id == run.id,
+                AgentFinding.status.in_(("open", "fixing")),
+                AgentFinding.auto_fixable.is_(True),
+            )
+            .limit(1)
+        )
+        run.phase = "fixing" if has_open_fixable else "finalizing"
+        state["current_phase"] = run.phase
+        state["changed_seqs"] = []
     run.state = state
     store.resolve_interrupt(session, interrupt, response)
     run.status = "queued"

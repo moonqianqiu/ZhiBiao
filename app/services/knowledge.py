@@ -611,6 +611,17 @@ def _row_payload(chunk: KnowledgeChunk, doc: KnowledgeDocument) -> dict[str, Any
     }
 
 
+_DEMO_MARKERS = ("演示", "样例", "示例", "占位")
+
+
+def _is_demo_material(doc: KnowledgeDocument) -> bool:
+    """演示/样例素材只用于体验检索，不能作为真实标书写作的事实来源。"""
+    haystack = " ".join(
+        [doc.title or "", doc.filename or "", *(str(t) for t in (doc.tags or []))]
+    )
+    return any(marker in haystack for marker in _DEMO_MARKERS)
+
+
 def search(
     session: Session,
     query: str,
@@ -618,6 +629,7 @@ def search(
     top_k: int = 5,
     doc_type: str = "",
     semantic: bool = False,
+    exclude_demo: bool = False,
     cfg: Settings | None = None,
 ) -> dict[str, Any]:
     cfg = cfg or get_settings()
@@ -642,6 +654,8 @@ def search(
         stmt = stmt.where(KnowledgeDocument.doc_type == doc_type)
     stmt = stmt.order_by(KnowledgeChunk.document_id, KnowledgeChunk.chunk_index).limit(5000)
     rows = session.execute(stmt).all()
+    if exclude_demo:
+        rows = [(chunk, doc) for chunk, doc in rows if not _is_demo_material(doc)]
 
     semantic_used = False
     semantic_note = ""
@@ -706,12 +720,14 @@ def search_for_generation(
     session: Session, query: str, *, top_k: int = 3, cfg: Settings | None = None
 ) -> tuple[str, list[dict[str, Any]]]:
     """给写作/扩写生成素材上下文与引用快照；只走本地关键词，不隐式调用第三方。"""
-    result = search(session, query, top_k=top_k, semantic=False, cfg=cfg)
+    result = search(
+        session, query, top_k=top_k, semantic=False, exclude_demo=True, cfg=cfg
+    )
     items = result["items"]
     if not items:
         return "", []
     lines = [
-        "【可引用的企业素材（来自企业素材库，只能参考以下内容，不得编造未出现的资质/业绩/金额/人员）】"
+        "【参考素材（仅用于学习表达方式；不得把其中任何公司、项目、业绩、金额、人员当成投标人事实；企业事实只以投标人资料为准）】"
     ]
     citations: list[dict[str, Any]] = []
     for index, item in enumerate(items, start=1):

@@ -115,6 +115,30 @@ def test_save_chunk_search_and_disable(cfg) -> None:
         _cleanup(doc_id)
 
 
+def test_generation_search_excludes_demo_material(cfg) -> None:
+    title = f"历史样例演示_{uuid4().hex[:8]}"
+    with SessionLocal() as session, session.begin():
+        doc = knowledge.save_document(
+            session,
+            "演示样例.txt",
+            "星云专属演示方案：采用微服务架构建设统一数据中台。".encode("utf-8"),
+            title=title,
+            doc_type="technical_plan",
+            cfg=cfg,
+        )
+        doc_id = doc.id
+    try:
+        with SessionLocal() as session:
+            normal = knowledge.search(session, "星云专属演示方案", top_k=5, cfg=cfg)
+            assert title in [item["document_title"] for item in normal["items"]]
+            ctx, _citations = knowledge.search_for_generation(
+                session, "星云专属演示方案", top_k=5, cfg=cfg
+            )
+            assert title not in ctx
+    finally:
+        _cleanup(doc_id)
+
+
 def test_reject_bad_documents_and_delete(cfg) -> None:
     with SessionLocal() as session, session.begin():
         with pytest.raises(knowledge.KnowledgeError):

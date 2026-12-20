@@ -39,7 +39,7 @@ from app.core.models import (
 from app.extraction import extract_all
 from app.extraction.runner import MODULES
 from app.generation import write_all
-from app.generation.blocks import blocks_to_text
+from app.generation.blocks import blocks_to_text, tidy_quoted_blocks
 from app.llm.client import LLMClient, LLMUnavailable
 from app.outline import build_outline
 from app.outline.builder import ScoreItemBrief
@@ -853,7 +853,7 @@ def apply_fills(tender_id: UUID, items: list[dict]) -> dict:
             if not changed:
                 continue
 
-            clean = _clean_blocks(blocks)
+            clean = tidy_quoted_blocks(_clean_blocks(blocks))
             body = blocks_to_text(clean)
             _snapshot(session, row, "autofill")
             row.blocks = clean
@@ -870,6 +870,54 @@ def apply_fills(tender_id: UUID, items: list[dict]) -> dict:
             _save(tender_id, "gen", gen)
             _refresh_checks(session, tender_id, extract_json, outline_json, gen, content_changed=True)
 
+    return {"sections": len(changed_sections), "replaced": replaced, "seqs": changed_sections}
+
+
+def apply_profile_choices(tender_id: UUID) -> dict:
+    """按投标人资料里的单选属性自动勾选声明函（如残疾人福利性单位）。"""
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    gen = read_artifact(tender_id, "gen")
+    if not (extract_json and outline_json and gen):
+        return {"sections": 0, "replaced": 0, "seqs": []}
+    with SessionLocal() as session, session.begin():
+        bidder = session.scalar(select(BidderProfile).limit(1))
+        if bidder is None:
+            return {"sections": 0, "replaced": 0, "seqs": []}
+        profile = {key: str(getattr(bidder, key) or "") for key in fill.PROFILE_FIELDS}
+        facts: dict[str, str] = {}
+        for fact in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id)):
+            value = (fact.value or "").strip()
+            if not value:
+                continue
+            unit = (fact.unit or "").strip()
+            if unit and unit not in value:
+                value = f"{value} {unit}"
+            facts[fact.fact_key] = value
+        rows = list(
+            session.scalars(select(Section).where(Section.tender_id == tender_id).order_by(Section.seq))
+        )
+        changed_sections: list[int] = []
+        replaced = 0
+        for row in rows:
+            blocks, changed = fill.apply_declaration_choices(row.blocks or [], profile, facts)
+            if not changed:
+                continue
+            clean = tidy_quoted_blocks(_clean_blocks(blocks))
+            body = blocks_to_text(clean)
+            _snapshot(session, row, "autofill_choice")
+            row.blocks = clean
+            row.body = body
+            row.word_count = len(body)
+            row.blocking_issues = []
+            row.version += 1
+            changed_sections.append(row.seq)
+            replaced += changed
+        if changed_sections:
+            session.flush()
+            gen_new = _gen_from_session(session, tender_id)
+            _save(tender_id, "gen", gen_new)
+            _refresh_checks(session, tender_id, extract_json, outline_json, gen_new, content_changed=True)
     return {"sections": len(changed_sections), "replaced": replaced, "seqs": changed_sections}
 
 
@@ -1374,6 +1422,7 @@ def export_tender(
     with_toc: bool = False,
     verify: bool = False,
     report: Callable[[int, str], None] | None = None,
+    with_checklist: bool = True,
 ) -> Path:
     from app.export import export_docx
     from app.export.template_store import has_template, template_path
@@ -1395,13 +1444,15 @@ def export_tender(
         _report(15, "生成目录草稿")
         with tempfile.TemporaryDirectory(prefix="zhibiao_toc_") as tmp:
             draft = Path(tmp) / (out_path.stem + "_draft.docx")
-            export_docx(gen, meta, draft, None, template=tpl)
+            export_docx(gen, meta, draft, None, template=tpl, include_pending=with_checklist)
             _report(35, "渲染 PDF 以计算目录页码")
             pdf = convert_to_pdf(draft, tmp)
             _report(65, "定位目录页码")
             toc_pages = locate_toc_pages(pdf, gen)
     _report(78 if with_toc else 30, "生成最终文档")
-    final = export_docx(gen, meta, out_path, toc_pages, template=tpl)
+    final = export_docx(
+        gen, meta, out_path, toc_pages, template=tpl, include_pending=with_checklist
+    )
 
     if verify:
         _report(92, "核验导出文件")
@@ -1420,7 +1471,11 @@ def export_out_path(tender_id: UUID) -> Path:
 
 
 def record_export(
-    tender_id: UUID, out_path: Path, with_toc: bool = False, verify: bool = False
+    tender_id: UUID,
+    out_path: Path,
+    with_toc: bool = False,
+    verify: bool = False,
+    with_checklist: bool = True,
 ) -> dict:
     """登记最近一次导出的成品，供页面在任务完成后直接下载。
 
@@ -1443,6 +1498,7 @@ def record_export(
             "filename": f"{stem}_投标文件.docx",
             "toc": with_toc,
             "verify": verify,
+            "checklist": with_checklist,
             "size": out_path.stat().st_size if out_path.exists() else 0,
         }
         history = [

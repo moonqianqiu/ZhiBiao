@@ -63,7 +63,9 @@ def _template_kind(title: str) -> str:
         return "performance"
     if any(k in t for k in ("人员配备", "项目班子", "团队配备", "拟投入人员", "人员一览表")):
         return "personnel"
-    if any(k in t for k in ("开标一览表", "分项报价表", "报价明细", "投标报价表")):
+    if any(k in t for k in ("分项报价表", "报价明细")):
+        return "quote_detail"
+    if any(k in t for k in ("开标一览表", "投标报价表")):
         return "quote"
     if any(k in t for k in ("营业执照", "证明文件", "证明资料", "资格审查", "资质证书")):
         return "qualification"
@@ -96,8 +98,67 @@ def build_template_blocks(title: str, facts: dict[str, FactView]) -> tuple[list[
                 "text": "本章表格根据投标人资料中的拟投入人员自动生成，导出前请核对姓名、拟任岗位、证书编号与有效期。",
             },
         ], ["人员配备表需在投标人资料中维护拟投入人员"]
+    if kind == "qualification":
+        # 证照/资格审查章必须放真实证明材料；不要拿项目名称等台账字段冒充证明内容
+        return [
+            {"type": "text", "text": f"【此处插入：{title}原件扫描件】"},
+            {
+                "type": "text",
+                "text": "说明：该章为证照/证明材料类章节，请插入真实有效的扫描件，并核对单位名称、有效期与招标文件要求一致。",
+            },
+        ], [f"{title}需人工插入证明材料扫描件"]
 
-    rows: list[list[str]] = [["项目", "内容"]]
+    if kind in ("quote", "quote_detail"):
+        missing = 0
+        for key in ("project_name", "project_code", "price_cap", "duration"):
+            if _fact_text(facts, key).startswith("【待填写"):
+                missing += 1
+        blocks: list[dict] = [hint]
+        if kind == "quote_detail":
+            blocks.append(
+                {
+                    "type": "text",
+                    "text": "说明：本表按费用大类汇总报价；详细物资品名、规格、数量、单价可另附分项明细清单。",
+                }
+            )
+            rows = [
+                ["序号", "费用项目", "服务内容", "金额（元）", "备注"],
+                ["1", "物资采购费", "普惠物资采购、定制与分装", "【待填写：物资采购费】", "含税"],
+                ["2", "仓储与配送费", "十期活动储备、调配及配送", "【待填写：仓储与配送费】", "含税"],
+                ["3", "售后服务费", "回访、补发换发及应急保障", "【待填写：售后服务费】", "含税"],
+                ["4", "其他费用", "如无其他费用可填“0”", "【待填写：其他费用】", "含税"],
+                ["合计", "", "", "【待填写：投标总报价（小写）】", ""],
+            ]
+        else:
+            rows = [["项目", "内容"]]
+            for key, label in (
+                ("project_name", "项目名称"),
+                ("project_code", "项目编号"),
+                ("price_cap", "最高投标限价"),
+            ):
+                rows.append([label, _fact_text(facts, key)])
+            rows.extend(
+                [
+                    ["投标总报价（小写）", "【待填写：投标总报价（小写）】"],
+                    ["投标总报价（大写）", "【待填写：投标总报价（大写）】"],
+                    ["工期/服务期", _fact_text(facts, "duration")],
+                    [
+                        "报价说明",
+                        "本报价为完成招标文件全部服务内容的含税总价，已包含人工、物资、配送、税费等全部费用。",
+                    ],
+                ]
+            )
+        blocks.append({"type": "table", "rows": rows})
+        if _needs_signature(title):
+            blocks += [
+                {"type": "text", "text": "投标人（盖章）：【待填写：单位名称及公章】"},
+                {"type": "text", "text": "法定代表人或授权代表（签字）：【待填写：签字】"},
+                {"type": "text", "text": "日期：【待填写：日期】"},
+            ]
+        warnings = [f"模板章缺 {missing} 个台账字段"] if missing else []
+        return blocks, warnings
+
+    rows = [["项目", "内容"]]
     missing = 0
     lines: list[str] = []
     for key in _fields_for(title):
@@ -105,16 +166,8 @@ def build_template_blocks(title: str, facts: dict[str, FactView]) -> tuple[list[
         if value.startswith("【待填写"):
             missing += 1
         label = _LABELS.get(key, key)
-        if kind == "quote":
-            rows.append([label, value])
-        else:
-            lines.append(f"{label}：{value}")
-    if kind == "quote":
-        rows.append(["投标总报价", "【待填写：投标总报价】"])
-        blocks: list[dict] = [hint, {"type": "table", "rows": rows}]
-    else:
-        # 普通表单/证明类用条目化段落呈现，避免每章都塞一张“项目 | 内容”汇总表
-        blocks = [hint, *[{"type": "text", "text": line} for line in lines]]
+        lines.append(f"{label}：{value}")
+    blocks = [hint, *[{"type": "text", "text": line} for line in lines]]
     if _needs_signature(title):
         blocks += [
             {"type": "text", "text": "投标人（盖章）：【待填写：单位名称及公章】"},

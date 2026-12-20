@@ -5,6 +5,29 @@ from docx import Document
 from app.export.docx import export_docx, verify_docx
 
 
+def test_clean_stamp_placeholders_removes_text_on_stamped_lines() -> None:
+    from app.export.docx import _clean_stamp_placeholders
+
+    stamps = [
+        {"kind": "company_seal"},
+        {"kind": "authorized_sign"},
+        {"kind": "legal_rep_seal"},
+    ]
+    assert (
+        _clean_stamp_placeholders("投标人（盖章）：【待填写：单位名称及公章】", stamps)
+        == "投标人（盖章）："
+    )
+    assert (
+        _clean_stamp_placeholders("企业名称（盖章）：________", stamps) == "企业名称（盖章）："
+    )
+    assert (
+        _clean_stamp_placeholders("法定代表人（签字）：【待填写：签字】", stamps)
+        == "法定代表人（签字）："
+    )
+    plain = "项目名称：【待填写：项目名称】"
+    assert _clean_stamp_placeholders(plain, stamps) == plain
+
+
 def sample_gen() -> dict:
     return {
         "sections": [
@@ -55,7 +78,6 @@ def test_export_creates_docx_with_tables_and_pending_list(tmp_path) -> None:
     assert any("待填清单" in t for t in texts)
     # 正文 1 张 + 待填清单 1 张
     assert len(doc.tables) == 2
-    assert doc.tables[0].rows[0].cells[0].text == "序号"
     # 保留招标文件原编号：（一）落为二级标题，普通标题编"第X章"
     headings = [(p.style.name, p.text) for p in doc.paragraphs if p.style.name.startswith("Heading")]
     assert ("Heading 2", "（一）投标函") in headings
@@ -63,6 +85,53 @@ def test_export_creates_docx_with_tables_and_pending_list(tmp_path) -> None:
     # 封面独立一节，页眉页脚从正文节起
     assert len(doc.sections) == 2
     assert "投标文件" in doc.sections[1].header.paragraphs[0].text
+
+
+def test_export_can_omit_internal_pending_checklist(tmp_path) -> None:
+    out = tmp_path / "bid_no_checklist.docx"
+    path = export_docx(
+        sample_gen(),
+        {"project_name": "某供水工程", "project_code": "ZB-001"},
+        out,
+        include_pending=False,
+    )
+    doc = Document(str(path))
+    texts = [p.text for p in doc.paragraphs]
+    assert not any("待填清单" in t for t in texts)
+    assert len(doc.tables) == 1
+    assert verify_docx(path, sample_gen())["ok"]
+
+
+def test_template_table_blank_cells_are_not_merged(tmp_path) -> None:
+    gen = {
+        "sections": [
+            {
+                "seq": 1,
+                "title": "投标分项报价表",
+                "strategy": "template",
+                "body": "序号 | 费用项目 | 服务内容 | 金额 | 备注",
+                "blocks": [
+                    {
+                        "type": "table",
+                        "rows": [
+                            ["序号", "费用项目", "服务内容", "金额", "备注"],
+                            ["1", "物资采购费", "采购与分装", "10000", "含税"],
+                            ["合计", "", "", "10000", ""],
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    out = tmp_path / "quote.docx"
+    path = export_docx(gen, {"project_name": "某项目"}, out)
+    doc = Document(str(path))
+    last = doc.tables[0].rows[-1]
+    assert last.cells[0].text == "合计"
+    assert last.cells[1].text == ""
+    assert last.cells[2].text == ""
+    assert last.cells[4].text == ""
+    assert doc.tables[0].rows[0].cells[0].text == "序号"
 
 
 def test_verify_reports_counts(tmp_path) -> None:
@@ -191,3 +260,55 @@ def test_export_injects_bidder_stamps_and_real_tables(tmp_path) -> None:
     assert ["序号", "姓名", "拟任岗位", "证书编号", "证书有效期"] in headers
     assert ["项目", "内容"] not in headers
     assert all("旧汇总表" not in c.text for t in doc.tables for r in t.rows for c in r.cells)
+
+
+def test_export_keeps_real_quote_tables_and_avoids_duplicate_generic_table(tmp_path) -> None:
+    gen = {
+        "sections": [
+            {
+                "seq": 1,
+                "title": "开标一览表",
+                "strategy": "template",
+                "blocks": [
+                    {
+                        "type": "table",
+                        "rows": [
+                            ["项目", "内容"],
+                            ["项目名称", "测试项目"],
+                            ["投标总报价（小写）", "¥2,860,000.00"],
+                            ["投标总报价（大写）", "人民币贰佰捌拾陆万元整"],
+                        ],
+                    },
+                    {"type": "text", "text": "投标人（盖章）：示例环境科技有限公司"},
+                ],
+            },
+            {
+                "seq": 2,
+                "title": "投标分项报价表",
+                "strategy": "template",
+                "blocks": [
+                    {
+                        "type": "table",
+                        "rows": [
+                            ["序号", "费用项目", "服务内容", "金额（元）", "备注"],
+                            ["1", "物资采购费", "物资采购", "2,400,000.00", "含税"],
+                        ],
+                    }
+                ],
+            },
+        ]
+    }
+    meta = {
+        "project_name": "测试项目",
+        "bidder": "示例环境科技有限公司",
+        "quote": {"items": ["物资采购费 2400000"], "total": "2860000"},
+    }
+    path = export_docx(gen, meta, tmp_path / "quote.docx")
+    doc = Document(str(path))
+    headers = [[c.text.strip() for c in t.rows[0].cells] for t in doc.tables]
+    assert ["项目", "内容"] in headers
+    assert ["序号", "费用项目", "服务内容", "金额（元）", "备注"] in headers
+    assert ["序号", "报价项", "金额"] not in headers
+    text = "\n".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
+    assert "人民币贰佰捌拾陆万元整" in text
+    assert text.count("¥2,860,000.00") == 1

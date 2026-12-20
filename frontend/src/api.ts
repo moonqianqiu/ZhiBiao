@@ -314,6 +314,7 @@ export interface BidderProfile {
   key_component: string;
   key_process: string;
   product_cost_ratio: string;
+  disabled_welfare_unit: string;
   stamps: Stamp[];
   extra: Record<string, unknown>;
   updated_at?: string | null;
@@ -1181,10 +1182,10 @@ export const api = {
   deleteStamp: (id: string) => del<Stamp[]>(`/bidder/stamps/${id}`),
   stampImageUrl: (stamp: Stamp) =>
     `${BASE}/bidder/stamps/${stamp.id}/image?v=${encodeURIComponent(stamp.created_at || stamp.id)}`,
-  exportUrl: (id: string, toc = false, verify = false) =>
-    `${BASE}/tenders/${id}/export${qs({ toc, verify })}`,
-  exportJob: (id: string, toc = false, verify = false) =>
-    post<Job>(`/tenders/${id}/export/jobs${qs({ toc, verify })}`),
+  exportUrl: (id: string, toc = false, verify = false, checklist = true) =>
+    `${BASE}/tenders/${id}/export${qs({ toc, verify, checklist })}`,
+  exportJob: (id: string, toc = false, verify = false, checklist = true) =>
+    post<Job>(`/tenders/${id}/export/jobs${qs({ toc, verify, checklist })}`),
   exportDownloadUrl: (id: string, file?: string) =>
     `${BASE}/tenders/${id}/export/download${file ? `?file=${encodeURIComponent(file)}` : ""}`,
   checkReportUrl: (id: string) => `${BASE}/tenders/${id}/check/report`,

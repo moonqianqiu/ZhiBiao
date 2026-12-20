@@ -135,3 +135,15 @@ def test_replace_with_offset_keeps_label_and_date_prefix() -> None:
         assert "位置已变化" in str(exc)
     else:
         raise AssertionError("过期 offset 应报错")
+
+
+def test_underscore_before_example_label_is_one_slot_and_idempotent() -> None:
+    text = "清确认、提交、撤回、修改________________（项目名称）投标文件和处理有关事宜。"
+    sections = [_section([{"type": "text", "text": text}])]
+    found = find_placeholders(sections)
+
+    assert len(found) == 1
+    assert found[0].pattern == "________________（项目名称）"
+    replaced = replace_occurrence(text, found[0].pattern, "某普惠活动项目", 0, found[0].offset)
+    assert replaced == "清确认、提交、撤回、修改某普惠活动项目投标文件和处理有关事宜。"
+    assert find_placeholders([_section([{"type": "text", "text": replaced}])]) == []

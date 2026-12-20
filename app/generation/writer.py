@@ -12,7 +12,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from app.config import Settings, get_settings
-from app.generation.blocks import blocks_to_text, quoted_blocks, split_paragraphs
+from app.generation.blocks import (
+    blocks_to_text,
+    find_page_by_title,
+    quoted_blocks,
+    split_paragraphs,
+)
 from app.generation.branches import (
     base_draft,
     build_placeholder_blocks,
@@ -201,8 +206,10 @@ def write_all(
         started = time.perf_counter()
         try:
             source_blocks = None
-            if sec.strategy == "quoted" and pages and sec.source_page:
-                source_blocks = quoted_blocks(sec.title, sec.source_page, pages, tables or {}) or None
+            if sec.strategy == "quoted" and pages:
+                page_no = sec.source_page or find_page_by_title(sec.title, pages)
+                if page_no:
+                    source_blocks = quoted_blocks(sec.title, page_no, pages, tables or {}) or None
             return write_section(
                 sec,
                 facts,

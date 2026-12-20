@@ -57,6 +57,13 @@ BIDDER_FIELDS = (
     ("factory_address", "生产地址"),
     ("key_component", "关键组件"),
     ("key_process", "关键工序"),
+    ("component_cost_ratio", "组件成本占比"),
+    ("product_cost_ratio", "产品成本占比"),
+    ("disabled_welfare_unit", "残疾人福利性单位"),
+    ("bank_name", "开户银行"),
+    ("bank_account", "银行账号"),
+    ("bank_branch_no", "开户行联行号"),
+    ("postal_code", "邮政编码"),
 )
 
 CATEGORIES = ("响应深度", "逻辑结构", "前后一致", "空泛套话", "台账一致性", "其他")
@@ -183,10 +190,69 @@ def bidder_block(bidder: BidderProfile | None) -> str:
     extra = bidder.extra or {}
     perf = extra.get("performances") if isinstance(extra.get("performances"), list) else []
     people = extra.get("personnel") if isinstance(extra.get("personnel"), list) else []
+    products = extra.get("products") if isinstance(extra.get("products"), list) else []
     if perf:
-        lines.append(f"- 已维护业绩 {len(perf)} 项（详见投标人资料/导出模板，正文不得编造未列明业绩）")
+        lines.append(f"- 类似项目业绩（共 {len(perf)} 项，正文只能引用以下内容）：")
+        for index, item in enumerate(perf, start=1):
+            if not isinstance(item, dict):
+                continue
+            parts = [
+                str(item.get(key) or "").strip()
+                for key in ("name", "amount", "completed_at", "proof")
+            ]
+            name, amount, completed_at, proof = (*parts, "")[:4]
+            desc = "；".join(
+                x
+                for x in (
+                    f"项目名称：{name}" if name else "",
+                    f"合同金额：{amount}" if amount else "",
+                    f"完成时间：{completed_at}" if completed_at else "",
+                    f"证明材料：{proof}" if proof else "",
+                )
+                if x
+            )
+            if desc:
+                lines.append(f"  {index}. {desc}")
     if people:
-        lines.append(f"- 已维护人员 {len(people)} 名（详见投标人资料/导出模板，正文不得编造未列明人员）")
+        lines.append(f"- 拟投入人员（共 {len(people)} 名，正文只能引用以下内容）：")
+        for index, item in enumerate(people, start=1):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            role = str(item.get("role") or "").strip()
+            cert_no = str(item.get("cert_no") or "").strip()
+            cert_expiry = str(item.get("cert_expiry") or "").strip()
+            desc = "；".join(
+                x
+                for x in (
+                    f"姓名：{name}" if name else "",
+                    f"拟任岗位：{role}" if role else "",
+                    f"证书编号：{cert_no}" if cert_no else "",
+                    f"证书有效期：{cert_expiry}" if cert_expiry else "",
+                )
+                if x
+            )
+            if desc:
+                lines.append(f"  {index}. {desc}")
+    if products:
+        lines.append("- 产品 / 服务信息：")
+        for index, item in enumerate(products, start=1):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            manufacturer = str(item.get("manufacturer") or "").strip()
+            factory = str(item.get("factory_address") or "").strip()
+            desc = "；".join(
+                x
+                for x in (
+                    f"名称：{name}" if name else "",
+                    f"制造商：{manufacturer}" if manufacturer else "",
+                    f"生产地址：{factory}" if factory else "",
+                )
+                if x
+            )
+            if desc:
+                lines.append(f"  {index}. {desc}")
     return "\n".join(lines) or "- （投标人资料为空）"
 
 
@@ -237,7 +303,7 @@ def write_user_prompt(
     budget_chars = int(cfg.agent_context_budget_tokens / 0.8)
     core = (
         f"【项目台账（权威）】\n{facts_block(extract)}\n\n"
-        f"【投标人已维护资料（只能引用，不得编造）】\n{bidder_text}\n\n"
+        f"【投标人已维护资料（唯一企业事实来源，只能引用，不得编造）】\n{bidder_text}\n\n"
         f"【本章标题】{title}\n"
         f"【章节策略】{strategy}\n"
         f"【目标字数】约 {target_words} 字\n\n"
@@ -256,8 +322,9 @@ def write_user_prompt(
         f"【相邻章节摘要（避免重复与衔接突兀）】\n{neighbors}\n\n"
         "写作要求：\n"
         "- 每章都只能依据上面的项目台账、评分标准、否决条款、澄清口径、投标人资料和企业素材写作；\n"
+        "- 投标人资料是唯一企业事实来源；企业素材只用于学习表达方式，不得把素材里的公司名、项目名、业绩、人员、金额、案例当成本公司事实；\n"
         "- 逐条回应评分标准中的考核点，写出具体做法、流程、指标或组织安排，不要只喊口号；\n"
-        "- 不得编造资质、证书编号、业绩、人员、报价、财务数据或法定承诺；未维护的信息不要猜；\n"
+        "- 涉及业绩、人员、产品、资质时优先逐字使用投标人已维护资料；未维护的信息写【待填写】，不得编造或改写金额与名称；\n"
         "- 不写正文自带的“第X章/节”编号，不出现自我否定或废标类措辞；\n"
         "- 只输出正文纯文本，不要标题、不要 Markdown、不要解释。"
     )

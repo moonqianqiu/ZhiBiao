@@ -42,6 +42,7 @@ const EMPTY_PROFILE: BidderProfile = {
   key_component: "",
   key_process: "",
   product_cost_ratio: "",
+  disabled_welfare_unit: "",
   stamps: [],
   extra: {},
 };
@@ -128,6 +129,7 @@ const FIELD_GROUPS: FieldGroup[] = [
       { key: "manufacturer", label: "生产厂名称", hint: "货物制造商名称", span: 2 },
       { key: "factory_address", label: "生产厂址", hint: "生产厂注册地址", span: 2 },
       { key: "product_cost_ratio", label: "产品成本占比", hint: "如：100%" },
+      { key: "disabled_welfare_unit", label: "残疾人福利性单位", hint: "填「是」或「否」，用于声明函自动勾选", list: ["否", "是"] },
       { key: "component_cost_ratio", label: "境内组件成本占比", hint: "如：85%" },
       { key: "key_component", label: "关键组件", hint: "如：普惠服务管理系统" },
       { key: "key_process", label: "关键工序", hint: "如：活动策划、现场执行" },

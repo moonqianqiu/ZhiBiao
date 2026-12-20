@@ -219,6 +219,7 @@ class BidderProfileIn(BaseModel):
     key_component: str = ""
     key_process: str = ""
     product_cost_ratio: str = ""
+    disabled_welfare_unit: str = ""
     extra: dict = {}
 
 

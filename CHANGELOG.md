@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-20
+
+### 新增
+
+- **投标人企业属性**：新增 `disabled_welfare_unit`（是否残疾人福利性单位），联动投标人资料页、API 与数据库迁移；自动勾选残疾人福利性单位声明函并清理不适用续句。
+- **报价进入 AI 流程**：支持在 AI 流程页录入投标总价与分项报价，自动回填开标一览表（小写/大写）及分项报价表，并作为定稿前输入参与自动回填。
+- **导出可选附录**：导出 docx 新增「附带待填清单附录（内部）」开关，API 与任务队列透传 `checklist` 参数。
+
+### 修复
+
+- **全 AI 自动写标稳定性**：修复保留已有模板章时写作阶段 `preserved_seqs` 缺失导致的 KeyError，以及新增章节任务状态未收尾问题；自动回填支持多轮补扫，合并拆行占位后可继续回填。
+- **声明函与授权委托书回填**：整理 PDF 拆行产生的脚注编号、重复编号声明项与断行占位；修复企业名称/参加单位/金额单位重复及授权委托书项目名称重复问题；修复合并后企业类型占位被漏识别。
+- **文档导出**：保留真实的开标一览表与分项报价表，避免被旧模板汇总表过滤逻辑丢弃或重复追加通用报价表。
+
 ## [0.6.2] - 2026-12-20
 
 ### 重构
@@ -191,7 +205,8 @@
 - **导出与交付**：生成 docx（封面、目录页码、页眉页脚、表格还原），提供自查表导出、导出历史管理、公司模板样式继承与页码证据校验。
 - **任务与运维**：后台任务队列、进度推送、任务取消 / 停止、运行记录与回收站；审计前的基础用量计量；云端 CI 与页面级冒烟测试。
 
-[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.2...main
+[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.3...main
+[0.6.3]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.1...v0.6.0

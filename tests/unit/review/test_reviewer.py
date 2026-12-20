@@ -64,6 +64,23 @@ def test_normalize_findings_cleans_and_locates_section() -> None:
     assert out[1]["section_seq"] == 2
     assert out[1]["category"] == "其他"
     assert out[1]["suggestion"] == "补充从业年限"
+    stale = reviewer.normalize_findings(
+        {
+            "findings": [
+                {
+                    "severity": "high",
+                    "category": "台账一致性",
+                    "section_seq": 1,
+                    "quote": "正文里早已删掉的旧句子100%足额配发",
+                    "issue": "引用旧稿",
+                    "suggestion": "不应保留",
+                }
+            ]
+        },
+        sections,
+        max_findings=5,
+    )
+    assert stale == []
 
 
 def test_normalize_findings_handles_bad_shape() -> None:

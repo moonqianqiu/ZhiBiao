@@ -16,6 +16,18 @@ def test_truncates_at_sentence_boundary() -> None:
     assert any("超长截断" in w for w in warnings)
 
 
+def test_moderate_overflow_keeps_full_chapter_and_never_cuts_at_semicolon() -> None:
+    body = "；".join(["响应流程包含分级处置"] * 120) + "。善后总结。"
+    out, warnings, _ = run(body, target=600)
+    assert out == body
+    assert not any("超长截断" in w for w in warnings)
+
+    far_over = "甲" * 80 + "；" + "乙" * 50 + "。"
+    out2, warnings2, _ = run(far_over, target=50)
+    assert not out2.endswith("；")
+    assert any("超长截断" in w for w in warnings2)
+
+
 def test_removes_chapter_numbering() -> None:
     out, warnings, _ = run("第三章 施工组织设计\n我方按招标文件要求组织施工。", target=100)
     assert "第三章" not in out

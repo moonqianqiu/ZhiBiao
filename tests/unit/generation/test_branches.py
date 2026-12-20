@@ -24,11 +24,78 @@ def test_template_fills_known_and_flags_missing() -> None:
     assert warnings
 
 
+def test_qualification_template_requires_scan_not_project_fields() -> None:
+    from app.generation.branches import build_template_blocks
+
+    blocks, warnings = build_template_blocks("营业执照等证明文件", facts())
+    text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+    assert "【此处插入：营业执照等证明文件原件扫描件】" in text
+    assert "项目编号" not in text
+    assert warnings
+
+
+from app.generation.blocks import split_paragraphs
+
+
+def test_split_paragraphs_keeps_heading_lines_separate() -> None:
+    blocks = split_paragraphs("一、团队组织架构\n本项目实行项目经理负责制。\n二、岗位职责\n各岗位分工明确。")
+    assert [b["text"] for b in blocks] == [
+        "一、团队组织架构",
+        "本项目实行项目经理负责制。",
+        "二、岗位职责",
+        "各岗位分工明确。",
+    ]
+
+
+def test_quote_template_has_total_price_and_notes() -> None:
+    body, _ = build_template_body("投标报价说明及开标一览表", facts())
+    assert "投标总报价（小写）" in body
+    assert "投标总报价（大写）" in body
+    assert "报价说明" in body
+
+
+def test_quote_detail_template_is_not_summary_table() -> None:
+    body, _ = build_template_body("投标分项报价表", facts())
+    assert "物资采购费" in body
+    assert "仓储与配送费" in body
+    assert "合计" in body
+    assert "报价说明" not in body
+
+
 def test_quoted_without_source_is_degraded_note() -> None:
     blocks, warnings = build_quoted_fallback("投标函", page=183)
     text = "\n".join(b.get("text", "") for b in blocks)
     assert "【待照录：投标函" in text
     assert warnings
+
+
+def test_tidy_quoted_blocks_repairs_split_placeholder_and_duplicate_item() -> None:
+    from app.generation.blocks import tidy_quoted_blocks
+
+    blocks = [
+        {"type": "text", "text": "1.（标的名称），属于（采购文件中明确的所属行业）行业；制造商为（企业"},
+        {"type": "text", "text": "1，"},
+        {"type": "text", "text": "名称），从业人员______人，营业收入为______万元，资产总额为______万元"},
+        {"type": "text", "text": "属于（中型企业、小型企业、微型企业）；"},
+        {"type": "text", "text": "2.（标的名称），属于（采购文件中明确的所属行业）行业；制造商为（企业"},
+        {"type": "text", "text": "名称），从业人员______人，营业收入为______万元，资产总额为______万元，属"},
+        {"type": "text", "text": "于（中型企业、小型企业、微型企业）；"},
+        {"type": "text", "text": "……"},
+    ]
+    got = [b["text"] for b in tidy_quoted_blocks(blocks)]
+    assert "1，" not in got
+    assert any("制造商为（企业名称），从业人员" in t for t in got)
+    assert any("资产总额为______万元，属于（中型企业" in t for t in got)
+    assert any(t.endswith("于（中型企业、小型企业、微型企业）；") for t in got)
+
+    filled = [
+        {"type": "text", "text": "1.职工会员普惠服务，属于商务服务业行业；制造商为某公司，从业人员86人，营业收入为2800万元，资产总额为1950万元，属于小型企业；"},
+        {"type": "text", "text": "2.职工会员普惠服务，属于商务服务业行业；制造商为某公司，从业人员86人，营业收入为2800万元，资产总额为1950万元，属于小型企业；"},
+        {"type": "text", "text": "……"},
+    ]
+    deduped = tidy_quoted_blocks(filled)
+    assert len(deduped) == 1
+    assert deduped[0]["text"].startswith("1.")
 
 
 def test_placeholder_mentions_scan() -> None:

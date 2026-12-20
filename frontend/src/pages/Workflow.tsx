@@ -135,6 +135,52 @@ export default function Workflow() {
     Array<{ ref: string; kind: string; summary: string; created_at: string | null }>
   >([]);
   const [historyBusy, setHistoryBusy] = useState(false);
+  const [quoteTotal, setQuoteTotal] = useState("");
+  const [quoteItems, setQuoteItems] = useState("");
+  const [quoteBusy, setQuoteBusy] = useState(false);
+  const [quoteSaved, setQuoteSaved] = useState(false);
+
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    api
+      .quote(id)
+      .then((q) => {
+        if (cancelled) return;
+        setQuoteTotal(q.total || "");
+        setQuoteItems((q.items || []).join("\n"));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQuoteTotal("");
+          setQuoteItems("");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  async function saveQuote() {
+    if (!id || quoteBusy) return;
+    setQuoteBusy(true);
+    setError(null);
+    try {
+      const q = await api.saveQuote(
+        id,
+        quoteTotal,
+        quoteItems.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+      );
+      setQuoteTotal(q.total || "");
+      setQuoteItems((q.items || []).join("\n"));
+      setQuoteSaved(true);
+      reloadTender();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setQuoteBusy(false);
+    }
+  }
 
   const load = useCallback(
     async (silent = false) => {
@@ -344,6 +390,47 @@ export default function Workflow() {
     }
   }
 
+  const quotePanel = (
+    <section className="panel wf-quote">
+      <header className="panel-head">
+        <div>
+          <h2>报价信息</h2>
+          <p className="muted small">
+            用于自动回填开标一览表和分项报价表；保存后再运行 AI 流程，定稿时会自动填入。
+          </p>
+        </div>
+        <button className="primary" disabled={quoteBusy} onClick={() => void saveQuote()}>
+          {quoteBusy ? "保存中…" : quoteSaved ? "已保存" : "保存报价"}
+        </button>
+      </header>
+      <div className="quote-form">
+        <label>
+          <span>投标总价</span>
+          <input
+            value={quoteTotal}
+            placeholder="如 2980000 或 298 万元"
+            onChange={(e) => {
+              setQuoteTotal(e.target.value);
+              setQuoteSaved(false);
+            }}
+          />
+        </label>
+        <label className="grow">
+          <span>分项报价（每行一项，可写“名称 金额”）</span>
+          <textarea
+            rows={2}
+            value={quoteItems}
+            placeholder={"如：\n物资采购费 2400000\n仓储与配送费 300000"}
+            onChange={(e) => {
+              setQuoteItems(e.target.value);
+              setQuoteSaved(false);
+            }}
+          />
+        </label>
+      </div>
+    </section>
+  );
+
   if (loading && !overview) {
     return (
       <div className="page wf-page">
@@ -358,6 +445,7 @@ export default function Workflow() {
       <div className="page wf-page">
         <TenderHeader tender={tender} active="workflow" />
         {error && <div className="alert bad">{error}</div>}
+        {quotePanel}
         <section className="panel wf-empty">
           <p className="eyebrow">AI 流程</p>
           <h2>还没有运行过 AI 自动流程</h2>
@@ -411,6 +499,8 @@ export default function Workflow() {
           {error}
         </div>
       )}
+
+      {quotePanel}
 
       <section className="panel wf-top">
         <div className="wf-top-main">

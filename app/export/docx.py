@@ -202,7 +202,13 @@ def _fit_columns(
         column.width = Cm(widths[j])
 
 
-def _add_table(doc: Document, rows: list[list[str]], col_weights: list[float] | None = None) -> None:
+def _add_table(
+    doc: Document,
+    rows: list[list[str]],
+    col_weights: list[float] | None = None,
+    *,
+    merge_vertical: bool = False,
+) -> None:
     if not rows:
         return
     cols = max(len(r) for r in rows)
@@ -229,7 +235,9 @@ def _add_table(doc: Document, rows: list[list[str]], col_weights: list[float] | 
             if i == 0:
                 _cell_shade(cell, "F2F2F2")
     _fit_columns(table, rows, col_weights=col_weights)
-    _merge_vertical(table, rows)
+    if merge_vertical:
+        # 仅 PDF 原文照录表需要把抽取产生的纵向空单元合并；模板/生成表里的空单元必须保持空白
+        _merge_vertical(table, rows)
     _repeat_header(table)
 
     gap = doc.add_paragraph()
@@ -592,9 +600,23 @@ def _append_stamps(paragraph, line: str, stamps: list[dict] | None) -> None:
             continue
 
 
+def _clean_stamp_placeholders(line: str, stamps: list[dict] | None) -> str:
+    """已经贴了印章/签字的落款行，去掉占位符文字，避免“章在图上方、文字还写待填写”。"""
+    if not stamps:
+        return line
+    available = {str(s.get("kind") or "") for s in stamps}
+    if not _stamp_targets(line, available):
+        return line
+    cleaned = re.sub(r"【待填写[^】]*】", "", line)
+    cleaned = re.sub(r"[_＿]{2,}", "", cleaned)
+    cleaned = re.sub(r"\s+$", "", cleaned)
+    return cleaned or line
+
+
 def _add_body_paragraph(doc: Document, line: str, stamps: list[dict] | None = None) -> None:
     if not line:
         return
+    line = _clean_stamp_placeholders(line, stamps)
     p = doc.add_paragraph()
     fmt = p.paragraph_format
     standalone = _is_standalone(line)
@@ -773,24 +795,30 @@ def _is_legacy_summary_table(rows: list[list[str]]) -> bool:
     )
 
 
-def _has_real_table(blocks: list[dict], kind: str) -> bool:
+def _is_real_special_table(rows: list[list[str]], kind: str) -> bool:
+    if not rows:
+        return False
+    if kind == "quote":
+        joined = "".join(str(c or "") for row in rows for c in row)
+        header = "".join(str(c or "") for c in rows[0]) if rows else ""
+        if "投标总报价" in joined:
+            return True
+        return "金额" in header and any(k in header for k in ("费用项目", "报价项", "报价"))
     markers = {
-        "quote": ("报价", "金额"),
         "performance": ("合同金额", "完成时间"),
         "personnel": ("姓名", "岗位"),
     }.get(kind, ())
     if not markers:
         return False
-    for block in blocks:
-        if block.get("type") != "table":
-            continue
-        rows = block.get("rows") or []
-        if not rows:
-            continue
-        joined = "".join(str(c or "") for c in rows[0])
-        if all(m in joined for m in markers):
-            return True
-    return False
+    joined = "".join(str(c or "") for c in rows[0])
+    return all(m in joined for m in markers)
+
+
+def _has_real_table(blocks: list[dict], kind: str) -> bool:
+    return any(
+        block.get("type") == "table" and _is_real_special_table(block.get("rows") or [], kind)
+        for block in blocks
+    )
 
 
 def _split_quote_item(item: str) -> tuple[str, str]:
@@ -861,6 +889,7 @@ def export_docx(
     out_path: str | Path,
     toc_pages: list[int] | None = None,
     template: Path | None = None,
+    include_pending: bool = True,
 ) -> Path:
     if template is not None:
         doc = _blank_from_template(Path(template))
@@ -933,9 +962,10 @@ def export_docx(
                     sec.get("strategy") == "template"
                     and _is_legacy_summary_table(rows)
                     and (special_rows or other_text)
+                    and not _is_real_special_table(rows, special_kind)
                 ):
                     continue
-                _add_table(doc, rows)
+                _add_table(doc, rows, merge_vertical=(sec.get("strategy") == "quoted"))
             else:
                 text = str(block.get("text") or "")
                 if _HINT_ONLY.fullmatch(text.strip()):
@@ -960,7 +990,7 @@ def export_docx(
         if count:
             pending.append((display, count))
 
-    if pending:
+    if pending and include_pending:
         appendix = doc.add_heading("附　待填清单", level=1)
         appendix.style = doc.styles["Heading 1"]
         intro = doc.add_paragraph()

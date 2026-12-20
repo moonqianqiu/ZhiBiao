@@ -10,6 +10,7 @@ export default function ExportPage() {
   const { tender, reload } = useTender(id);
   const [toc, setToc] = useState(false);
   const [verify, setVerify] = useState(false);
+  const [checklist, setChecklist] = useState(true);
   const [exportJobId, setExportJobId] = useState<string | null>(null);
   const [uploadingTemplate, setUploadingTemplate] = useState(false);
   const [history, setHistory] = useState<ExportRecord[]>([]);
@@ -62,7 +63,7 @@ export default function ExportPage() {
     setError(null);
     setNote(null);
     try {
-      const job = await api.exportJob(id, toc, verify);
+      const job = await api.exportJob(id, toc, verify, checklist);
       setExportJobId(job.id);
     } catch (e) {
       setError((e as Error).message);
@@ -185,6 +186,10 @@ export default function ExportPage() {
             <label className="check-inline">
               <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />
               核对页码（慢）
+            </label>
+            <label className="check-inline">
+              <input type="checkbox" checked={checklist} onChange={(e) => setChecklist(e.target.checked)} />
+              附带待填清单附录（内部）
             </label>
             <button
               className={`button ${canExport ? "primary" : "disabled"}`}

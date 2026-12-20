@@ -23,6 +23,7 @@ from app.core.models import (
     BidderProfile,
     Section,
     Tender,
+    TenderFact,
 )
 from app.extraction import extract_all
 from app.llm.client import LLMClient
@@ -31,7 +32,7 @@ from app.outline.builder import ScoreItemBrief
 from app.outline.forms import FormItem
 from app.parsing import parse_tender
 from app.parsing.dto import ParsedTender
-from app.services import clarify, jobs, knowledge, ocr, pipeline
+from app.services import clarify, fill, jobs, knowledge, ocr, pipeline
 from app.services.placeholders import find_placeholders
 
 log = logging.getLogger("zhibiao.agent.runner")
@@ -256,6 +257,7 @@ class WorkflowRunner:
             state["current_phase"] = phase
             run.state = state
             if message:
+                run.summary = message[:500]
                 store.add_event(
                     session,
                     run.id,
@@ -264,6 +266,22 @@ class WorkflowRunner:
                     {"from": old, "to": phase},
                 )
             store.sync_meta(session, run)
+
+    def _set_summary(self, run_id: UUID, message: str) -> None:
+        with SessionLocal() as session, session.begin():
+            run = session.get(store.WorkflowRun, run_id)
+            if run is None:
+                return
+            run.summary = message[:500]
+            store.sync_meta(session, run)
+
+    def _mark_task_running(self, task_id: UUID | None) -> None:
+        if task_id is None:
+            return
+        with SessionLocal() as session, session.begin():
+            task = session.get(store.WorkflowTask, task_id)
+            if task is not None and task.status == "pending":
+                store.start_task(session, task, "开始生成")
 
     def _interrupt(
         self,
@@ -598,6 +616,7 @@ class WorkflowRunner:
         task_ids: dict[int, UUID] = {}
         to_generate: list[dict[str, Any]] = []
         preserved: list[dict[str, Any]] = []
+        preserved_seqs: set[int] = set()
         with SessionLocal() as session, session.begin():
             run = session.get(store.WorkflowRun, run_id)
             if run is None:
@@ -615,6 +634,7 @@ class WorkflowRunner:
                     iteration=run.iteration,
                 )
                 if not created and task.status == "done":
+                    preserved_seqs.add(seq)
                     continue
                 existing = existing_rows.get(seq)
                 strategy = sec.get("strategy") or "llm"
@@ -628,6 +648,7 @@ class WorkflowRunner:
                         result={"preserved": True, "strategy": strategy},
                     )
                     preserved.append(sec)
+                    preserved_seqs.add(seq)
                     store.add_event(
                         session,
                         run.id,
@@ -636,7 +657,6 @@ class WorkflowRunner:
                         {"seq": seq, "strategy": strategy},
                     )
                     continue
-                store.start_task(session, task)
                 task_ids[seq] = task.id
                 to_generate.append(sec)
 
@@ -668,6 +688,7 @@ class WorkflowRunner:
             )
 
         def _generate_one(sec: dict[str, Any]) -> Any:
+            self._mark_task_running(task_ids.get(int(sec["seq"])))
             llm = LLMClient(self.cfg, on_usage=usage)
             llm.stage = "workflow:write"
             return _write(sec, llm=llm)
@@ -680,6 +701,10 @@ class WorkflowRunner:
 
         if llm_sections:
             workers = max(1, min(int(self.cfg.agent_write_concurrency), len(llm_sections)))
+            self._set_summary(
+                run_id,
+                f"章节写作中：共 {len(to_generate)} 章（模型 {len(llm_sections)} 章，并发 {workers}）",
+            )
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = {pool.submit(_generate_one, sec): sec for sec in llm_sections}
                 done_count = 0
@@ -688,6 +713,10 @@ class WorkflowRunner:
                     seq = int(sec["seq"])
                     done_count += 1
                     self.report(25 + 22 * done_count / max(1, len(llm_sections)), f"正在写作第 {seq} 章")
+                    self._set_summary(
+                        run_id,
+                        f"章节写作中：模型章已完成 {done_count}/{len(llm_sections)}（最近第 {seq} 章）",
+                    )
                     try:
                         drafts[seq] = fut.result()
                     except Exception as exc:  # noqa: BLE001
@@ -761,6 +790,8 @@ class WorkflowRunner:
             else:
                 for sec in sections:
                     seq = int(sec["seq"])
+                    if seq in preserved_seqs:
+                        continue
                     d = drafts[seq]
                     row = existing_rows.get(seq)
                     if row is None:
@@ -795,7 +826,10 @@ class WorkflowRunner:
                 session.flush()
                 gen_payload = pipeline._gen_from_session(session, tender_id)
                 pipeline._save(tender_id, "gen", gen_payload)
-                rows_by_seq = existing_rows
+                rows_by_seq = {
+                    row.seq: row
+                    for row in session.scalars(select(Section).where(Section.tender_id == tender_id))
+                }
 
             # 更新任务
             for sec in sections:
@@ -1273,6 +1307,10 @@ class WorkflowRunner:
             changed_seqs = [int(s) for s in (state.get("changed_seqs") or [])]
             before_fps = list(state.get("before_fix_fps") or [])
         self.report(89, "复核变更章节与规则检查")
+        if not changed_seqs:
+            # 中断恢复时可能已没有待复核章节：直接按现有审查台账流转，不重复全量审查、不消耗轮次
+            self._route_after_review(run_id)
+            return
         with SessionLocal() as session, session.begin():
             run = session.get(store.WorkflowRun, run_id)
             if run is None:
@@ -1304,9 +1342,6 @@ class WorkflowRunner:
                 {"iteration": iteration, "must_fix": must_fix_now},
             )
             store.sync_meta(session, run)
-        if not changed_seqs:
-            self._set_phase(run_id, "reviewing", "没有变更章节，重新审查全部成稿")
-            return
         decisions, conflicts, decision_text = self._run_decision_text(run_id)
         _, _, _, bidder_text, _ = self._load_common(tender_id)
         self.report(90, f"复审变更章节：第 {'、'.join(str(s) for s in changed_seqs)} 章")
@@ -1371,6 +1406,62 @@ class WorkflowRunner:
         self._route_after_review(run_id)
 
     # ------------------------------------------------------------------ finalizing
+    def _auto_fill_safe(self, tender_id: UUID) -> dict[str, Any]:
+        """定稿前用投标人资料/台账自动回填高置信度占位，低置信度仍留给人工确认。"""
+        choice_result = pipeline.apply_profile_choices(tender_id)
+        total_sections = int(choice_result.get("sections", 0))
+        total_replaced = int(choice_result.get("replaced", 0))
+        # apply_fills 会顺带规整拆行占位，规整后可能合并出新的可填槽位；补扫直到不再变化。
+        for _ in range(3):
+            with SessionLocal() as session:
+                bidder = session.scalar(select(BidderProfile).limit(1))
+                profile = (
+                    {key: str(getattr(bidder, key) or "") for key in fill.PROFILE_FIELDS}
+                    if bidder is not None
+                    else {}
+                )
+                facts: dict[str, str] = {}
+                for fact in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id)):
+                    value = (fact.value or "").strip()
+                    if not value:
+                        continue
+                    unit = (fact.unit or "").strip()
+                    if unit and unit not in value:
+                        value = f"{value} {unit}"
+                    facts[fact.fact_key] = value
+                tender_row = session.get(Tender, tender_id)
+                quote = ((tender_row.meta or {}).get("quote") or {}) if tender_row is not None else {}
+                rows = list(
+                    session.scalars(
+                        select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)
+                    )
+                )
+                placeholders = find_placeholders(rows, patterns=self.cfg.placeholder_patterns, limit=2000)
+            suggestions = fill.suggest(placeholders, profile, facts, quote=quote)
+            items = [
+                {
+                    "section_id": item["section_id"],
+                    "block_index": item.get("block_index"),
+                    "row": item.get("row"),
+                    "col": item.get("col"),
+                    "pattern": item["pattern"],
+                    "occurrence": item.get("occurrence", 0),
+                    "offset": item.get("offset"),
+                    "value": item["value"],
+                }
+                for item in suggestions
+                if (item.get("confidence") == "high" or item.get("field") == "date")
+                and item.get("value")
+            ]
+            if not items:
+                break
+            filled = pipeline.apply_fills(tender_id, items)
+            if not filled.get("replaced"):
+                break
+            total_sections += int(filled.get("sections", 0))
+            total_replaced += int(filled.get("replaced", 0))
+        return {"sections": total_sections, "replaced": total_replaced}
+
     def _phase_finalizing(self, run_id: UUID) -> None:
         self.report(97, "定稿检查：规则、审查与待填项")
         with SessionLocal() as session:
@@ -1378,6 +1469,20 @@ class WorkflowRunner:
             if run is None:
                 return
             tender_id = run.tender_id
+        filled = self._auto_fill_safe(tender_id)
+        if filled.get("replaced"):
+            with SessionLocal() as session, session.begin():
+                store.add_event(
+                    session,
+                    run_id,
+                    "autofill_applied",
+                    f"定稿前自动回填 {filled.get('replaced', 0)} 处高置信度/日期占位（{filled.get('sections', 0)} 章）",
+                    {"sections": filled.get("sections", 0), "replaced": filled.get("replaced", 0)},
+                )
+        with SessionLocal() as session:
+            run = session.get(store.WorkflowRun, run_id)
+            if run is None:
+                return
             state = dict(run.state or {})
             allow_rule = bool(state.get("allow_rule_blockers"))
             allow_placeholder = bool(state.get("allow_placeholders"))
@@ -1446,6 +1551,9 @@ class WorkflowRunner:
             stats = getattr(report, "stats", {}) or {}
             must_fix = int(stats.get("must_fix", 0) if isinstance(stats, dict) else 0)
             unverifiable = int(stats.get("unverifiable", 0) if isinstance(stats, dict) else 0)
+            placeholder_rows = find_placeholders(rows, patterns=self.cfg.placeholder_patterns, limit=200)
+            placeholder_count = len(placeholder_rows)
+
             if must_fix > 0 and not allow_rule:
                 must_issues = []
                 for result in getattr(report, "results", []) or []:
@@ -1458,23 +1566,29 @@ class WorkflowRunner:
                                 "reason": getattr(result, "reason", ""),
                             }
                         )
-                store.raise_interrupt(
-                    session,
-                    run,
-                    kind="rule_blockers",
-                    title="规则检查仍有必须修项",
-                    message=f"规则检查还有 {must_fix} 项必须修问题，建议到「检查」页处理后再导出；也可以选择忽略并完成流程（导出前仍会提示）。",
-                    payload={"must_fix": must_fix, "issues": must_issues[:12]},
-                    options=[
-                        {"action": "continue", "label": "忽略并完成流程"},
-                        {"action": "cancel", "label": "停止并保留当前稿"},
-                    ],
-                )
-                store.sync_meta(session, run)
-                return
+                # R21/R24 的告警和待填清单是同一件事：有占位符时只弹一次待填中断
+                effective = [
+                    issue
+                    for issue in must_issues
+                    if issue["rule_id"] not in ("R21", "R24")
+                    or (not allow_placeholder and placeholder_count == 0)
+                ]
+                if effective:
+                    store.raise_interrupt(
+                        session,
+                        run,
+                        kind="rule_blockers",
+                        title="规则检查仍有必须修项",
+                        message=f"规则检查还有 {len(effective)} 项必须修问题，建议到「检查」页处理后再导出；也可以选择忽略并完成流程（导出前仍会提示）。",
+                        payload={"must_fix": len(effective), "issues": effective[:12]},
+                        options=[
+                            {"action": "continue", "label": "忽略并完成流程"},
+                            {"action": "cancel", "label": "停止并保留当前稿"},
+                        ],
+                    )
+                    store.sync_meta(session, run)
+                    return
 
-            placeholder_rows = find_placeholders(rows, patterns=self.cfg.placeholder_patterns, limit=200)
-            placeholder_count = len(placeholder_rows)
             if placeholder_count > 0 and not allow_placeholder:
                 store.raise_interrupt(
                     session,

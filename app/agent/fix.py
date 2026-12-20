@@ -25,6 +25,44 @@ log = logging.getLogger("zhibiao.agent.fix")
 PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "fix.md"
 
 _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:%|％|万元|元|天|日历天|年|个月|小时|分钟|人|项|分)?")
+_COMPACT_RE = re.compile(r"\s+")
+# 自动修复不得引入资料中没有的具体履约资源；否则模型会把“自有车辆”换成“合作仓储”继续被审查抓到。
+_RESOURCE_RE = re.compile(
+    r"(?:自有|租赁|合作|本地化|自建|配备|增派|充足的?)?"
+    r"(?:仓储(?:调度)?中心|仓储资源|仓库|物资调度点|调度中心|配送车辆|配送人员|备用运力|运力调配方案|供应商|生产线|厂房)"
+)
+
+
+def _compact(text: str) -> str:
+    return _COMPACT_RE.sub("", text or "")
+
+
+def _unsupported_resource(new_text: str, old_text: str, evidence_text: str) -> str | None:
+    evidence = _compact(evidence_text)
+    old = _compact(old_text)
+    for m in _RESOURCE_RE.finditer(new_text or ""):
+        token = _compact(m.group(0))
+        if token and token not in evidence and token not in old:
+            return m.group(0)
+    return None
+
+
+def _unsupported_number(new_text: str, evidence_text: str, old_text: str) -> str | None:
+    """拦截证据里没有的新数字；但“X小时内响应”这类新增服务承诺允许补写。"""
+    evidence = _compact(evidence_text)
+    old = _compact(old_text)
+    for m in _NUMBER_RE.finditer(new_text):
+        token = m.group(0).strip()
+        if not token:
+            continue
+        compact_token = _compact(token)
+        if compact_token in evidence or compact_token in old:
+            continue
+        if compact_token.endswith(("小时", "分钟")):
+            # 响应/回访/补货时限属于合理服务承诺（含“不超过2小时”写法），允许补齐
+            continue
+        return token
+    return None
 
 
 def _find_all(haystack: str, needle: str) -> list[int]:
@@ -75,10 +113,12 @@ def _validate_new_text(
     hits = [w for w in (*cfg.gen_banned_words, *cfg.self_damage_patterns) if w in new_text]
     if hits:
         return "修改文本命中禁用词：" + "、".join(sorted(set(hits)))
-    for m in _NUMBER_RE.finditer(new_text):
-        token = m.group(0).strip()
-        if token and token not in evidence_text and token not in old_text:
-            return f"出现证据中没有的新数值：{token}"
+    unsupported = _unsupported_number(new_text, evidence_text, old_text)
+    if unsupported:
+        return f"出现证据中没有的新数值：{unsupported}"
+    resource = _unsupported_resource(new_text, old_text, evidence_text)
+    if resource:
+        return f"引入资料中没有的具体资源：{resource}"
     return None
 
 
@@ -191,10 +231,12 @@ def _evaluate_rewrite(
     hits = [w for w in (*cfg.gen_banned_words, *cfg.self_damage_patterns) if w in candidate]
     if hits:
         return "重写正文命中禁用词：" + "、".join(sorted(set(hits)))
-    for m in _NUMBER_RE.finditer(candidate):
-        token = m.group(0).strip()
-        if token and token not in evidence_text and token not in current_body:
-            return f"出现证据中没有的新数值：{token}"
+    unsupported = _unsupported_number(candidate, evidence_text, current_body)
+    if unsupported:
+        return f"出现证据中没有的新数值：{unsupported}"
+    resource = _unsupported_resource(candidate, current_body, evidence_text)
+    if resource:
+        return f"重写正文引入资料中没有的具体资源：{resource}"
     return None
 
 

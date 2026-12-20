@@ -90,10 +90,21 @@ def _tokens(text: str, patterns: Iterable[str]) -> list[tuple[int, int, str, boo
         for m in regex.finditer(text):
             spans.append((m.start(), m.end(), m.group(0), True))
 
-    # 中文括号示例值与空标签；和上面的日期模板重叠时由后面的过滤统一去重
+    # 中文括号示例值与空标签；和上面的日期模板重叠时由后面的过滤统一去重。
+    # 下划线后紧跟示例标签（如“________（项目名称）”）是一个整体空位：
+    # 只替下划线会留下“（项目名称）”，下一轮回填又会把标签当新空位填一遍。
     for m in _EXAMPLE_PAREN.finditer(text):
-        before = text[max(0, m.start() - 6) : m.start()]
-        if any(ch in before for ch in "_＿【"):
+        left = m.start() - 1
+        while left >= 0 and text[left] in " \t":
+            left -= 1
+        if left >= 0 and text[left] in "_＿":
+            start = left
+            while start > 0 and text[start - 1] in "_＿":
+                start -= 1
+            spans.append((start, m.end(), text[start : m.end()], False))
+            continue
+        before = text[max(0, m.start() - 1) : m.start()]
+        if before == "【":
             continue
         spans.append((m.start(), m.end(), m.group(0), False))
 

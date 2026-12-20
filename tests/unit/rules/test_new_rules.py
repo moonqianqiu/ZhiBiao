@@ -95,6 +95,19 @@ def test_r09_no_qualification_response() -> None:
     assert r09_qualification.rule.evaluate(ctx)[0].state is State.MUST_FIX
 
 
+def test_r09_non_qualification_clause_is_unverifiable() -> None:
+    ctx = _ctx(
+        facts={
+            "qualification_summary": FactView(
+                key="qualification_summary",
+                value="投标人必须携带法定代表人授权委托书原件及身份证复印件；不允许分包；投标有效期90日历天",
+            )
+        },
+        sections=[SectionView(id=1, title="技术方案", body="施工部署如下。")],
+    )
+    assert r09_qualification.rule.evaluate(ctx)[0].state is State.UNVERIFIABLE
+
+
 def test_r10_no_performance_section() -> None:
     ctx = _ctx(score_items=[ScoreItemView(id=1, factor="业绩", standard="近三年不少于3个类似业绩")])
     assert r10_performance.rule.evaluate(ctx)[0].state is State.MUST_FIX

@@ -846,7 +846,7 @@ def autofill(
         select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)
     ).all()
     placeholders = find_placeholders(rows, get_settings().placeholder_patterns)
-    suggestions = fill.suggest(placeholders, profile, facts)
+    suggestions = fill.suggest(placeholders, profile, facts, quote=quote)
 
     if body.dry_run:
         items = suggestions
@@ -1160,6 +1160,7 @@ def export_job(
     tender_id: UUID,
     toc: bool = Query(False, description="是否先渲染一遍写入目录页码（需要 Word 或 LibreOffice）"),
     verify: bool = Query(False, description="导出后渲染成品并核对页码（需要 Word 或 LibreOffice，较慢）"),
+    checklist: bool = Query(True, description="是否附带内部用的待填清单附录"),
     session: Session = Depends(get_session),
 ) -> JobOut:
     """把导出丢进任务队列：页面不用干等一次 20 秒以上的请求。"""
@@ -1171,14 +1172,16 @@ def export_job(
     )
     if active is not None:
         raise HTTPException(status_code=409, detail="有任务在跑，等它结束再导出")
-    job = jobs.enqueue(session, tender_id, "export", {"toc": toc, "verify": verify})
+    job = jobs.enqueue(
+        session, tender_id, "export", {"toc": toc, "verify": verify, "checklist": checklist}
+    )
     audit.record(
         session,
         "export.request",
         object_type="tender",
         object_id=tender_id,
         tender_id=tender_id,
-        detail={"toc": toc, "verify": verify, "job_id": job.id},
+        detail={"toc": toc, "verify": verify, "checklist": checklist, "job_id": job.id},
     )
     session.commit()
     return JobOut.model_validate(job)
@@ -1343,6 +1346,7 @@ def export_docx(
     tender_id: UUID,
     toc: bool = Query(False, description="是否先渲染一遍写入目录页码（需要 Word 或 LibreOffice）"),
     verify: bool = Query(False, description="导出后渲染成品并核对页码（需要 Word 或 LibreOffice，较慢）"),
+    checklist: bool = Query(True, description="是否附带内部用的待填清单附录"),
     session: Session = Depends(get_session),
 ) -> FileResponse:
     tender = _get_tender(session, tender_id)
@@ -1352,7 +1356,7 @@ def export_docx(
     stem = Path(tender.filename).stem or "投标文件"
     out = pipeline.export_out_path(tender_id)
     try:
-        pipeline.export_tender(tender_id, out, with_toc=toc, verify=verify)
+        pipeline.export_tender(tender_id, out, with_toc=toc, verify=verify, with_checklist=checklist)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     audit.log_action(
@@ -1360,7 +1364,7 @@ def export_docx(
         object_type="tender",
         object_id=tender_id,
         tender_id=tender_id,
-        detail={"file": out.name, "toc": toc, "verify": verify},
+        detail={"file": out.name, "toc": toc, "verify": verify, "checklist": checklist},
     )
 
     download_name = f"{stem}_投标文件.docx"

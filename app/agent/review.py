@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -27,9 +28,24 @@ LOCAL_TZ = ZoneInfo("Asia/Shanghai")
 PROHIBITED_AUTOFIX_TERMS = (
     "资质",
     "证书",
+    "证书编号",
+    "营业执照",
+    "信用",
+    "社保",
+    "纳税",
+    "有效期",
+    "法定",
+    "签章",
+    "盖章",
+    "签字",
+    "授权",
+    "声明",
+)
+# 需要补充/修改企业事实时仍交给人工；单纯对齐前后矛盾（如团队分组、指标口径）允许自动修复
+_FACT_TERMS = (
     "业绩",
-    "人员",
     "项目经理",
+    "人员",
     "团队",
     "报价",
     "金额",
@@ -37,21 +53,9 @@ PROHIBITED_AUTOFIX_TERMS = (
     "财务",
     "营收",
     "资产",
-    "承诺",
-    "法定",
-    "签章",
-    "盖章",
-    "签字",
-    "授权",
-    "声明",
-    "营业执照",
-    "信用",
-    "社保",
-    "纳税",
-    "有效期",
-    "证书编号",
     "合同金额",
 )
+_FACT_ACTION = re.compile(r"缺少|缺失|未提供|未附|未列|补充|增加|新增|出具|提供")
 
 
 def auto_fixable_policy(section: Section, item: dict[str, Any]) -> bool:
@@ -65,7 +69,84 @@ def auto_fixable_policy(section: Section, item: dict[str, Any]) -> bool:
     )
     if any(term in text for term in PROHIBITED_AUTOFIX_TERMS):
         return False
+    if _FACT_ACTION.search(text) and any(term in text for term in _FACT_TERMS):
+        return False
     return True
+
+
+_KEY_NUMBER_RE = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:%|％|万元|元|个?工作日|日历天|天|小时|分钟|年|个月|人|名|项)"
+)
+
+
+def _number_digest(rows: list[Section]) -> str:
+    """提取各章含工期/金额/人数等有限额或量化单位的句子，供审查做跨章数字对账。"""
+    lines: list[str] = []
+    seen: set[str] = set()
+    total_chars = 0
+    for row in rows:
+        if (row.strategy or "") != "llm" or not (row.body or "").strip():
+            continue
+        for sentence in re.split(r"[。！？；\n]", row.body):
+            text = " ".join(sentence.split())
+            if len(text) < 6 or not _KEY_NUMBER_RE.search(text) or text in seen:
+                continue
+            seen.add(text)
+            line = f"第{row.seq}章：{text[:110]}"
+            if total_chars + len(line) > 3600 or len(lines) >= 45:
+                return "\n".join(lines)
+            lines.append(line)
+            total_chars += len(line)
+    return "\n".join(lines)
+
+
+def _norm_quote(text: str) -> str:
+    return "".join(str(text or "").split())
+
+
+_QUANT_CLAIM_WORDS = ("量化", "比率", "比例", "百分比", "数量", "人数")
+_RESOURCE_CLAIM_WORDS = (
+    "具体资源", "资产", "车辆", "仓储", "仓库", "调度中心", "场地", "供应商", "生产线", "厂房",
+)
+_QUANT_IN_QUOTE = re.compile(r"\d|[一二三四五六七八九十百千万零两]+(?:名|人|个|家|辆|处|%)")
+
+
+def _ungrounded_claim(item: dict[str, Any]) -> bool:
+    """审查模型把“适量/满足需求”误读成具体数字或资源时，过滤掉这类凭空挑刺。"""
+    issue = str(item.get("issue") or "")
+    quote = str(item.get("quote") or "")
+    if any(w in issue for w in _QUANT_CLAIM_WORDS) and not _QUANT_IN_QUOTE.search(quote):
+        return True
+    if any(w in issue for w in _RESOURCE_CLAIM_WORDS):
+        if not any(w in quote for w in _RESOURCE_CLAIM_WORDS) and not re.search(r"\d", quote):
+            return True
+    return False
+
+
+def _repeat_of_resolved(
+    existing: dict[str, AgentFinding],
+    *,
+    section_seq: int,
+    category: str,
+    quote: str,
+) -> bool:
+    """同一段原文已被修复/接受后，同类一致性问题不要换措辞反复重开。"""
+    if category not in ("前后一致", "台账一致性"):
+        return False
+    current = _norm_quote(quote)
+    if len(current) < 8:
+        return False
+    for f in existing.values():
+        if f.section_seq != section_seq or f.status not in ("verified", "fixed_candidate", "wont_fix", "accepted"):
+            continue
+        if f.category not in ("前后一致", "台账一致性"):
+            continue
+        old = _norm_quote(f.quote)
+        if not old:
+            continue
+        if current in old or old in current:
+            return True
+    return False
 
 
 def _now_label() -> str:
@@ -175,6 +256,12 @@ def review_sections(
         bidder_text,
         decision_block(decisions, conflicts),
     )
+    digest = _number_digest(rows)
+    if digest:
+        context += (
+            "\n\n【全文关键数字索引（来自各章，用于发现跨章矛盾；仅作对账线索）】\n"
+            + digest
+        )
     outline_by_seq = {
         int(s["seq"]): s for s in outline.get("sections") or [] if isinstance(s, dict) and s.get("seq")
     }
@@ -198,11 +285,33 @@ def review_sections(
     total_limit = max(1, cfg.review_max_findings_total)
     cleaned_all: list[dict[str, Any]] = []
     seen_keys: set[tuple[int, str, str]] = set()
+    with SessionLocal() as session:
+        resolved_rows = list(
+            session.scalars(
+                select(AgentFinding)
+                .where(
+                    AgentFinding.run_id == run_id,
+                    AgentFinding.status.in_(("verified", "fixed_candidate", "wont_fix", "accepted")),
+                )
+                .order_by(AgentFinding.updated_at.desc())
+                .limit(16)
+            )
+        )
+    history_lines = [
+        f"- 第{f.section_seq}章 [{f.status}/{f.category}] 原文“{f.quote[:40]}”：{f.issue[:70]}"
+        for f in resolved_rows
+    ]
+    history_block = (
+        "\n【已处理/已验证问题（不要换角度重复提相同意见）】\n" + "\n".join(history_lines) + "\n"
+        if history_lines
+        else ""
+    )
 
     for idx, batch in enumerate(batches, start=1):
         chapter_text = "\n\n".join(text_value for _seq, text_value in batch)
         user = (
             f"{context}\n\n"
+            f"{history_block}"
             f"【待审查成稿（第 {idx}/{len(batches)} 批）】\n{chapter_text}\n\n"
             f"这一批最多输出 {per_batch} 条 findings，按严重度从高到低。"
         )
@@ -211,7 +320,12 @@ def review_sections(
         except LLMUnavailable as exc:
             raise RuntimeError(f"独立审查调用失败：{exc}") from exc
         cleaned = normalize_findings(raw, bodies, max_findings=per_batch)
+        grounded = []
         for item in cleaned:
+            if _ungrounded_claim(item):
+                continue
+            grounded.append(item)
+        for item in grounded:
             key = (int(item["section_seq"]), item["quote"][:40], item["issue"][:40])
             if key in seen_keys:
                 continue
@@ -251,22 +365,31 @@ def review_sections(
                 finding.suggestion = item["suggestion"]
                 finding.section_id = row.id
                 finding.auto_fixable = auto_ok
-                if finding.status in ("verified", "fixed", "wont_fix", "accepted", "needs_user"):
-                    # 已关闭/待人工的问题又被审出来：重新打开；待人工的保持待人工
-                    if finding.status == "needs_user":
-                        finding.requires_user_input = True
-                    elif finding.status == "wont_fix":
-                        finding.status = "wont_fix"
-                    else:
-                        finding.status = "open" if auto_ok and finding.attempts < max_attempts else "needs_user"
-                        finding.requires_user_input = finding.status == "needs_user"
-                        stats["reopened"] += 1
+                if finding.status == "accepted":
+                    # 用户已明确“接受不改”，后续复审不能把人工决定重新打开
+                    pass
+                elif finding.status == "needs_user":
+                    finding.requires_user_input = True
+                elif finding.status == "wont_fix":
+                    finding.status = "wont_fix"
+                elif finding.status in ("verified", "fixed"):
+                    finding.status = "open" if auto_ok and finding.attempts < max_attempts else "needs_user"
+                    finding.requires_user_input = finding.status == "needs_user"
+                    stats["reopened"] += 1
                 elif finding.status in ("fixed_candidate",):
                     # 修完又被同一轮复审指出：回到 open（尝试次数已计入）
                     finding.status = "open" if finding.attempts < max_attempts else "needs_user"
                     finding.requires_user_input = finding.status == "needs_user"
                     stats["reopened"] += 1
                 seen_ids.add(finding.id)
+            elif _repeat_of_resolved(
+                existing,
+                section_seq=seq,
+                category=item["category"],
+                quote=item["quote"],
+            ):
+                stats["repeated"] = stats.get("repeated", 0) + 1
+                continue
             else:
                 if auto_ok:
                     status = "open"
@@ -333,11 +456,26 @@ def review_sections(
                 finding.last_seen_iteration = iteration
                 _mark_verified(finding)
                 stats["verified"] += 1
-            elif finding.status in ("open", "fixing") and finding.attempts > 0:
-                finding.status = "verified"
-                finding.last_seen_iteration = iteration
-                _mark_verified(finding)
-                stats["verified"] += 1
+            elif finding.status == "needs_user":
+                flagged_row = row_by_seq.get(finding.section_seq)
+                current_body = (flagged_row.body or "") if flagged_row is not None else ""
+                if finding.quote and finding.quote not in current_body:
+                    # 待人工的原文已被后续自动修复删除：视为问题已消除，不再阻塞流程
+                    finding.status = "verified"
+                    finding.requires_user_input = False
+                    finding.last_seen_iteration = iteration
+                    stats["verified"] += 1
+            elif finding.status in ("open", "fixing"):
+                if finding.attempts > 0:
+                    finding.status = "verified"
+                    finding.last_seen_iteration = iteration
+                    _mark_verified(finding)
+                    stats["verified"] += 1
+                else:
+                    # 复审未再复现且从未进入修复：按“保留不改”收起，避免旧 open 卡住流程
+                    finding.status = "wont_fix"
+                    finding.requires_user_input = False
+                    stats["closed_unseen"] = stats.get("closed_unseen", 0) + 1
 
         sync_ai_review(session, run_id, tender_id, model_name)
 

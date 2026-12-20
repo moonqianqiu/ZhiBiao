@@ -9,7 +9,12 @@ from typing import Any
 
 from app.agent.context import write_user_prompt
 from app.config import Settings
-from app.generation.blocks import blocks_to_text, quoted_blocks, split_paragraphs
+from app.generation.blocks import (
+    blocks_to_text,
+    find_page_by_title,
+    quoted_blocks,
+    split_paragraphs,
+)
 from app.generation.branches import (
     base_draft,
     build_placeholder_blocks,
@@ -104,8 +109,11 @@ def write_section(
             for t in p.get("tables", []):
                 tables[t["index"]] = t
         source_blocks = None
-        if source_page and source_page in pages:
-            source_blocks = quoted_blocks(title, int(source_page), pages, tables) or None
+        page_no = source_page or find_page_by_title(title, pages)
+        if page_no and not source_page:
+            source_page = int(page_no)
+        if page_no and int(page_no) in pages:
+            source_blocks = quoted_blocks(title, int(page_no), pages, tables) or None
         if source_blocks:
             blocks = source_blocks
         else:

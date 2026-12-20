@@ -137,6 +137,109 @@ def test_fix_validation_blocks_banned_words_and_unbacked_numbers() -> None:
     )
 
 
+def test_fix_validation_allows_new_response_sla_but_blocks_new_amount() -> None:
+    cfg = get_settings()
+    evidence = "本项目工期为 90 日历天，质保期为 2 年。"
+    assert (
+        _validate_new_text(
+            new_text="我方提供 7×24 小时服务，一般问题 1小时内响应。",
+            old_text="我方提供 7×24 小时服务。",
+            evidence_text=evidence,
+            cfg=cfg,
+            target_words=200,
+        )
+        is None
+    )
+    err = _validate_new_text(
+        new_text="我公司类似业绩合同金额 120 万元。",
+        old_text="我公司具有类似业绩。",
+        evidence_text=evidence,
+        cfg=cfg,
+        target_words=200,
+    )
+    assert err and "120" in err
+    assert (
+        _validate_new_text(
+            new_text="售后问题响应时间不超过2小时",
+            old_text="售后问题响应时间不超过24小时",
+            evidence_text=evidence,
+            cfg=cfg,
+            target_words=200,
+        )
+        is None
+    )
+
+
+def test_ungrounded_claim_filters_fake_quantity_and_resource_claims() -> None:
+    from app.agent.review import _ungrounded_claim
+
+    assert _ungrounded_claim(
+        {"issue": "正文出现未记载的应急物资预留比例", "quote": "预留适量应急物资"}
+    )
+    assert _ungrounded_claim(
+        {"issue": "正文出现未记载的专职售后人员数量", "quote": "配备满足项目需求的售后人员"}
+    )
+    assert not _ungrounded_claim(
+        {"issue": "正文出现未记载的应急物资预留比例 5%", "quote": "预留5%应急物资"}
+    )
+    assert not _ungrounded_claim(
+        {"issue": "关键点分析偏离履约实质", "quote": "我方承诺投标有效期满足90日历天"}
+    )
+
+
+def test_fix_validation_blocks_new_unbacked_resource_replacement() -> None:
+    cfg = get_settings()
+    evidence = "投标人资料：职工会员普惠服务，办公地址北京市海淀区。"
+    err = _validate_new_text(
+        new_text="我方依托本地化仓储调度中心及配送协调机制完成备货。",
+        old_text="我方依托合作仓储资源完成备货。",
+        evidence_text=evidence,
+        cfg=cfg,
+        target_words=200,
+    )
+    assert err and "调度中心" in err
+    assert (
+        _validate_new_text(
+            new_text="我方按招标文件要求制定配送保障方案，明确专人对接与应急响应机制。",
+            old_text="我方依托合作仓储资源完成备货。",
+            evidence_text=evidence,
+            cfg=cfg,
+            target_words=200,
+        )
+        is None
+    )
+
+
+def test_repeat_of_resolved_skips_same_quote_consistency_loop() -> None:
+    from app.agent.review import _repeat_of_resolved
+
+    old = SimpleNamespace(
+        section_seq=16,
+        status="verified",
+        category="前后一致",
+        quote="售后响应时间不超过2小时",
+    )
+    existing = {"old": old}
+    assert _repeat_of_resolved(
+        existing,
+        section_seq=16,
+        category="台账一致性",
+        quote="售后响应时间不超过2小时，售后专员在配送完成后24小时内完成回访",
+    )
+    assert not _repeat_of_resolved(
+        existing,
+        section_seq=16,
+        category="空泛套话",
+        quote="售后响应时间不超过2小时",
+    )
+    assert not _repeat_of_resolved(
+        existing,
+        section_seq=15,
+        category="台账一致性",
+        quote="售后响应时间不超过2小时",
+    )
+
+
 def _cleanup(ids: dict[str, list]) -> None:
     with SessionLocal() as session, session.begin():
         run_ids = ids.get("run_ids") or []
@@ -456,6 +559,114 @@ def test_runner_improve_review_fix_verify_and_rollback_with_fake_llm(monkeypatch
             assert section.body != fixed_body
         assert _FakeLLM.review_calls >= 2
         assert _FakeLLM.fix_calls == 1
+    finally:
+        with SessionLocal() as session, session.begin():
+            if tender_id is not None:
+                session.query(Issue).filter(Issue.tender_id == tender_id).delete(synchronize_session=False)
+                session.query(SectionRevision).filter(SectionRevision.tender_id == tender_id).delete(synchronize_session=False)
+                session.query(Section).filter(Section.tender_id == tender_id).delete(synchronize_session=False)
+        _cleanup(ids)
+        if tender_id is not None:
+            shutil.rmtree(pipeline.artifacts_dir(tender_id), ignore_errors=True)
+
+
+def test_runner_writing_keeps_existing_template_and_writes_new_section(monkeypatch) -> None:
+    class _WriteLLM:
+        def __init__(self, cfg=None, on_usage=None) -> None:
+            self.available = True
+
+        def call_text(self, system: str, user: str, max_tokens: int | None = None) -> str:
+            return "第二章 项目理解\n我方将按照招标文件要求组织实施，确保质量与进度。"
+
+    for mod in (runner,):
+        monkeypatch.setattr(mod, "LLMClient", _WriteLLM)
+    monkeypatch.setattr(runner.knowledge, "search_for_generation", lambda *a, **k: ("", []))
+
+    cfg = get_settings().model_copy(update={"agent_write_concurrency": 1})
+    ids: dict[str, list] = {"run_ids": [], "tender_ids": [], "user_ids": []}
+    tender_id = None
+    try:
+        with SessionLocal() as session, session.begin():
+            tender = Tender(filename=f"wf_write_{uuid4().hex}.pdf", status="ready", meta={"can_export": False})
+            session.add(tender)
+            session.flush()
+            tender_id = tender.id
+            ids["tender_ids"].append(tender.id)
+            session.add(
+                Section(
+                    tender_id=tender.id,
+                    seq=1,
+                    title="投标人资格声明书",
+                    strategy="template",
+                    body="已保留的资格声明书正文。",
+                    word_count=11,
+                    target_words=100,
+                    blocks=[{"type": "text", "text": "已保留的资格声明书正文。"}],
+                    blocking_issues=[],
+                    citations=[],
+                    version=1,
+                )
+            )
+            run = store.create_run(session, tender.id, "full", None, cfg, max_iterations=1)
+            run.state = {"write_seqs": [1, 2]}
+            run_id = run.id
+            ids["run_ids"].append(run.id)
+        pipeline._save(tender_id, "parse", {"pages": [{"page": 1, "text": "测试招标文件"}], "warnings": []})
+        pipeline._save(
+            tender_id,
+            "extract",
+            {
+                "facts": [
+                    {"fact_key": "project_name", "value": "测试项目", "state": "ok", "page": 1},
+                    {"fact_key": "project_number", "value": "TEST-2026-001", "state": "ok", "page": 1},
+                ],
+                "scores": [],
+                "rejects": [],
+                "formats": [],
+            },
+        )
+        pipeline._save(
+            tender_id,
+            "outline",
+            {
+                "sections": [
+                    {
+                        "id": 1,
+                        "seq": 1,
+                        "title": "投标人资格声明书",
+                        "strategy": "template",
+                        "target_words": 100,
+                        "score_item_ids": [],
+                    },
+                    {
+                        "id": 2,
+                        "seq": 2,
+                        "title": "项目理解",
+                        "strategy": "llm",
+                        "target_words": 100,
+                        "score_item_ids": [],
+                    },
+                ]
+            },
+        )
+        with SessionLocal() as session:
+            tender_id = ids["tender_ids"][0]
+            run_id = ids["run_ids"][0]
+        runner.WorkflowRunner(cfg=cfg)._phase_writing(run_id, store.RunUsage(run_id, tender_id))
+        with SessionLocal() as session:
+            rows = {
+                row.seq: row
+                for row in session.scalars(select(Section).where(Section.tender_id == tender_id))
+            }
+            assert rows[1].body == "已保留的资格声明书正文。"
+            assert rows[2].body and "我方将按照招标文件要求组织实施" in rows[2].body
+            tasks = {
+                task.task_key: task.status
+                for task in session.scalars(select(WorkflowTask).where(WorkflowTask.run_id == run_id))
+            }
+            assert tasks["write:1"] == "done" and tasks["write:2"] == "done"
+            run = session.get(WorkflowRun, run_id)
+            assert run is not None and run.phase == "checking"
     finally:
         with SessionLocal() as session, session.begin():
             if tender_id is not None:

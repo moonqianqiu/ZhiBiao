@@ -182,6 +182,15 @@ def normalize_findings(
             seq = next((k for k, body in sections.items() if quote and quote[:30] in body), 0)
         if seq not in sections:
             continue
+        squashed_quote = "".join(quote.split())
+        if not squashed_quote or squashed_quote not in "".join(sections[seq].split()):
+            # 引文必须逐字来自成稿；模型凭记忆引用已被修复删掉的旧句子时直接丢弃
+            seq = next(
+                (k for k, body in sections.items() if squashed_quote and squashed_quote in "".join(body.split())),
+                0,
+            )
+            if seq not in sections:
+                continue
         severity = str(item.get("severity") or "").strip().lower()
         severity = {"高": "high", "中": "medium", "低": "low"}.get(severity, severity)
         if severity not in SEVERITIES:

@@ -9,7 +9,10 @@ from __future__ import annotations
 import re
 from dataclasses import asdict
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Iterable
+
+from app.rules._text import parse_money
 
 # 与 BidderProfile 的文本列保持一致；路由按这份清单读取投标人资料
 PROFILE_FIELDS: tuple[str, ...] = (
@@ -48,6 +51,7 @@ PROFILE_FIELDS: tuple[str, ...] = (
     "key_component",
     "key_process",
     "product_cost_ratio",
+    "disabled_welfare_unit",
 )
 
 # 字段 -> 中文名，用于页面提示
@@ -87,6 +91,7 @@ FIELD_LABELS: dict[str, str] = {
     "key_component": "关键组件",
     "key_process": "关键工序",
     "product_cost_ratio": "产品成本占比",
+    "disabled_welfare_unit": "残疾人福利性单位",
     "bid_total": "投标总报价",
     "project_name": "项目名称",
     "project_code": "项目编号",
@@ -244,13 +249,132 @@ _SIGN_HINTS = ("签字", "盖章", "公章", "签章")
 _MEDIUM_FIELDS = {"scope"}
 
 
+_CN_DIGITS = "零壹贰叁肆伍陆柒捌玖"
+_CN_UNITS4 = ("", "拾", "佰", "仟")
+_CN_GROUPS = ("", "万", "亿", "万亿")
+_UNITS = ("亿元", "万元", "元", "人", "%", "个", "项", "份", "年", "月", "日")
+
+
+def _upper_four(n: int) -> str:
+    out = ""
+    pending_zero = False
+    for power in range(3, -1, -1):
+        digit = (n // (10**power)) % 10
+        if digit == 0:
+            if out:
+                pending_zero = True
+            continue
+        if pending_zero:
+            out += "零"
+            pending_zero = False
+        out += _CN_DIGITS[digit] + _CN_UNITS4[power]
+    return out
+
+
+def cny_upper(amount: Decimal) -> str:
+    """金额转中文大写（元/角/分），用于自动回填“投标总报价（大写）”。"""
+    cents = int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    if cents == 0:
+        return "零元整"
+    yuan, rem = divmod(cents, 100)
+    jiao, fen = divmod(rem, 10)
+    integer = ""
+    if yuan:
+        groups: list[int] = []
+        left = yuan
+        while left:
+            groups.append(left % 10000)
+            left //= 10000
+        need_zero = False
+        for idx in range(len(groups) - 1, -1, -1):
+            group = groups[idx]
+            if group == 0:
+                if integer:
+                    need_zero = True
+                continue
+            if integer and (need_zero or group < 1000):
+                integer += "零"
+            integer += _upper_four(group) + _CN_GROUPS[idx]
+            need_zero = False
+        integer += "元"
+    result = integer
+    if jiao == 0 and fen == 0:
+        return result + "整"
+    if jiao:
+        result += _CN_DIGITS[jiao] + "角"
+    elif integer:
+        result += "零"
+    if fen:
+        result += _CN_DIGITS[fen] + "分"
+    return result
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[\s　:：、，,。.；;（）()]", "", text or "")
+
+
+def _split_quote_item(raw: str) -> tuple[str, Decimal | None]:
+    text = (raw or "").strip()
+    match = re.match(r"^(.+?)[\s:：=]+([¥￥]?[\d,，.]+\s*(?:亿元|万元|亿|万|元)?)$", text)
+    if match is None:
+        match = re.match(r"^(.+?)([¥￥]?[\d,，.]+\s*(?:亿元|万元|亿|万|元)?)$", text)
+    if match is None:
+        return "", None
+    return match.group(1).strip(), parse_money(match.group(2))
+
+
+def _quote_values(quote: dict | None) -> tuple[str, str, dict[str, str]]:
+    if not quote:
+        return "", "", {}
+    total = parse_money(str(quote.get("total") or ""))
+    small = f"¥{total:,.2f}" if total is not None else ""
+    upper = "人民币" + cny_upper(total) if total is not None else ""
+    items: dict[str, str] = {}
+    for raw in quote.get("items") or []:
+        name, amount = _split_quote_item(str(raw))
+        if name and amount is not None:
+            items[_compact(name)] = f"{amount:,.2f}"
+    return small, upper, items
+
+
+def _match_quote_item(pattern: str, snippet: str, items: dict[str, str]) -> str | None:
+    haystack = _compact(pattern) + "|" + _compact(snippet)
+    for name in sorted(items, key=len, reverse=True):
+        if name and name in haystack:
+            return name
+    return None
+
+
+def _strip_adjacent_unit(value: str, after: str) -> str:
+    """模板空位后已带单位（如“______万元”）时，值里不再重复写一遍。"""
+    text = after.lstrip()
+    for unit in _UNITS:
+        if value.endswith(unit) and text.startswith(unit):
+            return value[: -len(unit)].rstrip()
+    return value
+
+
 def match_field(text: str) -> tuple[str | None, str | None]:
-    """在占位符上下文里找最长的字段关键词。"""
+    """在文本里找最长的字段关键词。"""
     best: tuple[str, str] | None = None
     for keyword, field in KEYWORDS:
         if keyword in text and (best is None or len(keyword) > len(best[0])):
             best = (keyword, field)
     return (best[1], best[0]) if best else (None, None)
+
+
+def _nearest_keyword_backward(text: str) -> tuple[str | None, str | None]:
+    """找紧邻占位符之前的字段关键词；同一句里多个空位按“离谁最近”归属。"""
+    best: tuple[int, int, str, str] | None = None
+    for keyword, field in KEYWORDS:
+        pos = text.rfind(keyword)
+        if pos < 0:
+            continue
+        end = pos + len(keyword)
+        rank = (end, len(keyword))
+        if best is None or rank > (best[0], best[1]):
+            best = (end, len(keyword), field, keyword)
+    return (best[2], best[3]) if best else (None, None)
 
 
 def _locate(text: str, pattern: str, occurrence: int = 0, offset: int | None = None) -> int:
@@ -288,6 +412,27 @@ def match_field_at(
             return "legal_rep", "法定代表人"
         if ("委托代理人" in before or "授权代表" in before) and any(hint in before for hint in _SIGN_HINTS):
             return "authorized_rep", "委托代理人"
+        if re.search(r"(?:制造商为|生产厂(?:名)?为|厂名为)\s*$", before[-16:]):
+            return "manufacturer", "制造商"
+        # 声明函“参加（单位名称）的（项目名称）采购活动”：这里的单位是采购人，不是投标人
+        if re.search(r"参加\s*$", before) and pattern.strip() in (
+            "（单位名称）",
+            "（采购人名称）",
+            "（招标人名称）",
+            "（采购单位名称）",
+        ):
+            return "tenderer", "招标人"
+        # 占位符本身带中文标签时优先认它，例如“（项目名称）”“（标的名称）”
+        if pattern.strip():
+            pfield, pkeyword = match_field(pattern)
+            if pfield:
+                return pfield, pkeyword
+        # 否则只看紧挨占位符之前的最近关键词，避免同一句里其它字段抢匹配
+        nearest_field, nearest_keyword = _nearest_keyword_backward(before)
+        if nearest_field:
+            return nearest_field, nearest_keyword
+        # 最后才看紧邻占位符之后的一小段
+        return match_field(after[:24]) if after else (None, None)
     return match_field(text)
 
 
@@ -296,21 +441,40 @@ def suggest(
     profile: dict[str, str],
     facts: dict[str, str],
     today: date | None = None,
+    quote: dict | None = None,
 ) -> list[dict]:
     """给每个占位符配一个建议值；拿不准的标低置信度，不参与自动填。"""
     today = today or date.today()
+    quote_total, quote_upper, quote_items = _quote_values(quote)
     out: list[dict] = []
     for item in placeholders:
         full_text = getattr(item, "context", "") or ""
         text = full_text or item.snippet
+        pattern = getattr(item, "pattern", "")
         field, keyword = match_field_at(
             text,
-            getattr(item, "pattern", ""),
+            pattern,
             getattr(item, "occurrence", 0),
             getattr(item, "offset", 0) if full_text else None,
         )
         if field is None and full_text:
             field, keyword = match_field_at(item.snippet)
+        quote_item = _match_quote_item(pattern, item.snippet, quote_items)
+        if quote_item:
+            out.append(
+                {
+                    **asdict(item),
+                    "field": "quote_item",
+                    "field_label": quote_item,
+                    "keyword": quote_item,
+                    "value": quote_items[quote_item],
+                    "confidence": "high",
+                    "source": "quote",
+                    "source_label": "报价录入",
+                    "note": "",
+                }
+            )
+            continue
         if field is None:
             continue
         profile_value = (profile.get(field) or "").strip()
@@ -322,9 +486,11 @@ def suggest(
             source, source_label = "tender", "招标文件台账"
         else:
             source, source_label = "", ""
+        if field == "bid_total" and quote_total:
+            value = quote_upper if ("大写" in pattern or "大写" in item.snippet) else quote_total
+            source, source_label = "quote", "报价录入"
         if not value and field == "date":
             source, source_label = "today", "默认当天"
-            pattern = getattr(item, "pattern", "")
             if getattr(item, "kind", "") == "date" and (
                 pattern.startswith("日期") or ("年" in pattern and "月" in pattern)
             ):
@@ -333,6 +499,10 @@ def suggest(
                 value = today.isoformat()
         if not value:
             continue
+        if pattern and all(ch in "_＿*" for ch in pattern) and full_text:
+            idx = _locate(full_text, pattern, getattr(item, "occurrence", 0), getattr(item, "offset", None))
+            if idx >= 0:
+                value = _strip_adjacent_unit(value, full_text[idx + len(pattern) : idx + len(pattern) + 8])
 
         confidence = "low" if field == "date" else "high"
         if field == "address" and keyword == "地址":
@@ -358,3 +528,88 @@ def suggest(
             }
         )
     return out
+
+
+def _truthy_choice(value: str) -> bool | None:
+    text = (value or "").strip().lower()
+    if text in ("是", "true", "1", "yes", "属于"):
+        return True
+    if text in ("否", "false", "0", "no", "不属于"):
+        return False
+    return None
+
+
+def apply_declaration_choices(
+    blocks: list[dict], profile: dict[str, str], facts: dict[str, str]
+) -> tuple[list[dict], int]:
+    """根据投标人企业属性勾选声明函中的单选条款（残疾人福利性单位声明函）。"""
+    is_welfare = _truthy_choice(profile.get("disabled_welfare_unit") or "")
+    if is_welfare is None:
+        return blocks, 0
+    text_blocks = [
+        (i, str(block.get("text") or ""))
+        for i, block in enumerate(blocks)
+        if block.get("type") == "text"
+    ]
+    no_idx = next((i for i, text in text_blocks if "不属于符合条件的残疾人福利性单位" in text), None)
+    yes_idx = next((i for i, text in text_blocks if "属于符合条件的残疾人福利性单位" in text and i != no_idx), None)
+    if no_idx is None or yes_idx is None:
+        return blocks, 0
+
+    out = [dict(block) for block in blocks]
+    changed = 0
+    if is_welfare:
+        no_text = out[no_idx]["text"]
+        if no_text.lstrip().startswith("☑"):
+            pass
+        else:
+            new_no = re.sub(r"^[□☐■☑]\s*", "□", no_text.lstrip())
+            if new_no != no_text:
+                out[no_idx]["text"] = new_no
+                changed += 1
+        yes_text = out[yes_idx]["text"].lstrip()
+        new_yes = re.sub(r"^[□☐■☑]\s*", "☑", yes_text)
+        tenderer = (facts.get("tenderer") or "").strip()
+        project_name = (facts.get("project_name") or "").strip()
+        if tenderer:
+            updated = re.sub(r"[_＿]{2,}\s*单位", f"{tenderer}单位", new_yes, count=1)
+            if updated != new_yes:
+                new_yes = updated
+                changed += 1
+        if project_name:
+            updated = re.sub(r"的\s*[_＿]{2,}\s*项目", f"的{project_name}项目", new_yes, count=1)
+            if updated != new_yes:
+                new_yes = updated
+                changed += 1
+        if new_yes != out[yes_idx]["text"]:
+            out[yes_idx]["text"] = new_yes
+            changed += 1
+        return out, changed
+
+    no_text = out[no_idx]["text"].lstrip()
+    new_no = re.sub(r"^[□☐■☑]\s*", "☑", no_text)
+    if new_no != out[no_idx]["text"]:
+        out[no_idx]["text"] = new_no
+        changed += 1
+    yes_text = out[yes_idx]["text"].lstrip()
+    ends_sentence = yes_text.endswith(("。", "；", ";", "！"))
+    new_yes = re.sub(
+        r"^[□☐■☑]\s*属于符合条件的残疾人福利性单位.*$",
+        "□属于符合条件的残疾人福利性单位（本项目不适用）。",
+        yes_text,
+    )
+    if new_yes != out[yes_idx]["text"]:
+        out[yes_idx]["text"] = new_yes
+        changed += 1
+    dropped: set[int] = set()
+    if not ends_sentence:
+        for idx in range(yes_idx + 1, len(out)):
+            if out[idx].get("type") != "text":
+                break
+            dropped.add(idx)
+            if str(out[idx].get("text") or "").endswith(("。", "；", ";", "！")):
+                break
+    if dropped:
+        out = [block for i, block in enumerate(out) if i not in dropped]
+        changed += len(dropped)
+    return out, changed

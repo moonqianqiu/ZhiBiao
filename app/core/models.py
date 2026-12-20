@@ -197,6 +197,7 @@ class BidderProfile(Base):
     key_component: Mapped[str] = mapped_column(Text, default="", server_default="")
     key_process: Mapped[str] = mapped_column(Text, default="", server_default="")
     product_cost_ratio: Mapped[str] = mapped_column(Text, default="", server_default="")
+    disabled_welfare_unit: Mapped[str] = mapped_column(Text, default="", server_default="")
     # 盖章 / 签字模板图片元数据：[{id,name,kind,file,height_cm,created_at}]
     stamps: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")
     extra: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)

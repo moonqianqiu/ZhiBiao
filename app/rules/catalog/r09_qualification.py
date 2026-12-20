@@ -20,6 +20,9 @@ class QualificationMissingRule:
         summary = ctx.fact_value("qualification_summary")
         if not summary:
             return [unknown(self.id, "台账未抽到资质要求，无法确定应附证书")]
+        if not any(k in summary for k in ("资质", "许可证", "营业执照", "总承包", "专业承包", "等级证书", "执业资格")):
+            # qualification_summary 被误抽成开标携带材料/分包/投标有效期等程序性条款时，不能当资质要求判必须修
+            return [unknown(self.id, "台账资质要求未包含明确的资质等级或证书信息，无法核验")]
         text = squash(ctx.full_text())
         key = squash(summary)
         if key and key in text:
