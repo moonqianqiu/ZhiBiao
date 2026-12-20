@@ -192,7 +192,13 @@ export default function Facts() {
           <div>
             <small>读标自检</small>
             <strong>{sc ? sc.findings.length : "—"}</strong>
-            <em>{sc && sc.findings.length ? "处前后矛盾待确认" : "未见前后矛盾"}</em>
+            <em>
+              {sc
+                ? `${sc.checked_pages} 页核到 ${Object.values(sc.hits).reduce((a, b) => a + b, 0)} 处取值${
+                    sc.findings.length ? ` · ${sc.findings.length} 处矛盾待确认` : "，未见矛盾"
+                  }`
+                : "未见前后矛盾"}
+            </em>
           </div>
         </div>
       </section>
@@ -240,40 +246,34 @@ export default function Facts() {
         </div>
       )}
 
-      {sc && (
+      {sc && sc.findings.length > 0 && (
         <section className="panel selfcheck">
           <div className="selfcheck-head">
             <div>
-              <strong>读标自检</strong>
+              <strong>读标自检 · {sc.findings.length} 处前后矛盾待确认</strong>
               <span className="muted">
-                （{sc.checked_pages} 页核到 {Object.values(sc.hits).reduce((a, b) => a + b, 0)} 处取值）
+                {sc.checked_pages} 页核到 {Object.values(sc.hits).reduce((a, b) => a + b, 0)} 处取值
               </span>
             </div>
-            <span className={sc.findings.length ? "tag warn" : "tag ok"}>
-              {sc.findings.length ? `${sc.findings.length} 处矛盾` : "未见矛盾"}
-            </span>
+            <span className="tag warn">{sc.findings.length} 处矛盾</span>
           </div>
-          {sc.findings.length === 0 ? (
-            <p className="empty">未发现前后矛盾。</p>
-          ) : (
-            <ul className="selfcheck-list">
-              {sc.findings.map((f) => (
-                <li key={f.key}>
-                  <div className="selfcheck-title">{f.title}</div>
-                  <ol>
-                    {f.items.map((it, i) => (
-                      <li key={`${f.key}-${i}`}>
-                        <span className="mono">p{it.page}</span>{" "}
-                        <span className="selfcheck-value">{it.value}</span>
-                        <div className="selfcheck-quote">{it.quote}</div>
-                      </li>
-                    ))}
-                  </ol>
-                  {f.note && <div className="selfcheck-note">{f.note}</div>}
-                </li>
-              ))}
-            </ul>
-          )}
+          <ul className="selfcheck-list">
+            {sc.findings.map((f) => (
+              <li key={f.key}>
+                <div className="selfcheck-title">{f.title}</div>
+                <ol>
+                  {f.items.map((it, i) => (
+                    <li key={`${f.key}-${i}`}>
+                      <span className="mono">p{it.page}</span>{" "}
+                      <span className="selfcheck-value">{it.value}</span>
+                      <div className="selfcheck-quote">{it.quote}</div>
+                    </li>
+                  ))}
+                </ol>
+                {f.note && <div className="selfcheck-note">{f.note}</div>}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

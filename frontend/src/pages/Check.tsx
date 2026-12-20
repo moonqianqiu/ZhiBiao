@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   api,
   type AnonymityReport,
@@ -25,6 +25,19 @@ import { useJob } from "../useJob";
 import { useTender } from "../useTender";
 
 type Filter = "all" | "must_fix" | "unverifiable" | "pass";
+type CheckTab = "issues" | "todo" | "quote" | "tech" | "export";
+
+const CHECK_TABS: Array<{ key: CheckTab; label: string }> = [
+  { key: "issues", label: "问题清单" },
+  { key: "todo", label: "待填项" },
+  { key: "quote", label: "报价核对" },
+  { key: "tech", label: "技术参数" },
+  { key: "export", label: "导出" },
+];
+
+function isCheckTab(value: string | null): value is CheckTab {
+  return value === "issues" || value === "todo" || value === "quote" || value === "tech" || value === "export";
+}
 
 const RULE_FAMILIES: Array<{ name: string; from: number; to: number }> = [
   { name: "完整性", from: 1, to: 3 },
@@ -44,6 +57,21 @@ function ruleNumber(ruleId: string) {
 export default function Check() {
   const { id } = useParams();
   const { tender, reload } = useTender(id);
+  const [query, setQuery] = useSearchParams();
+  const tabParam = query.get("tab");
+  const [tab, setTab] = useState<CheckTab>(isCheckTab(tabParam) ? tabParam : "issues");
+  useEffect(() => {
+    if (isCheckTab(tabParam)) setTab(tabParam);
+  }, [tabParam]);
+
+  function selectTab(next: CheckTab) {
+    setTab(next);
+    const params = new URLSearchParams(query);
+    if (next === "issues") params.delete("tab");
+    else params.set("tab", next);
+    setQuery(params, { replace: true });
+  }
+
   const [report, setReport] = useState<IssueReport | null>(null);
   const [anon, setAnon] = useState<AnonymityReport | null>(null);
   const [anonLoading, setAnonLoading] = useState(false);
@@ -432,7 +460,7 @@ export default function Check() {
             </span>
           </div>
           <strong className="bad-text">{stats?.must_fix ?? "—"}</strong>
-          <small>建议导出前处理；只有 blocker 才拦导出</small>
+          <small>建议导出前处理</small>
         </div>
         <div className="stat">
           <div className="stat-top">
@@ -442,7 +470,7 @@ export default function Check() {
             </span>
           </div>
           <strong className="warn-text">{stats?.unverifiable ?? "—"}</strong>
-          <small>规则拿不到足够信息</small>
+          <small>缺少足够信息</small>
         </div>
         <div className="stat">
           <div className="stat-top">
@@ -464,6 +492,34 @@ export default function Check() {
         </div>
       </div>
 
+      <nav className="subtab-bar" aria-label="检查与导出分区">
+        {CHECK_TABS.map((t) => {
+          const badge =
+            t.key === "issues"
+              ? mustN > 0
+                ? mustN
+                : items.length
+              : t.key === "todo"
+                ? slotTotal
+                : t.key === "tech"
+                  ? tech.length
+                  : null;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              className={`subtab${tab === t.key ? " active" : ""}`}
+              onClick={() => selectTab(t.key)}
+            >
+              {t.label}
+              {badge !== null && badge > 0 && <span>{badge}</span>}
+            </button>
+          );
+        })}
+      </nav>
+
+      {tab === "issues" && (
+        <>
       <section className="panel check-overview">
         <div className="co-left">
           <Donut
@@ -516,196 +572,6 @@ export default function Check() {
 
       <section className="panel">
         <header className="panel-head">
-          <div>
-            <h2>报价核对</h2>
-            <p className="muted small">用于判定 R15 / R16。</p>
-          </div>
-          <button className="primary" disabled={savingQuote} onClick={() => void saveQuote()}>
-            {savingQuote ? "保存中…" : "保存并重算"}
-          </button>
-        </header>
-        <div className="quote-form">
-          <label>
-            <span>投标总价</span>
-            <input
-              value={quoteTotal}
-              placeholder="如 2980000 或 298 万元"
-              onChange={(e) => setQuoteTotal(e.target.value)}
-            />
-          </label>
-          <label className="grow">
-            <span>分项报价（每行一项，可写“名称 金额”）</span>
-            <textarea
-              rows={3}
-              value={quoteItems}
-              placeholder={"如：\n活动执行费 1200000\n物资采购费 1780000"}
-              onChange={(e) => setQuoteItems(e.target.value)}
-            />
-          </label>
-        </div>
-      </section>
-
-      <section className="panel">
-        <header className="panel-head">
-          <div>
-            <h2>技术参数对照</h2>
-            <p className="muted small">有负偏离时 R12 报必须修。</p>
-          </div>
-          <div className="export-actions">
-            <button
-              className="ghost"
-              onClick={() =>
-                setTech((rows) => [
-                  ...rows,
-                  { item: "", required: "", offered: "", deviation: "none" },
-                ])
-              }
-            >
-              添加参数
-            </button>
-            <button className="primary" disabled={savingTech} onClick={() => void saveTech()}>
-              {savingTech ? "保存中…" : "保存并重算"}
-            </button>
-          </div>
-        </header>
-        {tech.length === 0 ? (
-          <p className="empty">还没有技术参数对照，点「添加参数」录入。</p>
-        ) : (
-          <table className="table tech-table">
-            <thead>
-              <tr>
-                <th>参数项</th>
-                <th>招标要求</th>
-                <th>投标响应</th>
-                <th style={{ width: 130 }}>偏离结论</th>
-                <th style={{ width: 78 }} />
-              </tr>
-            </thead>
-            <tbody>
-              {tech.map((row, index) => (
-                <tr key={index}>
-                  <td>
-                    <input
-                      value={row.item}
-                      placeholder="如：供水管材"
-                      onChange={(e) => patchTech(index, "item", e.target.value)}
-                    />
-                  </td>
-                  <td>
-                    <input
-                      value={row.required}
-                      placeholder="招标文件要求值"
-                      onChange={(e) => patchTech(index, "required", e.target.value)}
-                    />
-                  </td>
-                  <td>
-                    <input
-                      value={row.offered}
-                      placeholder="投标响应值"
-                      onChange={(e) => patchTech(index, "offered", e.target.value)}
-                    />
-                  </td>
-                  <td>
-                    <select
-                      value={row.deviation}
-                      onChange={(e) => patchTech(index, "deviation", e.target.value)}
-                    >
-                      <option value="none">无偏离</option>
-                      <option value="positive">正偏离</option>
-                      <option value="negative">负偏离</option>
-                      <option value="unknown">待核</option>
-                    </select>
-                  </td>
-                  <td>
-                    <button
-                      className="ghost small"
-                      onClick={() => setTech((rows) => rows.filter((_, i) => i !== index))}
-                    >
-                      删除
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      <section className="panel">
-        <header className="panel-head">
-          <div>
-            <h2>待填清单</h2>
-            <p className="muted small">
-              {todos.length ? `还有 ${todos.length} 个空位待填。` : "没有扫描到占位符。"}
-            </p>
-          </div>
-          {id && todos.length > 0 && (
-            <div className="export-actions">
-              <button className="primary" disabled={filling} onClick={() => void openFillPreview()}>
-                {filling ? "分析中…" : previewHigh > 0 ? `预览并回填（${previewHigh}）` : "预览并回填"}
-              </button>
-            </div>
-          )}
-        </header>
-        {id && todos.length > 0 && (
-          <div className="fill-coverage-card">
-            <div className="fc-head">
-              <div>
-                <strong>自动回填覆盖率</strong>
-                <span className="muted small">按投标人资料与台账自动匹配</span>
-              </div>
-              <div className="fc-score">
-                {previewReady ? (
-                  <>
-                    <strong>{previewHigh}</strong>
-                    <span>
-                      {" "}
-                      / {slotTotal} 处高置信可填
-                    </span>
-                  </>
-                ) : (
-                  <span className="muted small">正在分析可回填项…</span>
-                )}
-              </div>
-            </div>
-            {previewReady && (
-              <>
-                <div className="fc-bar" aria-hidden="true">
-                  {previewHigh > 0 && <span className="seg high" style={{ width: barPct(previewHigh) }} />}
-                  {previewMedium > 0 && (
-                    <span className="seg medium" style={{ width: barPct(previewMedium) }} />
-                  )}
-                  {previewLow > 0 && <span className="seg low" style={{ width: barPct(previewLow) }} />}
-                  {previewManual > 0 && (
-                    <span className="seg manual" style={{ width: barPct(previewManual) }} />
-                  )}
-                </div>
-                <div className="fc-legend">
-                  <span><i className="dot high" /> 高置信 <b>{previewHigh}</b></span>
-                  <span><i className="dot medium" /> 中置信 <b>{previewMedium}</b></span>
-                  <span><i className="dot low" /> 低置信 <b>{previewLow}</b></span>
-                  <span><i className="dot manual" /> 需人工 <b>{previewManual}</b></span>
-                  <em>覆盖率 {slotTotal > 0 ? Math.round((previewHigh / slotTotal) * 100) : 0}%</em>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-        {id && (
-          <PlaceholderWorkbench
-            tenderId={id}
-            todos={todos}
-            total={todoTotal}
-            onRefresh={async () => {
-              await refreshAfterFill();
-            }}
-            onNote={setNote}
-          />
-        )}
-      </section>
-
-      <section className="panel">
-        <header className="panel-head">
           <div className="segmented">
             {(
               [
@@ -720,103 +586,8 @@ export default function Check() {
               </button>
             ))}
           </div>
-          <div className="export-actions">
-            <label className="check-inline">
-              <input type="checkbox" checked={toc} onChange={(e) => setToc(e.target.checked)} />
-              写入目录页码（慢，需 Word 或 LibreOffice）
-            </label>
-            <label className="check-inline">
-              <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />
-              核对页码（慢，需 Word 或 LibreOffice）
-            </label>
-            <button
-              className={`button ${canExport ? "primary" : "disabled"}`}
-              disabled={!canExport || exporting}
-              onClick={startExport}
-              title={canExport ? "导出在后台跑，完成后再点『下载成品』" : "有 blocker，先修完再导出"}
-            >
-              {exporting ? `导出中 ${exportJob?.progress ?? 0}%` : "导出 docx"}
-            </button>
-            {exporting ? (
-              <button className="button ghost small" onClick={cancelExport}>
-                {exportRunning ? "停止（当前步骤结束后生效）" : "取消排队"}
-              </button>
-            ) : null}
-            {tender?.last_export && !exporting ? (
-              <a
-                className="button ghost"
-                href={id ? api.exportDownloadUrl(id) : undefined}
-                title={`最近一次导出：${tender.last_export.at || ""}`}
-              >
-                下载成品
-              </a>
-            ) : null}
-            <a
-              className="button ghost"
-              href={id ? api.checkReportUrl(id) : undefined}
-              title="把这次检查的结论导成 docx：三态统计、必须修、无法核验、待填清单"
-            >
-              导出自查表
-            </a>
-          </div>
+          <span className="muted small">{filtered.length} 条结果</span>
         </header>
-
-        <div className="export-actions" style={{ justifyContent: "flex-start" }}>
-          <input
-            ref={templateInput}
-            type="file"
-            accept=".docx"
-            hidden
-            onChange={(e) => void uploadTemplate(e.target.files)}
-          />
-          <button
-            className="ghost small"
-            disabled={uploadingTemplate}
-            onClick={() => templateInput.current?.click()}
-          >
-            {uploadingTemplate ? "处理中…" : tender?.has_template ? "更换模板" : "上传公司模板"}
-          </button>
-          {tender?.has_template ? (
-            <button className="ghost small" disabled={uploadingTemplate} onClick={() => void removeTemplate()}>
-              移除
-            </button>
-          ) : null}
-        </div>
-
-        {history.length > 0 ? (
-          <details className="export-history">
-            <summary className="muted small">导出历史（最近 {history.length} 份）</summary>
-            <ul>
-              {history.map((h) => (
-                <li key={h.file}>
-                  <span className="mono small">{h.at || "—"}</span>
-                  {h.file && h.file === tender?.last_export?.file ? (
-                    <span className="tag-new">最新</span>
-                  ) : null}
-                  <span className="muted small">
-                    {h.verify ? "已核对页码" : "未核对页码"} ·{" "}
-                    {Math.max(1, Math.round((h.size || 0) / 1024))} KB
-                  </span>
-                  <a className="small" href={id && h.file ? api.exportDownloadUrl(id, h.file) : undefined}>
-                    下载
-                  </a>
-                  <button
-                    className="link small"
-                    disabled={deleting}
-                    onClick={() => h.file && void deleteHistoryItem(h.file)}
-                  >
-                    删除
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {history.length > 1 ? (
-              <button className="link small" disabled={deleting} onClick={() => void pruneHistory()}>
-                清理旧版（保留最新一份）
-              </button>
-            ) : null}
-          </details>
-        ) : null}
 
         {filtered.length === 0 ? (
           <p className="empty">这个分组下没有条目。</p>
@@ -879,6 +650,327 @@ export default function Check() {
           </table>
         )}
       </section>
+        </>
+      )}
+
+      {tab === "todo" && (
+        <section className="panel">
+          <header className="panel-head">
+            <div>
+              <h2>待填清单</h2>
+              <p className="muted small">
+                {todos.length ? `还有 ${todos.length} 个空位待填。` : "没有扫描到占位符。"}
+              </p>
+            </div>
+            {id && todos.length > 0 && (
+              <div className="export-actions">
+                <button className="primary" disabled={filling} onClick={() => void openFillPreview()}>
+                  {filling ? "分析中…" : previewHigh > 0 ? `预览并回填（${previewHigh}）` : "预览并回填"}
+                </button>
+              </div>
+            )}
+          </header>
+          {id && todos.length > 0 && (
+            <div className="fill-coverage-card">
+              <div className="fc-head">
+                <div>
+                  <strong>自动回填覆盖率</strong>
+                  <span className="muted small">按投标人资料与台账自动匹配</span>
+                </div>
+                <div className="fc-score">
+                  {previewReady ? (
+                    <>
+                      <strong>{previewHigh}</strong>
+                      <span>
+                        {" "}
+                        / {slotTotal} 处高置信可填
+                      </span>
+                    </>
+                  ) : (
+                    <span className="muted small">正在分析可回填项…</span>
+                  )}
+                </div>
+              </div>
+              {previewReady && (
+                <>
+                  <div className="fc-bar" aria-hidden="true">
+                    {previewHigh > 0 && <span className="seg high" style={{ width: barPct(previewHigh) }} />}
+                    {previewMedium > 0 && (
+                      <span className="seg medium" style={{ width: barPct(previewMedium) }} />
+                    )}
+                    {previewLow > 0 && <span className="seg low" style={{ width: barPct(previewLow) }} />}
+                    {previewManual > 0 && (
+                      <span className="seg manual" style={{ width: barPct(previewManual) }} />
+                    )}
+                  </div>
+                  <div className="fc-legend">
+                    <span><i className="dot high" /> 高置信 <b>{previewHigh}</b></span>
+                    <span><i className="dot medium" /> 中置信 <b>{previewMedium}</b></span>
+                    <span><i className="dot low" /> 低置信 <b>{previewLow}</b></span>
+                    <span><i className="dot manual" /> 需人工 <b>{previewManual}</b></span>
+                    <em>覆盖率 {slotTotal > 0 ? Math.round((previewHigh / slotTotal) * 100) : 0}%</em>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+          {id && (
+            <PlaceholderWorkbench
+              tenderId={id}
+              todos={todos}
+              total={todoTotal}
+              onRefresh={async () => {
+                await refreshAfterFill();
+              }}
+              onNote={setNote}
+            />
+          )}
+        </section>
+      )}
+
+      {tab === "quote" && (
+        <section className="panel">
+          <header className="panel-head">
+            <div>
+              <h2>报价核对</h2>
+              <p className="muted small">用于判定 R15 / R16。</p>
+            </div>
+            <button className="primary" disabled={savingQuote} onClick={() => void saveQuote()}>
+              {savingQuote ? "保存中…" : "保存并重算"}
+            </button>
+          </header>
+          <div className="quote-form">
+            <label>
+              <span>投标总价</span>
+              <input
+                value={quoteTotal}
+                placeholder="如 2980000 或 298 万元"
+                onChange={(e) => setQuoteTotal(e.target.value)}
+              />
+            </label>
+            <label className="grow">
+              <span>分项报价（每行一项，可写“名称 金额”）</span>
+              <textarea
+                rows={3}
+                value={quoteItems}
+                placeholder={"如：\n活动执行费 1200000\n物资采购费 1780000"}
+                onChange={(e) => setQuoteItems(e.target.value)}
+              />
+            </label>
+          </div>
+        </section>
+      )}
+
+      {tab === "tech" && (
+        <section className="panel">
+          <header className="panel-head">
+            <div>
+              <h2>技术参数对照</h2>
+              <p className="muted small">有负偏离时 R12 报必须修。</p>
+            </div>
+            <div className="export-actions">
+              <button
+                className="ghost"
+                onClick={() =>
+                  setTech((rows) => [
+                    ...rows,
+                    { item: "", required: "", offered: "", deviation: "none" },
+                  ])
+                }
+              >
+                添加参数
+              </button>
+              <button className="primary" disabled={savingTech} onClick={() => void saveTech()}>
+                {savingTech ? "保存中…" : "保存并重算"}
+              </button>
+            </div>
+          </header>
+          {tech.length === 0 ? (
+            <p className="empty">还没有技术参数对照，点「添加参数」录入。</p>
+          ) : (
+            <table className="table tech-table">
+              <thead>
+                <tr>
+                  <th>参数项</th>
+                  <th>招标要求</th>
+                  <th>投标响应</th>
+                  <th style={{ width: 130 }}>偏离结论</th>
+                  <th style={{ width: 78 }} />
+                </tr>
+              </thead>
+              <tbody>
+                {tech.map((row, index) => (
+                  <tr key={index}>
+                    <td>
+                      <input
+                        value={row.item}
+                        placeholder="如：供水管材"
+                        onChange={(e) => patchTech(index, "item", e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        value={row.required}
+                        placeholder="招标文件要求值"
+                        onChange={(e) => patchTech(index, "required", e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      <input
+                        value={row.offered}
+                        placeholder="投标响应值"
+                        onChange={(e) => patchTech(index, "offered", e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      <select
+                        value={row.deviation}
+                        onChange={(e) => patchTech(index, "deviation", e.target.value)}
+                      >
+                        <option value="none">无偏离</option>
+                        <option value="positive">正偏离</option>
+                        <option value="negative">负偏离</option>
+                        <option value="unknown">待核</option>
+                      </select>
+                    </td>
+                    <td>
+                      <button
+                        className="ghost small"
+                        onClick={() => setTech((rows) => rows.filter((_, i) => i !== index))}
+                      >
+                        删除
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
+
+      {tab === "export" && (
+        <section className="panel export-panel">
+          <header className="panel-head">
+            <div>
+              <h2>导出成品</h2>
+              <p className="muted small">
+                {canExport ? "可导出 docx，导出完成后在此下载。" : "存在阻断问题，先修完再导出。"}
+              </p>
+            </div>
+            <div className="export-actions">
+              <label className="check-inline">
+                <input type="checkbox" checked={toc} onChange={(e) => setToc(e.target.checked)} />
+                写入目录页码（慢）
+              </label>
+              <label className="check-inline">
+                <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />
+                核对页码（慢）
+              </label>
+              <button
+                className={`button ${canExport ? "primary" : "disabled"}`}
+                disabled={!canExport || exporting}
+                onClick={startExport}
+                title={canExport ? "导出在后台跑，完成后再点『下载成品』" : "有 blocker，先修完再导出"}
+              >
+                {exporting ? `导出中 ${exportJob?.progress ?? 0}%` : "导出 docx"}
+              </button>
+              {exporting ? (
+                <button className="button ghost small" onClick={cancelExport}>
+                  {exportRunning ? "停止（当前步骤结束后生效）" : "取消排队"}
+                </button>
+              ) : null}
+              {tender?.last_export && !exporting ? (
+                <a
+                  className="button ghost"
+                  href={id ? api.exportDownloadUrl(id) : undefined}
+                  title={`最近一次导出：${tender.last_export.at || ""}`}
+                >
+                  下载成品
+                </a>
+              ) : null}
+              <a
+                className="button ghost"
+                href={id ? api.checkReportUrl(id) : undefined}
+                title="导出检查结论 docx：三态统计、必须修、无法核验、待填清单"
+              >
+                导出自查表
+              </a>
+            </div>
+          </header>
+
+          <div className="export-template-row">
+            <div>
+              <strong>公司模板</strong>
+              <span className="muted small">
+                {tender?.has_template ? "当前导出沿用公司模板样式" : "未上传时使用内置版式"}
+              </span>
+            </div>
+            <div className="export-actions">
+              <input
+                ref={templateInput}
+                type="file"
+                accept=".docx"
+                hidden
+                onChange={(e) => void uploadTemplate(e.target.files)}
+              />
+              <button
+                className="ghost small"
+                disabled={uploadingTemplate}
+                onClick={() => templateInput.current?.click()}
+              >
+                {uploadingTemplate ? "处理中…" : tender?.has_template ? "更换模板" : "上传公司模板"}
+              </button>
+              {tender?.has_template ? (
+                <button
+                  className="ghost small"
+                  disabled={uploadingTemplate}
+                  onClick={() => void removeTemplate()}
+                >
+                  移除
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {history.length > 0 ? (
+            <details className="export-history" open>
+              <summary className="muted small">导出历史（最近 {history.length} 份）</summary>
+              <ul>
+                {history.map((h) => (
+                  <li key={h.file}>
+                    <span className="mono small">{h.at || "—"}</span>
+                    {h.file && h.file === tender?.last_export?.file ? (
+                      <span className="tag-new">最新</span>
+                    ) : null}
+                    <span className="muted small">
+                      {h.verify ? "已核对页码" : "未核对页码"} ·{" "}
+                      {Math.max(1, Math.round((h.size || 0) / 1024))} KB
+                    </span>
+                    <a className="small" href={id && h.file ? api.exportDownloadUrl(id, h.file) : undefined}>
+                      下载
+                    </a>
+                    <button
+                      className="link small"
+                      disabled={deleting}
+                      onClick={() => h.file && void deleteHistoryItem(h.file)}
+                    >
+                      删除
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {history.length > 1 ? (
+                <button className="link small" disabled={deleting} onClick={() => void pruneHistory()}>
+                  清理旧版（保留最新一份）
+                </button>
+              ) : null}
+            </details>
+          ) : (
+            <p className="empty">还没有导出记录。</p>
+          )}
+        </section>
+      )}
 
       <FillPreviewModal
         open={previewOpen}

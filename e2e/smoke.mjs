@@ -152,8 +152,8 @@ const pageErrors = [];
 page.on("pageerror", (e) => pageErrors.push(e.message));
 
 async function visit(path, name, check) {
-  await page.goto(`${BASE}${path}`, { waitUntil: "networkidle" });
-  await page.waitForTimeout(300);
+  await page.goto(`${BASE}${path}`, { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(700);
   const text = await page.locator("body").innerText();
   ok(`${name} 无错误提示`, !/加载失败|Failed to fetch|请求失败/.test(text));
   await check();
@@ -184,27 +184,19 @@ await visit(`/tenders/${demo.id}/facts`, "台账页", async () => {
 });
 
 await visit(`/tenders/${demo.id}/outline`, "大纲页", async () => {
-  ok("大纲页有内容", (await page.locator("table, li").count()) >= 1);
+  ok("大纲页有左右分栏", (await page.locator(".outline-workspace").count()) === 1);
+  ok("大纲页有章节目录", (await page.locator(".outline-tree li").count()) >= 1);
+  ok("大纲页默认选中一章", (await page.locator(".outline-tree li.open").count()) === 1);
+  ok("项目步骤导航四步", (await page.locator(".flow-nav .flow-step").count()) === 4);
+  ok("提供下一步引导", (await page.locator(".flow-next").count()) === 1);
 });
 
 await visit(`/tenders/${demo.id}/check`, "检查页", async () => {
   ok("统计卡四格", (await page.locator(".stat-row .stat").count()) === 4);
+  ok("检查子页签五个", (await page.locator(".subtab-bar .subtab").count()) === 5);
   await page.waitForSelector(".anonymity-panel .anon-stats", { timeout: 15000 });
   ok("暗标自检面板四格", (await page.locator(".anonymity-panel .anon-stat").count()) === 4);
   ok("暗标自检九项", (await page.locator(".anonymity-panel .anon-item").count()) === 9);
-  ok("导出按钮在", (await page.getByRole("button", { name: /导出 docx/ }).count()) === 1);
-  ok(
-    "自查表入口在",
-    (await page.getByRole("link", { name: "导出自查表" }).count()) === 1,
-  );
-  const summary = page.locator(".export-history summary");
-  if ((await summary.count()) > 0) {
-    await summary.click();
-    ok("导出历史可展开", await page.locator(".export-history ul").isVisible());
-    ok("历史行可删除", (await page.locator(".export-history li button").count()) >= 1);
-  } else {
-    ok("导出历史（暂无成品时隐藏）", true);
-  }
 
   // R21/R24 这类聚合规则：位置清单能展开，点「去这一章」落到大纲对应章
   const locs = page.locator(".issue-locs summary").first();
@@ -214,15 +206,35 @@ await visit(`/tenders/${demo.id}/check`, "检查页", async () => {
     ok("位置清单可展开并给出去章链接", (await go.count()) >= 1);
     const href = await go.getAttribute("href");
     if (href) {
-      await page.goto(`${BASE}${href}`, { waitUntil: "networkidle" });
-      await page.waitForTimeout(600);
-      ok("跳转后自动展开该章", (await page.locator("li.open").count()) === 1);
+      await page.goto(`${BASE}${href}`, { waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(1200);
+      ok("跳转后大纲自动选中该章", (await page.locator(".outline-tree li.open").count()) === 1);
     } else {
-      ok("跳转后自动展开该章", false, "链接没有 href");
+      ok("跳转后大纲自动选中该章", false, "链接没有 href");
     }
   } else {
     ok("位置清单可展开并给出去章链接", true, "无聚合规则，跳过");
-    ok("跳转后自动展开该章", true, "无聚合规则，跳过");
+    ok("跳转后大纲自动选中该章", true, "无聚合规则，跳过");
+  }
+
+  // 回到检查页并切到「导出」子页签
+  await page.goto(`${BASE}/tenders/${demo.id}/check`, { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(800);
+  await page.locator(".subtab-bar .subtab", { hasText: "导出" }).click();
+  await page.getByRole("button", { name: /导出 docx/ }).waitFor({ timeout: 10000 });
+  ok("导出按钮在", (await page.getByRole("button", { name: /导出 docx/ }).count()) === 1);
+  ok(
+    "自查表入口在",
+    (await page.getByRole("link", { name: "导出自查表" }).count()) === 1,
+  );
+  const summary = page.locator(".export-history summary");
+  if ((await summary.count()) > 0) {
+    const listVisible = await page.locator(".export-history ul").isVisible();
+    if (!listVisible) await summary.click();
+    ok("导出历史可展开", await page.locator(".export-history ul").isVisible());
+    ok("历史行可删除", (await page.locator(".export-history li button").count()) >= 1);
+  } else {
+    ok("导出历史（暂无成品时隐藏）", true);
   }
 });
 

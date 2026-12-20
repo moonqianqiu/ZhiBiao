@@ -8,7 +8,7 @@
 
 版本变更见 [CHANGELOG.md](CHANGELOG.md)，发布包与说明见 [Releases](https://github.com/moonqianqiu/ZhiBiao/releases)。
 
-![检查与交付：三态筛选、导出 docx、下载成品、导出自查表](docs/screenshots/ui-check.png)
+![检查与交付：项目步骤导航、三态统计、子页签切换、导出 docx 与历史](docs/screenshots/ui-check.png)
 
 ## 1. 产品链路
 
@@ -72,7 +72,7 @@ eval/                离线评测脚本与报告（run_eval.py、reports/）
 demo/                成品 docx、自查表、预览 PDF/PNG、界面截图、knowledge/ 演示素材、clarifications/ 演示澄清答疑 PDF
 tools/               seed_demo_knowledge.py（导入演示素材）、make_demo_clarifications.py（生成演示澄清答疑 PDF，可重复执行）
 samples/             2 份真实招标文件
-e2e/                 页面级冒烟（Playwright：只读 59 项 / --bidcheck 79 项 / --full 全链路）
+e2e/                 页面级冒烟（Playwright：只读 61 项 / --bidcheck 81 项 / --full 全链路）
 docs/                范围、模块设计、决策记录、阶段验收
 deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 ```
@@ -193,7 +193,7 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
-- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 59 项断言，约 30 秒；`--bidcheck` 合计 79 项，上传仿真标书 → 校验红章、暗标自检、渲染缓存与 R03 无分值过滤 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路）。默认用 `admin / Zhibiao@2026` 登录，可用环境变量 `ZHIBIAO_USER` / `ZHIBIAO_PASSWORD` 覆盖；空库首次运行会自动初始化管理员。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
+- 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 61 项断言，约 30 秒；`--bidcheck` 合计 81 项，上传仿真标书 → 校验红章、暗标自检、渲染缓存与 R03 无分值过滤 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路）。默认用 `admin / Zhibiao@2026` 登录，可用环境变量 `ZHIBIAO_USER` / `ZHIBIAO_PASSWORD` 覆盖；空库首次运行会自动初始化管理员。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
 - 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`，标书体检见 `docs/reviews/2026-12-15-T39_既有标书体检.md`，数据出境双闸门见 `docs/reviews/2026-12-15-T42_数据出境双闸门.md`，第三方能力配置化见 `docs/reviews/2026-12-15-T40_第三方能力配置化.md`，印章检测与语义降级见 `docs/reviews/2026-12-15-T41_印章检测与语义降级.md`，仿真标书压测见 `docs/reviews/2026-12-15-T43_仿真标书压测.md`，体检链路冒烟与渲染缓存见 `docs/reviews/2026-12-15-T44_体检链路冒烟与渲染缓存.md`，R03 按分值过滤见 `docs/reviews/2026-12-16-T45_R03按分值过滤.md`。
 
 ## 7. 已知限制
@@ -244,11 +244,11 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 以下均为 1440 宽真实页面（业务页使用 S1 演示项目：72 页招标文件，报价 298 万；多用户页面使用演示账号）。
 
-**首页：上传、项目列表、进度横幅，行内可停止任务、移进回收站**
+**首页：上传区与项目列表收敛，行内查看处理进度、停止任务、进入项目或移进回收站**
 
 ![首页](docs/screenshots/ui-home.png)
 
-**大纲：逐章正文，可直接改段落与表格**
+**大纲与正文：项目步骤导航 + 左侧章节目录、右侧当前章节，支持逐章预览、编辑、重跑与版本历史**
 
 ![大纲编辑](docs/screenshots/ui-outline.png)
 
@@ -312,9 +312,9 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 
 ![待填清单](docs/screenshots/ui-placeholders.png)
 
-**导出历史：每次导出留一份带时间戳的成品，标出最新，可删单条或清理旧版**
+**检查与导出：统计卡下方拆为「问题清单 / 待填项 / 报价核对 / 技术参数 / 导出」五个子页签，项目头步骤条提供「下一步」引导；导出页集中管理模板、导出选项与历史**
 
-![导出历史](docs/screenshots/ui-export-history.png)
+![检查与导出](docs/screenshots/ui-export-history.png)
 
 **回收站：软删的项目仍占磁盘，恢复或彻底删除都由这里决定**
 

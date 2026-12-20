@@ -3,16 +3,22 @@ import { Link } from "react-router-dom";
 import { api, type OcrStatus, type Tender } from "../api";
 import { STATUS_TEXT, STATUS_TONE } from "../format";
 import { useJob } from "../useJob";
-import { IconAlert, IconBook, IconChart, IconDoc, IconLayers, IconShield, IconText } from "./Icons";
+import { IconAlert } from "./Icons";
 import Pipeline from "./Pipeline";
 
-const TABS = [
-  { key: "facts", label: "读标台账" },
-  { key: "outline", label: "大纲与正文" },
-  { key: "check", label: "检查与导出" },
-  { key: "documents", label: "澄清答疑" },
-  { key: "decision", label: "一页纸决策单" },
+const FLOW_STEPS = [
+  { key: "facts", label: "读标要求", hint: "核对台账、评分与红线" },
+  { key: "outline", label: "大纲与正文", hint: "写作与逐章修改" },
+  { key: "check", label: "检查与导出", hint: "处理问题并导出" },
+  { key: "decision", label: "决策单", hint: "一页纸汇总" },
 ];
+
+const NEXT_STEP: Record<string, { key: string; label: string }> = {
+  facts: { key: "outline", label: "大纲与正文" },
+  outline: { key: "check", label: "检查与导出" },
+  check: { key: "decision", label: "一页纸决策单" },
+  documents: { key: "facts", label: "读标要求" },
+};
 
 function fmtPages(pages: number[], max = 8): string {
   const shown = pages.slice(0, max).join("、");
@@ -107,55 +113,51 @@ export default function TenderHeader({ tender, active }: { tender: Tender | null
   const jobActive =
     Boolean(ocrJobId) && (!liveJob || liveJob.status === "pending" || liveJob.status === "running");
   const ocrPct = liveJob ? liveJob.progress : 0;
+  const nextStep = NEXT_STEP[active] ?? null;
+  const stepIndex = FLOW_STEPS.findIndex((s) => s.key === active);
 
   return (
     <div className="tender-head">
-      <Link to="/" className="back">
-        ← 全部项目
-      </Link>
-      <div className="title-row">
-        <h1>{tender?.filename ?? "加载中…"}</h1>
+      <div className="tender-top">
+        <div className="tender-title-block">
+          <Link to="/" className="back">
+            ← 全部项目
+          </Link>
+          <div className="title-row">
+            <h1>{tender?.filename ?? "加载中…"}</h1>
+            {tender && (
+              <span className={`badge ${STATUS_TONE[tender.status] ?? "muted"}`}>
+                {STATUS_TEXT[tender.status] ?? tender.status}
+              </span>
+            )}
+            {tender?.has_template && <span className="badge info">公司模板</span>}
+          </div>
+          {tender && (
+            <p className="tender-summary">
+              {tender.page_count} 页原文 · 台账 {tender.counts.facts} 条 · 评审因素 {tender.counts.scores} 条 ·
+              否决 {tender.counts.rejects} 条 · {tender.counts.sections} 章 / {tender.counts.words.toLocaleString()} 字
+            </p>
+          )}
+        </div>
         {tender && (
-          <span className={`badge ${STATUS_TONE[tender.status] ?? "muted"}`}>
-            {STATUS_TEXT[tender.status] ?? tender.status}
-          </span>
-        )}
-        {tender?.has_template && <span className="badge info">已套用公司模板</span>}
-      </div>
-      {tender && (
-        <>
-          <div className="metric-chips">
-            <span className="chip">
-              <IconDoc width={14} height={14} /> {tender.page_count} 页原文
-            </span>
-            <span className="chip">
-              <IconBook width={14} height={14} /> 台账 {tender.counts.facts} 条
-            </span>
-            <span className="chip">
-              <IconChart width={14} height={14} /> 评审因素 {tender.counts.scores} 条
-            </span>
-            <span className="chip">
-              <IconShield width={14} height={14} /> 否决 {tender.counts.rejects} 条
-            </span>
-            <span className="chip">
-              <IconLayers width={14} height={14} /> 章节 {tender.counts.sections} 章
-            </span>
-            <span className="chip">
-              <IconText width={14} height={14} /> 正文 {tender.counts.words.toLocaleString()} 字
-            </span>
+          <div className="tender-head-right">
             {tender.counts.must_fix > 0 && (
               <span className="chip warn">
                 <IconAlert width={14} height={14} /> 必须修 {tender.counts.must_fix} 条
               </span>
             )}
-          </div>
-          <div className="pipe-row">
-            <Pipeline tender={tender} />
             {tender.last_export?.at && (
               <span className="muted small">
                 上次导出 {tender.last_export.at.slice(0, 16).replace("T", " ")}
               </span>
             )}
+          </div>
+        )}
+      </div>
+      {tender && (
+        <>
+          <div className="pipe-row">
+            <Pipeline tender={tender} />
           </div>
           {ocrStatus && (scanned.length > 0 || (ocrInfo?.pages.length ?? 0) > 0 || ocrNote) && (
             <div className={`ocr-banner ${scanned.length > 0 ? "warn" : "ok"}`}>
@@ -218,12 +220,39 @@ export default function TenderHeader({ tender, active }: { tender: Tender | null
           )}
         </>
       )}
-      <nav className="tabs">
-        {TABS.map((t) => (
-          <Link key={t.key} to={`${base}/${t.key}`} className={active === t.key ? "active" : ""}>
-            {t.label}
+      <nav className="flow-nav" aria-label="项目步骤">
+        <div className="flow-steps">
+          {FLOW_STEPS.map((s, i) => (
+            <Link
+              key={s.key}
+              to={`${base}/${s.key}`}
+              className={`flow-step${active === s.key ? " active" : ""}${stepIndex > i ? " done" : ""}`}
+              aria-current={active === s.key ? "step" : undefined}
+            >
+              <span className="flow-num">{i + 1}</span>
+              <span className="flow-copy">
+                <strong>{s.label}</strong>
+                <small>{s.hint}</small>
+              </span>
+              {s.key === "check" && tender && tender.counts.must_fix > 0 && (
+                <em className="flow-badge">{tender.counts.must_fix}</em>
+              )}
+            </Link>
+          ))}
+        </div>
+        <div className="flow-side">
+          <Link
+            to={`${base}/documents`}
+            className={`flow-aux${active === "documents" ? " active" : ""}`}
+          >
+            澄清答疑
           </Link>
-        ))}
+          {nextStep && (
+            <Link to={`${base}/${nextStep.key}`} className="flow-next">
+              下一步：{nextStep.label} →
+            </Link>
+          )}
+        </div>
       </nav>
     </div>
   );
