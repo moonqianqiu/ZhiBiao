@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-20
+
+### 重构
+
+- **前端请求层与公共工具**：`api.ts` 抽出统一的查询串与请求助手，去掉重复 fetch 样板；`fmtPages` 收敛到 `format.ts` 并删除三处本地实现；新增 `slotKey`，统一回填建议与占位符工作台的定位键。
+- **后端长函数拆分**：`decision.py` 的决策单组装拆为取数、摘要、风险、评审、冲突等独立 helper；`fix.py` 的修复子任务拆出模型调用、重写评估、补丁落库与拒绝记录；`anonymity.py` 的暗标扫描拆出批注读取与各检查项构造。
+- **路由与写作阶段去重**：新增 `app/api/deps.py` 合并项目查询与权限校验；`runner.py` 写作阶段合并重复调用参数、blocks 序列化与任务更新分支。
+
+### 清理
+
+- 移除无引用的 `GenerateResult.has_failed`、`ParsedTender.section_titles`、`RegenerateOut`、`ParsedDocument` 与 `iter_sentences`；整理相关 imports。行为保持不变。
+
 ## [0.6.1] - 2026-12-20
 
 ### 变更
@@ -179,7 +191,8 @@
 - **导出与交付**：生成 docx（封面、目录页码、页眉页脚、表格还原），提供自查表导出、导出历史管理、公司模板样式继承与页码证据校验。
 - **任务与运维**：后台任务队列、进度推送、任务取消 / 停止、运行记录与回收站；审计前的基础用量计量；云端 CI 与页面级冒烟测试。
 
-[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.1...main
+[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.2...main
+[0.6.2]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.0...v0.5.1
