@@ -204,6 +204,8 @@ export interface Placeholder {
   version: number;
   /** 同一段里相同 pattern 的第几处（0 起） */
   occurrence: number;
+  /** 占位符在段落/单元格文本里的起始下标，用于稳定定位 */
+  offset: number;
   /** text | sign | date */
   kind: "text" | "sign" | "date" | string;
   /** 占位符所在段落/单元格的完整文本 */
@@ -249,6 +251,15 @@ export interface TechParams {
   stats?: Record<string, number>;
 }
 
+export interface Stamp {
+  id: string;
+  name: string;
+  kind: "company_seal" | "legal_rep_seal" | "authorized_sign" | "other" | string;
+  file: string;
+  height_cm: number;
+  created_at: string;
+}
+
 export interface BidderProfile {
   company_name: string;
   credit_code: string;
@@ -274,7 +285,19 @@ export interface BidderProfile {
   office_address: string;
   authorized_rep: string;
   contact_person: string;
-  extra: Record<string, string>;
+  employees: string;
+  annual_revenue: string;
+  total_assets: string;
+  industry: string;
+  product_name: string;
+  manufacturer: string;
+  factory_address: string;
+  component_cost_ratio: string;
+  key_component: string;
+  key_process: string;
+  product_cost_ratio: string;
+  stamps: Stamp[];
+  extra: Record<string, unknown>;
   updated_at?: string | null;
 }
 
@@ -299,6 +322,7 @@ export interface FillApplyItem {
   col: number | null;
   pattern: string;
   occurrence: number;
+  offset?: number | null;
   value: string;
 }
 
@@ -306,6 +330,7 @@ export interface FillResult {
   items: FillSuggestion[];
   applied: number;
   sections: number;
+  skipped?: string[];
 }
 
 export interface IssueLocation {
@@ -845,6 +870,7 @@ export const api = {
       row?: number | null;
       col?: number | null;
       occurrence?: number;
+      offset?: number | null;
     },
   ) =>
     fetch(`${BASE}/tenders/${id}/placeholders/fill`, {
@@ -910,6 +936,20 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(profile),
     }).then((r) => json<BidderProfile>(r)),
+  uploadStamp: (kind: string, file: File, name = "", heightCm?: number) => {
+    const data = new FormData();
+    data.append("file", file);
+    data.append("kind", kind);
+    if (name) data.append("name", name);
+    if (heightCm) data.append("height_cm", String(heightCm));
+    return fetch(`${BASE}/bidder/stamps`, { method: "POST", body: data }).then((r) =>
+      json<Stamp[]>(r),
+    );
+  },
+  deleteStamp: (id: string) =>
+    fetch(`${BASE}/bidder/stamps/${id}`, { method: "DELETE" }).then((r) => json<Stamp[]>(r)),
+  stampImageUrl: (stamp: Stamp) =>
+    `${BASE}/bidder/stamps/${stamp.id}/image?v=${encodeURIComponent(stamp.created_at || stamp.id)}`,
   exportUrl: (id: string, toc = false, verify = false) =>
     `${BASE}/tenders/${id}/export?toc=${toc ? "true" : "false"}&verify=${verify ? "true" : "false"}`,
   exportJob: (id: string, toc = false, verify = false) =>

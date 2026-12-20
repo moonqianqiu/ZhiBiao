@@ -97,3 +97,41 @@ def test_replace_occurrence_only_touches_target() -> None:
         assert "已不存在" in str(exc)
     else:
         raise AssertionError("越界 occurrence 应报错")
+
+
+def test_empty_date_label_and_parenthesized_examples() -> None:
+    sections = [
+        _section(
+            [
+                {"type": "text", "text": "单位名称（盖章）：\n日期：\n"},
+                {"type": "text", "text": "参加（单位名称）的（项目名称）投标，产品为（产品名称1）。"},
+            ]
+        )
+    ]
+    found = find_placeholders(sections)
+    assert [p.pattern for p in found] == [
+        "单位名称（盖章）：",
+        "日期：",
+        "（单位名称）",
+        "（项目名称）",
+        "（产品名称1）",
+    ]
+    assert [p.kind for p in found[:2]] == ["sign", "date"]
+    assert found[0].offset == 0
+    assert found[1].offset == len("单位名称（盖章）：\n")
+
+
+def test_replace_with_offset_keeps_label_and_date_prefix() -> None:
+    from app.services.placeholders import replace_occurrence
+
+    text = "日期：年月日"
+    assert replace_occurrence(text, "日期：年月日", "2026年12月20日", offset=0) == "日期：2026年12月20日"
+    label = "单位名称（盖章）："
+    assert replace_occurrence(label, label, "示例公司", offset=0) == "单位名称（盖章）：示例公司"
+    assert replace_occurrence("日期：\n", "日期：", "2026年12月20日", offset=0) == "日期：2026年12月20日\n"
+    try:
+        replace_occurrence("日期：\n", "日期：", "2026年12月20日", offset=2)
+    except RuntimeError as exc:
+        assert "位置已变化" in str(exc)
+    else:
+        raise AssertionError("过期 offset 应报错")

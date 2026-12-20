@@ -17,21 +17,27 @@ from app.config import get_settings
 from app.rules._text import chapter_lister, snippet
 from app.rules.base import RuleResult, fix
 from app.rules.context import CheckContext
+from app.services.placeholders import find_tokens
 
 # 纯空位记号：出现“签字/盖章”字样时不算待填（章位由 R21 判）
-_BLANK_MARKS = ("____", "＿＿", "****")
 _SIGN_WORDS = re.compile(r"签字|盖章|签章|公章")
 
 
+def _is_blank_mark(token: str) -> bool:
+    return bool(token) and all(ch in "_＿*" for ch in token)
+
+
 def _first_placeholder(body: str, patterns: tuple[str, ...]) -> tuple[str, int] | None:
-    """按 pattern 优先级、行内顺序找第一个“真占位符”，返回 (pattern, 在 body 里的下标)。"""
-    for pattern in patterns:
-        cursor = 0
-        for line in body.splitlines(keepends=True):
-            at = line.find(pattern)
-            if at >= 0 and not (pattern in _BLANK_MARKS and _SIGN_WORDS.search(line)):
-                return pattern, cursor + at
-            cursor += len(line)
+    """与待填清单共用空位识别；签字行里的纯下划线空位留给 R21。"""
+    for start, end, token, _ in find_tokens(body, patterns):
+        line_start = body.rfind("\n", 0, start) + 1
+        line_end = body.find("\n", end)
+        if line_end < 0:
+            line_end = len(body)
+        line = body[line_start:line_end]
+        if _is_blank_mark(token) and _SIGN_WORDS.search(line):
+            continue
+        return token, start
     return None
 
 

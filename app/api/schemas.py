@@ -147,6 +147,7 @@ class PlaceholderOut(BaseModel):
     col: int | None = None
     version: int = 1
     occurrence: int = 0
+    offset: int = 0
     kind: str = "text"
     context: str = ""
 
@@ -160,6 +161,7 @@ class PlaceholderFillIn(BaseModel):
     row: int | None = None
     col: int | None = None
     occurrence: int = 0
+    offset: int | None = None
 
 
 class PlaceholdersOut(BaseModel):
@@ -204,12 +206,34 @@ class BidderProfileIn(BaseModel):
     office_address: str = ""
     authorized_rep: str = ""
     contact_person: str = ""
+    # 声明函与产品信息
+    employees: str = ""
+    annual_revenue: str = ""
+    total_assets: str = ""
+    industry: str = ""
+    product_name: str = ""
+    manufacturer: str = ""
+    factory_address: str = ""
+    component_cost_ratio: str = ""
+    key_component: str = ""
+    key_process: str = ""
+    product_cost_ratio: str = ""
     extra: dict = {}
+
+
+class StampOut(BaseModel):
+    id: str
+    name: str = ""
+    kind: str = "company_seal"
+    file: str = ""
+    height_cm: float = 2.4
+    created_at: str = ""
 
 
 class BidderProfileOut(BidderProfileIn):
     model_config = ConfigDict(from_attributes=True)
 
+    stamps: list[StampOut] = []
     updated_at: datetime | None = None
 
 
@@ -259,6 +283,7 @@ class FillApplyItem(BaseModel):
     col: int | None = None
     pattern: str
     occurrence: int = 0
+    offset: int | None = None
     value: str
 
 
@@ -272,6 +297,7 @@ class FillOut(BaseModel):
     items: list[dict] = []
     applied: int = 0
     sections: int = 0
+    skipped: list[str] = []
 
 
 class IssueOut(BaseModel):

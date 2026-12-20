@@ -127,7 +127,7 @@ class Worker:
                 report(5, "导出 docx")
                 out = pipeline.export_out_path(tender_id)
                 pipeline.export_tender(
-                    tender_id, out, with_toc=with_toc, verify=do_verify
+                    tender_id, out, with_toc=with_toc, verify=do_verify, report=report
                 )
                 pipeline.record_export(tender_id, out, with_toc, do_verify)
                 # 成品已落盘并登记，这里的取消请求不再生效：

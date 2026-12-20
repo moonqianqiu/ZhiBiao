@@ -92,3 +92,17 @@ def test_suggest_uses_profile_and_facts() -> None:
 def test_suggest_skips_missing_values() -> None:
     got = suggest([_item("开户银行：____")], profile={}, facts={})
     assert got == []
+
+
+def test_match_field_at_distinguishes_legal_rep_and_authorized_agent() -> None:
+    from app.services.fill import match_field_at
+
+    legal = "本人____（姓名）系____（投标人名称）的法定代表人，现委托____（姓名）为我方代理人。"
+    assert match_field_at(legal, "____", 0, offset=2)[0] == "legal_rep"
+    assert match_field_at(legal, "____", 0, offset=legal.index("现委托") + 3)[0] == "authorized_rep"
+    auth = "兹明确授权____为本次投标活动的合法代理人，代表我方处理相关事宜。"
+    assert match_field_at(auth, "____", 0, offset=auth.index("____"))[0] == "authorized_rep"
+    sign = "法定代表人（单位负责人）（签字或签章）：____"
+    assert match_field_at(sign, "____", 0, offset=sign.index("____"))[0] == "legal_rep"
+    rep = "法定代表人或授权代表（签字）：____"
+    assert match_field_at(rep, "____", 0, offset=rep.index("____"))[0] == "authorized_rep"

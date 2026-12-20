@@ -416,6 +416,7 @@ export default function Check() {
         col: s.col,
         pattern: s.pattern,
         occurrence: s.occurrence,
+        offset: s.offset,
         value,
       }));
       const result = await api.autofillSelected(id, payload);

@@ -14,6 +14,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 from app.config import get_settings
@@ -22,6 +24,29 @@ WORD = "word"
 LIBREOFFICE = "libreoffice"
 
 _PS1 = Path(__file__).with_name("word_to_pdf.ps1")
+# LibreOffice 的 UserInstallation 不能并发共用；进程内串行化，避免锁死与缓存互相覆盖
+_LO_LOCK = threading.Lock()
+
+
+def _run_libreoffice(exe: Path, profile: Path, docx_path: Path, out_dir: Path, timeout: int) -> None:
+    subprocess.run(
+        [
+            str(exe),
+            f"-env:UserInstallation={profile.as_uri()}",
+            "--headless",
+            "--nologo",
+            "--nofirststartwizard",
+            "--norestore",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            str(out_dir),
+            str(docx_path),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=timeout,
+    )
 
 
 def _powershell_exe() -> str | None:
@@ -116,7 +141,19 @@ def _convert_with_word(docx_path: Path, pdf_path: Path) -> None:
     timeout = get_settings().word_timeout_seconds
     try:
         proc = subprocess.run(
-            [ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(_PS1)],
+            [
+                ps,
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(_PS1),
+                "-Docx",
+                str(docx_path.resolve()),
+                "-Pdf",
+                str(pdf_path.resolve()),
+            ],
             env=env,
             capture_output=True,
             timeout=timeout,
@@ -132,26 +169,31 @@ def _convert_with_libreoffice(docx_path: Path, out_dir: Path) -> None:
     exe = libreoffice_exe()
     if exe is None:
         raise RuntimeError("找不到 LibreOffice：设置环境变量 ZHIBIAO_SOFFICE 指向 soffice.exe")
-    profile = Path(os.environ.get("TEMP", "/tmp")) / "zhibiao_lo_profile"
-    try:
-        subprocess.run(
-            [
-                str(exe),
-                f"-env:UserInstallation=file:///{profile.as_posix()}",
-                "--headless",
-                "--norestore",
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                str(out_dir),
-                str(docx_path),
-            ],
-            check=True,
-            capture_output=True,
-            timeout=180,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("LibreOffice 转 PDF 超时（>180s）") from exc
+    # 固定 profile 才能复用字体缓存（冷启动 ~40s，热转换 ~20s）；每次全新 profile 都要重建缓存。
+    # 进程内加锁串行，防止并发转换抢同一个 UserInstallation；失败时再用独立临时 profile 兜底重试。
+    settings = get_settings()
+    profile = settings.render_cache_dir / "lo_profile"
+    profile.mkdir(parents=True, exist_ok=True)
+    timeout = settings.libreoffice_timeout_seconds
+    with _LO_LOCK:
+        try:
+            _run_libreoffice(exe, profile, docx_path, out_dir, timeout)
+            return
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"LibreOffice 转 PDF 超时（>{timeout}s）") from exc
+        except subprocess.CalledProcessError as first:
+            fallback_profile = Path(tempfile.mkdtemp(prefix="zhibiao_lo_"))
+            try:
+                _run_libreoffice(exe, fallback_profile, docx_path, out_dir, timeout)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(f"LibreOffice 转 PDF 超时（>{timeout}s）") from exc
+            except subprocess.CalledProcessError as exc:
+                detail = _decode(exc.stderr or b"").strip() or _decode(exc.stdout or b"").strip()
+                raise RuntimeError(
+                    f"LibreOffice 转 PDF 失败：{detail[:300] or _decode(first.stderr or b'').strip()[:300] or '无输出'}"
+                ) from exc
+            finally:
+                shutil.rmtree(fallback_profile, ignore_errors=True)
 
 
 def convert_to_pdf(docx_path: str | Path, out_dir: str | Path | None = None) -> Path:

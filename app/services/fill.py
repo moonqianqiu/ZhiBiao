@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict
 from datetime import date
 from typing import Iterable
@@ -36,6 +37,17 @@ PROFILE_FIELDS: tuple[str, ...] = (
     "office_address",
     "authorized_rep",
     "contact_person",
+    "employees",
+    "annual_revenue",
+    "total_assets",
+    "industry",
+    "product_name",
+    "manufacturer",
+    "factory_address",
+    "component_cost_ratio",
+    "key_component",
+    "key_process",
+    "product_cost_ratio",
 )
 
 # 字段 -> 中文名，用于页面提示
@@ -64,6 +76,18 @@ FIELD_LABELS: dict[str, str] = {
     "office_address": "办公地址",
     "authorized_rep": "授权代表",
     "contact_person": "联系人",
+    "employees": "从业人员",
+    "annual_revenue": "营业收入",
+    "total_assets": "资产总额",
+    "industry": "所属行业",
+    "product_name": "主要产品 / 服务名称",
+    "manufacturer": "生产厂名称",
+    "factory_address": "生产厂址",
+    "component_cost_ratio": "境内组件成本占比",
+    "key_component": "关键组件",
+    "key_process": "关键工序",
+    "product_cost_ratio": "产品成本占比",
+    "bid_total": "投标总报价",
     "project_name": "项目名称",
     "project_code": "项目编号",
     "tenderer": "招标人",
@@ -91,6 +115,7 @@ KEYWORDS: tuple[tuple[str, str], ...] = (
     ("供应商全称", "company_name"),
     ("单位名称", "company_name"),
     ("公司名称", "company_name"),
+    ("公司（单位）名称", "company_name"),
     ("企业名称", "company_name"),
     ("法定代表人", "legal_rep"),
     ("法人代表", "legal_rep"),
@@ -146,6 +171,25 @@ KEYWORDS: tuple[tuple[str, str], ...] = (
     ("体系认证", "iso_cert"),
     ("ISO认证", "iso_cert"),
     ("质量体系认证", "iso_cert"),
+    # 声明函与产品信息
+    ("从业人员", "employees"),
+    ("营业收入", "annual_revenue"),
+    ("资产总额", "total_assets"),
+    ("所属行业", "industry"),
+    ("标的名称", "product_name"),
+    ("产品名称", "product_name"),
+    ("生产厂名称", "manufacturer"),
+    ("生产厂", "manufacturer"),
+    ("厂名", "manufacturer"),
+    ("生产厂址", "factory_address"),
+    ("厂址", "factory_address"),
+    ("组件成本占比", "component_cost_ratio"),
+    ("规定比例", "component_cost_ratio"),
+    ("关键组件", "key_component"),
+    ("关键工序", "key_process"),
+    ("产品成本之和的比例", "product_cost_ratio"),
+    ("产品成本占比", "product_cost_ratio"),
+    ("中型企业、小型企业、微型企业", "small_enterprise_type"),
     # 招标文件抽取台账
     ("项目名称", "project_name"),
     ("工程名称", "project_name"),
@@ -169,6 +213,9 @@ KEYWORDS: tuple[tuple[str, str], ...] = (
     ("工期", "duration"),
     ("质量标准", "quality_standard"),
     ("质量要求", "quality_standard"),
+    ("投标总报价", "bid_total"),
+    ("投标报价", "bid_total"),
+    ("总报价", "bid_total"),
     ("质量目标", "quality_standard"),
     ("项目实施地点", "site"),
     ("项目地点", "site"),
@@ -206,6 +253,44 @@ def match_field(text: str) -> tuple[str | None, str | None]:
     return (best[1], best[0]) if best else (None, None)
 
 
+def _locate(text: str, pattern: str, occurrence: int = 0, offset: int | None = None) -> int:
+    if not text or not pattern:
+        return -1
+    if offset is not None and 0 <= offset <= len(text) - len(pattern) and text[offset : offset + len(pattern)] == pattern:
+        return offset
+    idx = -1
+    for _ in range(max(0, occurrence) + 1):
+        idx = text.find(pattern, idx + 1)
+        if idx < 0:
+            return -1
+    return idx
+
+
+def match_field_at(
+    text: str, pattern: str = "", occurrence: int = 0, offset: int | None = None
+) -> tuple[str | None, str | None]:
+    """结合占位符在上下文里的位置判断角色，避免“法定代表人授权……”把代理人填成法人。"""
+    idx = _locate(text, pattern, occurrence, offset)
+    if idx >= 0:
+        before = text[max(0, idx - 28) : idx]
+        after = text[idx + len(pattern) : idx + len(pattern) + 42]
+        tail = text[idx : idx + len(pattern) + 90]
+        if re.search(r"(?:现委托|明确授权|授权)\s*$", before) or re.search(
+            r"^[^。；，]{0,16}?为(?:本次|我方|本项目).{0,18}?(?:合法)?代理人", after
+        ):
+            return "authorized_rep", "委托代理人"
+        if re.search(r"本人\s*$", before) or ("系" in after[:12] and "法定代表人" in tail[:80]):
+            return "legal_rep", "法定代表人"
+        if "法定代表人" in before and any(hint in before for hint in _SIGN_HINTS):
+            # “法定代表人或授权代表（签字）”是合并落款，后面导出的签字模板也优先授权代表
+            if "授权代表" in before or "委托代理人" in before:
+                return "authorized_rep", "委托代理人"
+            return "legal_rep", "法定代表人"
+        if ("委托代理人" in before or "授权代表" in before) and any(hint in before for hint in _SIGN_HINTS):
+            return "authorized_rep", "委托代理人"
+    return match_field(text)
+
+
 def suggest(
     placeholders: Iterable,
     profile: dict[str, str],
@@ -216,7 +301,16 @@ def suggest(
     today = today or date.today()
     out: list[dict] = []
     for item in placeholders:
-        field, keyword = match_field(item.snippet)
+        full_text = getattr(item, "context", "") or ""
+        text = full_text or item.snippet
+        field, keyword = match_field_at(
+            text,
+            getattr(item, "pattern", ""),
+            getattr(item, "occurrence", 0),
+            getattr(item, "offset", 0) if full_text else None,
+        )
+        if field is None and full_text:
+            field, keyword = match_field_at(item.snippet)
         if field is None:
             continue
         profile_value = (profile.get(field) or "").strip()
@@ -230,7 +324,10 @@ def suggest(
             source, source_label = "", ""
         if not value and field == "date":
             source, source_label = "today", "默认当天"
-            if getattr(item, "kind", "") == "date":
+            pattern = getattr(item, "pattern", "")
+            if getattr(item, "kind", "") == "date" and (
+                pattern.startswith("日期") or ("年" in pattern and "月" in pattern)
+            ):
                 value = f"{today.year}年{today.month}月{today.day}日"
             else:
                 value = today.isoformat()

@@ -55,20 +55,71 @@ def _fact_text(facts: dict[str, FactView], key: str) -> str:
     return value
 
 
+def _template_kind(title: str) -> str:
+    t = title.strip()
+    if "封面" in t:
+        return "cover"
+    if any(k in t for k in ("业绩", "类似项目")):
+        return "performance"
+    if any(k in t for k in ("人员配备", "项目班子", "团队配备", "拟投入人员", "人员一览表")):
+        return "personnel"
+    if any(k in t for k in ("开标一览表", "分项报价表", "报价明细", "投标报价表")):
+        return "quote"
+    if any(k in t for k in ("营业执照", "证明文件", "证明资料", "资格审查", "资质证书")):
+        return "qualification"
+    return "form"
+
+
+def _needs_signature(title: str) -> bool:
+    return any(k in title for k in ("声明", "授权", "承诺", "函", "表", "协议", "书"))
+
+
 def build_template_blocks(title: str, facts: dict[str, FactView]) -> tuple[list[dict], list[str]]:
+    kind = _template_kind(title)
+    hint = {"type": "text", "text": f"（按招标文件格式填写：{title}）"}
+    if kind == "cover":
+        # 导出时封面由文档首页统一生成，章节里的空封面只保留标题，不输出空白页
+        return [hint], []
+    if kind == "performance":
+        return [
+            hint,
+            {
+                "type": "text",
+                "text": "本章表格根据投标人资料中的类似项目业绩自动生成，导出前请核对项目名称、合同金额、完成时间与证明材料。",
+            },
+        ], ["业绩一览表需在投标人资料中维护类似项目业绩"]
+    if kind == "personnel":
+        return [
+            hint,
+            {
+                "type": "text",
+                "text": "本章表格根据投标人资料中的拟投入人员自动生成，导出前请核对姓名、拟任岗位、证书编号与有效期。",
+            },
+        ], ["人员配备表需在投标人资料中维护拟投入人员"]
+
     rows: list[list[str]] = [["项目", "内容"]]
     missing = 0
+    lines: list[str] = []
     for key in _fields_for(title):
         value = _fact_text(facts, key)
         if value.startswith("【待填写"):
             missing += 1
-        rows.append([_LABELS.get(key, key), value])
-    blocks = [
-        {"type": "text", "text": f"（按招标文件格式填写：{title}）"},
-        {"type": "table", "rows": rows},
-        {"type": "text", "text": "投标人（盖章）：【待填写：单位名称及公章】"},
-        {"type": "text", "text": "法定代表人或授权代表（签字）：【待填写：签字】"},
-    ]
+        label = _LABELS.get(key, key)
+        if kind == "quote":
+            rows.append([label, value])
+        else:
+            lines.append(f"{label}：{value}")
+    if kind == "quote":
+        rows.append(["投标总报价", "【待填写：投标总报价】"])
+        blocks: list[dict] = [hint, {"type": "table", "rows": rows}]
+    else:
+        # 普通表单/证明类用条目化段落呈现，避免每章都塞一张“项目 | 内容”汇总表
+        blocks = [hint, *[{"type": "text", "text": line} for line in lines]]
+    if _needs_signature(title):
+        blocks += [
+            {"type": "text", "text": "投标人（盖章）：【待填写：单位名称及公章】"},
+            {"type": "text", "text": "法定代表人或授权代表（签字）：【待填写：签字】"},
+        ]
     warnings = [f"模板章缺 {missing} 个台账字段"] if missing else []
     return blocks, warnings
 

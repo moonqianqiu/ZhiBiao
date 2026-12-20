@@ -45,7 +45,7 @@ from app.outline import build_outline
 from app.outline.builder import ScoreItemBrief
 from app.outline.dto import OutlineSection
 from app.outline.forms import FormItem
-from app.services import knowledge, ocr
+from app.services import fill, knowledge, ocr
 from app.services.placeholders import replace_occurrence
 from app.parsing import parse_tender
 from app.parsing.dto import ParsedTender
@@ -616,6 +616,7 @@ def fill_placeholder(
     row: int | None = None,
     col: int | None = None,
     occurrence: int = 0,
+    offset: int | None = None,
 ) -> dict:
     """逐条填入：只改待填清单里指到的那一个空，其余内容不动。
 
@@ -648,12 +649,14 @@ def fill_placeholder(
         current = str(rows[row][col] or "")
         if clean_value == pattern:
             raise RuntimeError("填入内容与原占位符相同")
-        rows[row][col] = replace_occurrence(current, pattern, " ".join(clean_value.split("\n")), occurrence)
+        rows[row][col] = replace_occurrence(
+            current, pattern, " ".join(clean_value.split("\n")), occurrence, offset=offset
+        )
     else:
         current = str(block.get("text") or "")
         if clean_value == pattern:
             raise RuntimeError("填入内容与原占位符相同")
-        replaced = replace_occurrence(current, pattern, clean_value, occurrence)
+        replaced = replace_occurrence(current, pattern, clean_value, occurrence, offset=offset)
         if "\n" in clean_value:
             new_blocks = [
                 {"type": "text", "text": line.strip()}
@@ -810,12 +813,21 @@ def apply_fills(tender_id: UUID, items: list[dict]) -> dict:
                 continue
             blocks = copy.deepcopy(row.blocks or [])
             changed = 0
-            # 同一个 pattern 的多处按 occurrence 从大到小替换，避免前面的替换让后面的序号偏移
-            for item in sorted(group, key=lambda it: -int(it.get("occurrence") or 0)):
+            # 同一块里按 offset 从大到小替换：后面的改动不会让前面的下标漂移；
+            # 没有 offset 的旧调用退回 occurrence 倒序。
+            for item in sorted(
+                group,
+                key=lambda it: (
+                    -int(it.get("offset") or 0),
+                    -int(it.get("occurrence") or 0),
+                ),
+            ):
                 index = item.get("block_index")
                 pattern = str(item.get("pattern") or "")
                 value = str(item.get("value") or "")
                 occurrence = int(item.get("occurrence") or 0)
+                offset = item.get("offset")
+                offset = int(offset) if offset is not None else None
                 if index is None or not pattern or not value:
                     continue
                 if index < 0 or index >= len(blocks):
@@ -824,7 +836,7 @@ def apply_fills(tender_id: UUID, items: list[dict]) -> dict:
                 try:
                     if block.get("type") == "text":
                         text = str(block.get("text") or "")
-                        block["text"] = replace_occurrence(text, pattern, value, occurrence)
+                        block["text"] = replace_occurrence(text, pattern, value, occurrence, offset=offset)
                         changed += 1
                     elif block.get("type") == "table":
                         r, c = item.get("row"), item.get("col")
@@ -832,7 +844,7 @@ def apply_fills(tender_id: UUID, items: list[dict]) -> dict:
                         if r is None or c is None or r >= len(rows) or c >= len(rows[r]):
                             continue
                         cell = str(rows[r][c] or "")
-                        rows[r][c] = replace_occurrence(cell, pattern, value, occurrence)
+                        rows[r][c] = replace_occurrence(cell, pattern, value, occurrence, offset=offset)
                         changed += 1
                 except RuntimeError:
                     continue
@@ -1310,8 +1322,10 @@ def discard_rewrite(tender_id: UUID, rewrite_id: UUID) -> bool:
         return True
 
 
-def build_export_payload(tender_id: UUID) -> tuple[dict, dict[str, str]]:
-    """从库里还原 export_docx 需要的 gen 结构和封面信息。"""
+def build_export_payload(tender_id: UUID) -> tuple[dict, dict[str, object]]:
+    """从库里还原 export_docx 需要的 gen 结构、封面信息、盖章模板与素材。"""
+    from app.config import get_settings
+
     with SessionLocal() as session:
         tender = session.get(Tender, tender_id)
         if tender is None:
@@ -1320,9 +1334,32 @@ def build_export_payload(tender_id: UUID) -> tuple[dict, dict[str, str]]:
             f.fact_key: f.value
             for f in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id))
         }
+        meta_extra = dict(tender.meta or {})
+        bidder = session.get(BidderProfile, 1)
+        profile: dict[str, str] = {}
+        stamps: list[dict[str, object]] = []
+        materials: dict[str, list] = {"performances": [], "personnel": []}
+        if bidder is not None:
+            profile = {key: str(getattr(bidder, key) or "") for key in fill.PROFILE_FIELDS}
+            extra = bidder.extra or {}
+            materials["performances"] = extra.get("performances") if isinstance(extra.get("performances"), list) else []
+            materials["personnel"] = extra.get("personnel") if isinstance(extra.get("personnel"), list) else []
+            stamp_dir = get_settings().bidder_stamp_dir
+            for stamp in bidder.stamps or []:
+                path = stamp_dir / str(stamp.get("file") or "")
+                if not path.is_file():
+                    continue
+                stamps.append({**stamp, "path": str(path)})
 
     gen = load_gen(tender_id)
-    meta = {"date": date.today().isoformat()}
+    meta: dict[str, object] = {
+        "date": date.today().isoformat(),
+        "bidder": profile.get("company_name", "") if profile else "",
+        "profile": profile,
+        "stamps": stamps,
+        "materials": materials,
+        "quote": meta_extra.get("quote") or {},
+    }
     for key in ("project_name", "project_code", "tenderer"):
         if facts.get(key):
             meta[key] = facts[key]
@@ -1330,11 +1367,20 @@ def build_export_payload(tender_id: UUID) -> tuple[dict, dict[str, str]]:
 
 
 def export_tender(
-    tender_id: UUID, out_path: Path, with_toc: bool = False, verify: bool = False
+    tender_id: UUID,
+    out_path: Path,
+    with_toc: bool = False,
+    verify: bool = False,
+    report: Callable[[int, str], None] | None = None,
 ) -> Path:
     from app.export import export_docx
     from app.export.template_store import has_template, template_path
 
+    def _report(pct: int, msg: str) -> None:
+        if report:
+            report(pct, msg)
+
+    _report(5, "整理导出数据")
     gen, meta = build_export_payload(tender_id)
     tpl = template_path(tender_id) if has_template(tender_id) else None
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1344,16 +1390,21 @@ def export_tender(
         from app.export.render import convert_to_pdf
         from app.export.soffice import locate_toc_pages
 
+        _report(15, "生成目录草稿")
         with tempfile.TemporaryDirectory(prefix="zhibiao_toc_") as tmp:
             draft = Path(tmp) / (out_path.stem + "_draft.docx")
             export_docx(gen, meta, draft, None, template=tpl)
+            _report(35, "渲染 PDF 以计算目录页码")
             pdf = convert_to_pdf(draft, tmp)
+            _report(65, "定位目录页码")
             toc_pages = locate_toc_pages(pdf, gen)
-
+    _report(78 if with_toc else 30, "生成最终文档")
     final = export_docx(gen, meta, out_path, toc_pages, template=tpl)
 
     if verify:
+        _report(92, "核验导出文件")
         _record_export_check(tender_id, final)
+    _report(96, "导出完成")
     return final
 
 

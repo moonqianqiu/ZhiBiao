@@ -6,19 +6,29 @@
 
 ### 新增
 
+- **投标人资料扩展**：`bidder_profiles` 新增 11 个声明函/产品字段（从业人员、营业收入、资产总额、所属行业、产品名称/型号/生产厂/厂址、成本占比、关键组件/工序等）与 `stamps` JSONB；迁移 `c7e4b2a9d1f3`。
+- **盖章/签字模板**：`POST /api/bidder/stamps`（PNG/JPG，≤5MB，按 kind 覆盖旧图）、`DELETE /api/bidder/stamps/{id}`、`GET /api/bidder/stamps/{id}/image`；支持企业公章、法定代表人章、授权代表签字三类，默认高度分别为 2.4 / 1.6 / 1.4 cm，图片存 `data/bidder/stamps/`。投标人资料页新增第五个「盖章模板」页签，支持上传/替换/移除与预览。
+- **导出自动落章**：导出 docx 时按落款行自动追加对应模板图片（“投标人（盖章）”→企业公章、“法定代表人（签字或签章）”→法人章、“法定代表人或授权代表（签字）”→授权代表签字）；只匹配“标签（盖章/签字）：值”形式的落款行，正文中提及签字/盖章不会误加图片。
+- **真实数据表注入**：报价章、业绩章、人员章导出时分别注入报价明细表、类似项目业绩表、拟投入人员表，过滤旧模板生成的重复“项目 | 内容”汇总表；报价数据取自 `tender.meta.quote`，业绩/人员取自投标人资料页素材。
+- **招标文件台账新增 `duration`**：从“服务期/工期/履行期限”等原文抽取，供报价/服务方案章节回填。
 - **章节写作并行子任务**：模型章节（`llm` 策略）默认 3 路并发写作，共享同一份只读台账；`GENERATION_CONCURRENCY=1` 可退回串行。`LLMClient` 按线程隔离客户端，`UsageRecorder` 加锁累计计数；结果按 `seq` 顺序落库、进度回调线程安全；单章异常降级为该章结构草稿并写 warning，不中断整本；流水线报告标注「逐章写作（N 路并行）」。
 - **独立审查子 Agent**：新增 `app/review/`（独立 prompt 与 `reviewer.run_review`），用与写作分开的上下文和独立模型调用复核成稿，只输出严格 JSON 建议（严重度 `high/medium/low`、类别、`section_seq`、引用、问题与建议），不改正文、不占 24 条规则编号、不参与导出闸门。按字符预算（`REVIEW_BATCH_CHARS`，默认 9000）分批，单批/总计条数上限可配（`REVIEW_MAX_FINDINGS_PER_BATCH=6`、`REVIEW_MAX_FINDINGS_TOTAL=18`），可用 `REVIEW_MODEL` 覆盖审查模型；结果写入 `tender.meta.ai_review` 与 `data/artifacts/<id>/review.json`。
 - **独立审查接口与后台任务**：`POST /api/tenders/{id}/review` 入队 `review` 任务（有活跃任务时返回 409，写审计 `review.request`），`GET /api/tenders/{id}/review` 返回最近一次结果；worker 新增 `review` 分支。
 - **检查页「AI 审查」子页签**：检查页子页签扩为六个，支持手动开始/重新审查、任务进度条、按严重度筛选展示、引用与建议、「去这一章」跳转大纲对应章节；正文修改后自动提示结果已过期。
-- 新增单测 7 条（并行确实发生、输出顺序保持、workers=1 串行、单章异常隔离、审查分批截断、findings 清洗/定位/去重、坏结构容错、独立上下文与落库，全本地伪造 LLM 不联网）；`tests/unit` 321 passed，`deploy/local/check.ps1` 全量自检通过；页面冒烟扩为只读 63 项、`--bidcheck` 合计 83 项。
 
 ### 变更
 
+- **占位符识别增强**：支持无下划线日期模板（`日期：年月日`）、中文括号示例值（如 `（项目名称）`、`（企业名称）`、`（产品名称1）`）、行尾空标签（`单位名称（盖章）：`）；空位记录新增稳定 `offset`，替换时保留标签/日期前缀，批量回填与单个回填均优先按 `offset` 定位，过期位置要求刷新清单。
+- **回填角色匹配修正**：`match_field_at` 结合占位符前后文区分“本人系法定代表人”与“明确授权/现委托……代理人”；合并落款“法定代表人或授权代表（签字）”归到授权代表，不再被误判为法定代表人。
+- **导出排版修复**：封面投标人不再空白；有标题但无正文的空容器章不再导出；照录章节签名/日期/附件/说明行独立成段，普通章节保留块级段落边界；`_is_title_line` 仅在长度接近标题时过滤，正文引用《投标人资格声明书》不再被误删；附录待填统计与待填清单共用同一套识别；导出任务进度按 5/15/35/65/78/92/96 分段更新。
+- **导出耗时与渲染后端**：修复 `word_to_pdf.ps1` 未通过参数传入 `-Docx/-Pdf` 的问题；LibreOffice 改用持久 `data/render_cache/lo_profile` 并串行化，热转换约 20–40 秒；演示机 `.env` 显式 `RENDER_BACKEND=libreoffice`；`.env.example` 补充 `LIBREOFFICE_TIMEOUT_SECONDS` 与说明。
+- **模板生成策略**：资格/证明/普通表单改为“标签：值”条目化段落，不再生成重复汇总表；业绩/人员章由导出注入真实材料表；封面章只保留提示（导出时过滤空容器）；仅声明/授权/承诺/函/表/协议/书等章节生成签名行。
 - `_refresh_checks` 在正文发生变更时把 `tender.meta.ai_review` 标记为 `stale` 并写明原因。
+- 新增导出、占位符、回填角色与盖章 API 回归测试；`tests/unit/export`、`generation`、`rules`、`test_placeholders`、`test_fill`、`test_stamps` 通过；此前并行写作与独立审查新增 7 条单测（全本地伪造 LLM 不联网）。
 
 ### 数据库迁移
 
-- 无新迁移（审查结果复用 `tenders.meta`，完整明细另存 `data/artifacts/<id>/review.json`）。
+- `c7e4b2a9d1f3`：`bidder_profiles` 新增声明函/产品字段与 `stamps` JSONB。
 
 ## [0.5.1] - 2026-12-19
 

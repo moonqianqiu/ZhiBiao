@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     export_dir: Path = PROJECT_ROOT / "data" / "exports"
     template_dir: Path = PROJECT_ROOT / "data" / "templates"
     knowledge_dir: Path = PROJECT_ROOT / "data" / "knowledge"
+    # 投标人盖章/签字图片模板（本地保存，仅在导出时嵌入 docx）
+    bidder_stamp_dir: Path = PROJECT_ROOT / "data" / "bidder" / "stamps"
     # 体检渲染缓存：同一个 docx 只让 LibreOffice 渲一次（S2 那种 210 页的要 20 秒）
     render_cache_dir: Path = PROJECT_ROOT / "data" / "cache" / "render"
 
@@ -137,6 +139,7 @@ class Settings(BaseSettings):
     review_max_findings_total: int = 18
 
     libreoffice_bin: str = "soffice"
+    libreoffice_timeout_seconds: int = 180
     # docx → PDF 渲染后端：auto（Windows 优先 Word COM，其次 LibreOffice）/ word / libreoffice
     render_backend: str = "auto"
     word_timeout_seconds: int = 180
@@ -148,6 +151,7 @@ class Settings(BaseSettings):
             self.export_dir,
             self.template_dir,
             self.knowledge_dir,
+            self.bidder_stamp_dir,
             self.render_cache_dir,
         ):
             p.mkdir(parents=True, exist_ok=True)

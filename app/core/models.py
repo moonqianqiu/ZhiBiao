@@ -184,6 +184,20 @@ class BidderProfile(Base):
     office_address: Mapped[str] = mapped_column(Text, default="")
     authorized_rep: Mapped[str] = mapped_column(Text, default="")
     contact_person: Mapped[str] = mapped_column(Text, default="")
+    # 声明函与产品信息（中小企业 / 本国产品 / 成本占比等格式）
+    employees: Mapped[str] = mapped_column(Text, default="", server_default="")
+    annual_revenue: Mapped[str] = mapped_column(Text, default="", server_default="")
+    total_assets: Mapped[str] = mapped_column(Text, default="", server_default="")
+    industry: Mapped[str] = mapped_column(Text, default="", server_default="")
+    product_name: Mapped[str] = mapped_column(Text, default="", server_default="")
+    manufacturer: Mapped[str] = mapped_column(Text, default="", server_default="")
+    factory_address: Mapped[str] = mapped_column(Text, default="", server_default="")
+    component_cost_ratio: Mapped[str] = mapped_column(Text, default="", server_default="")
+    key_component: Mapped[str] = mapped_column(Text, default="", server_default="")
+    key_process: Mapped[str] = mapped_column(Text, default="", server_default="")
+    product_cost_ratio: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # 盖章 / 签字模板图片元数据：[{id,name,kind,file,height_cm,created_at}]
+    stamps: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, server_default="[]")
     extra: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

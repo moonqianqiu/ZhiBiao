@@ -31,14 +31,32 @@ const EMPTY_PROFILE: BidderProfile = {
   office_address: "",
   authorized_rep: "",
   contact_person: "",
+  employees: "",
+  annual_revenue: "",
+  total_assets: "",
+  industry: "",
+  product_name: "",
+  manufacturer: "",
+  factory_address: "",
+  component_cost_ratio: "",
+  key_component: "",
+  key_process: "",
+  product_cost_ratio: "",
+  stamps: [],
   extra: {},
 };
 
 const EMPTY_PERF: PerformanceItem = { name: "", amount: "", completed_at: "", proof: "" };
 const EMPTY_PERSON: PersonItem = { name: "", role: "", cert_no: "", cert_expiry: "" };
 
-type FieldKey = Exclude<keyof BidderProfile, "extra" | "updated_at">;
-type Tab = "profile" | "performances" | "personnel" | "knowledge";
+const STAMP_KINDS: Array<{ kind: string; label: string; hint: string }> = [
+  { kind: "company_seal", label: "企业公章", hint: "用于“投标人（盖章）”落款" },
+  { kind: "legal_rep_seal", label: "法定代表人章", hint: "用于“法定代表人（签章）”落款" },
+  { kind: "authorized_sign", label: "授权代表签字", hint: "用于“授权代表（签字）”落款" },
+];
+
+type FieldKey = Exclude<keyof BidderProfile, "extra" | "updated_at" | "stamps">;
+type Tab = "profile" | "performances" | "personnel" | "stamps" | "knowledge";
 
 interface FieldDef {
   key: FieldKey;
@@ -65,7 +83,6 @@ const FIELD_GROUPS: FieldGroup[] = [
       { key: "company_type", label: "企业类型", hint: "如：有限责任公司", list: ["有限责任公司", "股份有限公司", "国有企业", "民营企业", "其他"] },
       { key: "registered_capital", label: "注册资本", hint: "如：1000 万元" },
       { key: "established_at", label: "成立日期", hint: "YYYY-MM-DD" },
-      { key: "small_enterprise_type", label: "中小企业类型", hint: "用于中小企业声明函", list: ["大型企业", "中型企业", "小型企业", "微型企业", "非中小企业"] },
       { key: "address", label: "注册地址", hint: "营业执照住所", span: 2 },
       { key: "postal_code", label: "邮政编码", hint: "6 位邮编" },
       { key: "office_address", label: "办公地址", hint: "实际办公或通讯地址", span: 2 },
@@ -98,6 +115,24 @@ const FIELD_GROUPS: FieldGroup[] = [
       { key: "email", label: "电子邮箱", hint: "用于澄清与通知" },
     ],
   },
+  {
+    title: "声明函与产品信息",
+    desc: "中小企业声明、本国产品与成本占比",
+    fields: [
+      { key: "small_enterprise_type", label: "中小企业类型", hint: "用于中小企业声明函", list: ["大型企业", "中型企业", "小型企业", "微型企业", "非中小企业"] },
+      { key: "employees", label: "从业人员", hint: "上一年度从业人员数量" },
+      { key: "annual_revenue", label: "营业收入", hint: "如：2800 万元" },
+      { key: "total_assets", label: "资产总额", hint: "如：1950 万元" },
+      { key: "industry", label: "所属行业", hint: "如：商务服务业" },
+      { key: "product_name", label: "主要产品 / 服务", hint: "如：职工会员普惠服务", span: 2 },
+      { key: "manufacturer", label: "生产厂名称", hint: "货物制造商名称", span: 2 },
+      { key: "factory_address", label: "生产厂址", hint: "生产厂注册地址", span: 2 },
+      { key: "product_cost_ratio", label: "产品成本占比", hint: "如：100%" },
+      { key: "component_cost_ratio", label: "境内组件成本占比", hint: "如：85%" },
+      { key: "key_component", label: "关键组件", hint: "如：普惠服务管理系统" },
+      { key: "key_process", label: "关键工序", hint: "如：活动策划、现场执行" },
+    ],
+  },
 ];
 
 const ALL_FIELDS = FIELD_GROUPS.flatMap((g) => g.fields);
@@ -106,6 +141,7 @@ const TABS: Array<{ key: Tab; label: string; desc: string; icon: ReactNode }> = 
   { key: "profile", label: "基本信息", desc: "企业概况与资质证照", icon: <IconLayers width={16} height={16} /> },
   { key: "performances", label: "业绩", desc: "业绩核对底稿", icon: <IconFolder width={16} height={16} /> },
   { key: "personnel", label: "人员", desc: "人员证书底稿", icon: <IconUsers width={16} height={16} /> },
+  { key: "stamps", label: "盖章模板", desc: "印章与签字图片", icon: <IconStamp width={16} height={16} /> },
   { key: "knowledge", label: "素材库", desc: "写作引用素材", icon: <IconBook width={16} height={16} /> },
 ];
 
@@ -135,6 +171,7 @@ export default function Bidder() {
   const [materials, setMaterials] = useState<Materials>({ performances: [], personnel: [] });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState<string | null>(null);
   const [profileDirty, setProfileDirty] = useState(false);
   const [materialsDirty, setMaterialsDirty] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -143,7 +180,7 @@ export default function Bidder() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
   const tab: Tab =
-    tabParam === "performances" || tabParam === "personnel" || tabParam === "knowledge"
+    tabParam === "performances" || tabParam === "personnel" || tabParam === "stamps" || tabParam === "knowledge"
       ? tabParam
       : "profile";
 
@@ -155,7 +192,7 @@ export default function Bidder() {
     Promise.all([api.bidder(), api.materials()])
       .then(([p, m]) => {
         if (!alive) return;
-        setProfile({ ...EMPTY_PROFILE, ...p, extra: p.extra ?? {} });
+        setProfile({ ...EMPTY_PROFILE, ...p, stamps: p.stamps ?? [], extra: p.extra ?? {} });
         setMaterials({ performances: m.performances ?? [], personnel: m.personnel ?? [] });
       })
       .catch((e) => alive && setError((e as Error).message))
@@ -213,6 +250,36 @@ export default function Bidder() {
     setMaterialsDirty(true);
   }
 
+  async function uploadStamp(kind: string, file: File) {
+    setUploading(kind);
+    setError(null);
+    setNote(null);
+    try {
+      const stamps = await api.uploadStamp(kind, file);
+      setProfile((p) => ({ ...p, stamps }));
+      setNote("盖章模板已保存，导出时自动套用到对应落款。");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUploading(null);
+    }
+  }
+
+  async function removeStamp(id: string) {
+    setUploading(id);
+    setError(null);
+    setNote(null);
+    try {
+      const stamps = await api.deleteStamp(id);
+      setProfile((p) => ({ ...p, stamps }));
+      setNote("盖章模板已移除。");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setUploading(null);
+    }
+  }
+
   async function save() {
     if (saving) return;
     if (!profileDirty && !materialsDirty) {
@@ -227,7 +294,7 @@ export default function Bidder() {
     try {
       if (profileDirty) {
         const saved = await api.saveBidder({ ...profile, extra: profile.extra ?? {} });
-        setProfile({ ...EMPTY_PROFILE, ...saved, extra: saved.extra ?? profile.extra ?? {} });
+        setProfile({ ...EMPTY_PROFILE, ...saved, stamps: saved.stamps ?? [], extra: saved.extra ?? profile.extra ?? {} });
         setProfileDirty(false);
         profileSaved = true;
         notes.push("基本信息已保存");
@@ -366,7 +433,9 @@ export default function Bidder() {
                     ? `${materials.performances.length} 条`
                     : t.key === "personnel"
                       ? `${materials.personnel.length} 名`
-                      : `${knowledgeCount ?? "—"} 份`}
+                      : t.key === "stamps"
+                        ? `${profile.stamps?.length ?? 0} 张`
+                        : `${knowledgeCount ?? "—"} 份`}
               </small>
             </span>
           </button>
@@ -511,6 +580,66 @@ export default function Bidder() {
               </tbody>
             </table>
           )}
+        </section>
+      ) : tab === "stamps" ? (
+        <section className="panel stamp-panel">
+          <header className="panel-head">
+            <div>
+              <h2>
+                <IconStamp width={18} height={18} /> 盖章与签字模板
+              </h2>
+              <p className="muted small">上传透明底 PNG / JPG；同类型新图会替换旧图。</p>
+            </div>
+          </header>
+          <div className="stamp-grid">
+            {STAMP_KINDS.map((item) => {
+              const stamp = (profile.stamps ?? []).find((s) => s.kind === item.kind);
+              const busy = uploading === item.kind || (stamp ? uploading === stamp.id : false);
+              return (
+                <div className={`stamp-card${stamp ? " has" : ""}`} key={item.kind}>
+                  <div className="stamp-preview">
+                    {stamp ? (
+                      <img src={api.stampImageUrl(stamp)} alt={stamp.name || item.label} />
+                    ) : (
+                      <IconStamp width={34} height={34} />
+                    )}
+                  </div>
+                  <strong>{item.label}</strong>
+                  <small className="muted">
+                    {stamp ? `${stamp.name} · 高 ${stamp.height_cm} cm` : item.hint}
+                  </small>
+                  <div className="stamp-actions">
+                    <label className={`ghost small stamp-upload${busy ? " disabled" : ""}`}>
+                      {busy ? "处理中…" : stamp ? "替换图片" : "上传图片"}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg"
+                        hidden
+                        disabled={busy}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          if (file) void uploadStamp(item.kind, file);
+                        }}
+                      />
+                    </label>
+                    {stamp && (
+                      <button
+                        className="ghost small"
+                        disabled={busy}
+                        onClick={() => void removeStamp(stamp.id)}
+                      >
+                        移除
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="stamp-note muted small">
+            导出标书时按落款文字自动加入同段，不改动正文文字。建议使用透明底图片。
+          </p>
         </section>
       ) : tab === "knowledge" ? (
         <KnowledgeTab onCountChange={setKnowledgeCount} />

@@ -1,7 +1,8 @@
 """待填清单：把正文与表格里的占位符挑出来，告诉用户还差哪些内容。
 
-每个“空”独立成一条（`occurrence` 表示同一段里同 pattern 的第几处），
-这样 `日期：____年__月__日` 或多处下划线可以逐个填写，不再一格全替换。
+每个“空”独立成一条（`occurrence` 表示同一段里同 pattern 的第几处，
+`offset` 是该空在段落/单元格文本里的起始下标，用于稳定定位），
+这样 `日期：____年__月__日`、多处下划线、空标签或括号示例值可以逐个填写。
 """
 
 from __future__ import annotations
@@ -29,6 +30,20 @@ DEFAULT_PATTERNS = (
 
 _BLANK_WORDS = ("____", "＿＿", "****")
 _DATE_TEMPLATE = re.compile(r"[_＿]{2,}[ \t]*年[ \t]*[_＿]{2,}[ \t]*月[ \t]*[_＿]{2,}[ \t]*日")
+# 没有下划线、只留了“年月日”的日期空位（常见于声明函落款）
+_DATE_CN_TEMPLATE = re.compile(r"日期[：:]\s*年\s*月\s*日")
+# 成对中文括号里是示例值，而不是真内容（如“参加（单位名称）的（项目名称）”）
+_EXAMPLE_PAREN = re.compile(
+    r"（(?:单位名称|公司名称|项目名称|采购项目名称|企业名称|标的名称|"
+    r"采购文件中明确的所属行业|所属行业|中型企业、小型企业、微型企业|"
+    r"产品名称\d*|厂名|生产厂名|厂址|生产厂址|规定比例|关键组件|关键工序)）"
+)
+# 表单标签行后面完全留空：“单位名称（盖章）：”“日期：”
+_EMPTY_LABEL = re.compile(
+    r"(?:公司（单位）名称|投标人名称|供应商名称|单位名称|公司名称|企业名称|"
+    r"投标人|供应商|法定代表人(?:（单位负责人）)?|委托代理人|授权代表|日期)"
+    r"(?:（[^）\n]{0,12}）)?[：:](?=\s*(?:\n|$))"
+)
 _SIGN_HINTS = ("签字", "盖章", "公章", "签章")
 
 
@@ -46,13 +61,14 @@ class Placeholder:
     col: int | None = None
     version: int = 1
     occurrence: int = 0
+    offset: int = 0
     kind: str = "text"  # text | sign | date
     context: str = ""
 
 
 def _snippet(text: str, start: int, end: int) -> str:
-    left = max(0, start - 18)
-    right = min(len(text), end + 18)
+    left = max(0, start - 24)
+    right = min(len(text), end + 24)
     return ("…" if left else "") + text[left:right].replace("\n", " ") + ("…" if right < len(text) else "")
 
 
@@ -69,9 +85,20 @@ def _expand(text: str, start: int, end: int) -> tuple[int, int, str]:
 def _tokens(text: str, patterns: Iterable[str]) -> list[tuple[int, int, str, bool]]:
     """返回 (start, end, token, is_date)，同一位置重叠时保留更长、更靠前的那一个。"""
     spans: list[tuple[int, int, str, bool]] = []
-    # 日期模板整体算一个槽位：____年__月__日
-    for m in _DATE_TEMPLATE.finditer(text):
-        spans.append((m.start(), m.end(), m.group(0), True))
+    # 日期模板整体算一个槽位：____年__月__日 / 日期：年月日
+    for regex in (_DATE_TEMPLATE, _DATE_CN_TEMPLATE):
+        for m in regex.finditer(text):
+            spans.append((m.start(), m.end(), m.group(0), True))
+
+    # 中文括号示例值与空标签；和上面的日期模板重叠时由后面的过滤统一去重
+    for m in _EXAMPLE_PAREN.finditer(text):
+        before = text[max(0, m.start() - 6) : m.start()]
+        if any(ch in before for ch in "_＿【"):
+            continue
+        spans.append((m.start(), m.end(), m.group(0), False))
+
+    for m in _EMPTY_LABEL.finditer(text):
+        spans.append((m.start(), m.end(), m.group(0), m.group(0).startswith("日期")))
 
     date_spans = [(a, b) for a, b, _, _ in spans]
     for pattern in patterns:
@@ -119,16 +146,51 @@ def _classify(pattern: str, text: str, start: int, is_date: bool) -> str:
     return "text"
 
 
-def replace_occurrence(text: str, pattern: str, value: str, occurrence: int = 0) -> str:
-    """只替换第 occurrence 处（0 起）pattern；找不到就报错，交给页面刷新清单。"""
+def _apply_pattern_affixes(pattern: str, value: str) -> str:
+    """空标签（“单位名称（盖章）：”）和“日期：年月日”这类槽位要保留标签前缀。"""
+    value = value.strip()
+    if pattern.startswith(("日期：", "日期:")):
+        if value.startswith(("日期：", "日期:")):
+            return value
+        return pattern[:1] + pattern[1:3].replace(":", "：") + value
+    if pattern.endswith(("：", ":")) and len(pattern) <= 24 and "：" not in value[:1] and ":" not in value[:1]:
+        return pattern + value
+    return value
+
+
+def replace_occurrence(
+    text: str, pattern: str, value: str, occurrence: int = 0, offset: int | None = None
+) -> str:
+    """只替换指定的那一处 pattern；有 offset 时优先按 offset 定位。
+
+    找不到或 offset 已失效就报错，交给页面刷新清单。
+    """
     if occurrence < 0:
         raise RuntimeError("占位符序号无效，请刷新待填清单")
-    index = -1
-    for _ in range(occurrence + 1):
-        index = text.find(pattern, index + 1)
-        if index < 0:
-            raise RuntimeError("这个占位符已不存在，请刷新待填清单")
-    return text[:index] + value + text[index + len(pattern) :]
+    if offset is not None:
+        if offset < 0 or offset + len(pattern) > len(text) or text[offset : offset + len(pattern)] != pattern:
+            raise RuntimeError("这个占位符的位置已变化，请刷新待填清单")
+        index = offset
+    else:
+        index = -1
+        for _ in range(occurrence + 1):
+            index = text.find(pattern, index + 1)
+            if index < 0:
+                raise RuntimeError("这个占位符已不存在，请刷新待填清单")
+    replacement = _apply_pattern_affixes(pattern, value)
+    return text[:index] + replacement + text[index + len(pattern) :]
+
+
+def count_tokens(text: str, patterns: Iterable[str] = DEFAULT_PATTERNS) -> int:
+    """统计一段文本里识别出的空位数量（导出附录与待填清单共用同一套识别）。"""
+    return len(find_tokens(text, patterns))
+
+
+def find_tokens(
+    text: str, patterns: Iterable[str] = DEFAULT_PATTERNS
+) -> list[tuple[int, int, str, bool]]:
+    """公开的空位扫描结果：(start, end, token, is_date)，供 R24 等规则复用。"""
+    return _tokens(text or "", tuple(patterns))
 
 
 def _emit(
@@ -149,6 +211,7 @@ def _emit(
                 snippet=snippet,
                 count=1,
                 occurrence=occurrence,
+                offset=start,
                 kind=_classify(token, text, start, is_date),
                 context=text,
                 **where,

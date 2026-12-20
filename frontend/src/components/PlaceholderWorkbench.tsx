@@ -157,6 +157,7 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
         row: t.row,
         col: t.col,
         occurrence: t.occurrence,
+        offset: t.offset,
       });
       const index = todos.findIndex((x) => keyOf(x) === keyOf(t));
       const next = todos[index + 1] ?? todos[index - 1] ?? null;

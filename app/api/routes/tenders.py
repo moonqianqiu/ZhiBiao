@@ -668,6 +668,7 @@ def list_placeholders(
                 col=p.col,
                 version=p.version,
                 occurrence=p.occurrence,
+                offset=p.offset,
                 kind=p.kind,
                 context=p.context,
             )
@@ -782,6 +783,7 @@ def fill_one_placeholder(
             row=body.row,
             col=body.col,
             occurrence=body.occurrence,
+            offset=body.offset,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -830,6 +832,10 @@ def autofill(
         if unit and unit not in value:
             value = f"{value} {unit}"
         facts[fact.fact_key] = value
+    tender_row = session.get(Tender, tender_id)
+    quote = ((tender_row.meta or {}).get("quote") or {}) if tender_row is not None else {}
+    if str(quote.get("total") or "").strip():
+        facts["bid_total"] = str(quote["total"]).strip()
     rows = session.scalars(
         select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)
     ).all()
@@ -842,36 +848,71 @@ def autofill(
             items = [s for s in suggestions if s["confidence"] == "high"]
         return FillOut(items=items)
 
+    skipped: list[str] = []
     if body.items:
-        # 只允许回填当前预览里确实存在的空位，值可用用户在预览中改过的文本
-        by_key = {
-            (
-                s["section_id"],
-                s["block_index"],
-                s["row"],
-                s["col"],
-                s["pattern"],
-                s["occurrence"],
-            ): s
-            for s in suggestions
-        }
+        # 按“当前全部待填清单”校验，而不是只认有建议值的条目：
+        # 没有档案可匹配的空位（例如手填说明、勾选项）也能批量提交；
+        # 位置/序号对不上时明确报冲突，不再静默丢条目。
+        by_key = {}
+        by_occurrence = {}
+        for p in placeholders:
+            base = (
+                p.section_id,
+                p.block_index if p.block_index is not None else 0,
+                p.row,
+                p.col,
+                p.pattern,
+                p.occurrence,
+            )
+            by_key[(base, p.offset)] = p
+            by_occurrence[base] = p
         chosen: list[dict] = []
+        seen: set[tuple] = set()
         for picked in body.items:
-            key = (
+            value = picked.value.strip()
+            if not value:
+                skipped.append(f"{picked.pattern}（空值，跳过）")
+                continue
+            base = (
                 picked.section_id,
-                picked.block_index,
+                picked.block_index if picked.block_index is not None else 0,
                 picked.row,
                 picked.col,
                 picked.pattern,
                 picked.occurrence,
             )
-            origin = by_key.get(key)
-            value = picked.value.strip()
-            if origin is None or not value:
+            origin = (
+                by_key.get((base, picked.offset))
+                if picked.offset is not None
+                else by_occurrence.get(base)
+            )
+            if origin is None:
+                skipped.append(f"{picked.pattern}（位置已变化）")
                 continue
-            chosen.append({**origin, "value": value})
+            dedupe = (base, origin.offset)
+            if dedupe in seen:
+                continue
+            seen.add(dedupe)
+            chosen.append(
+                {
+                    "section_id": origin.section_id,
+                    "seq": origin.seq,
+                    "title": origin.title,
+                    "pattern": origin.pattern,
+                    "block_index": origin.block_index or 0,
+                    "row": origin.row,
+                    "col": origin.col,
+                    "version": origin.version,
+                    "occurrence": origin.occurrence,
+                    "offset": origin.offset,
+                    "value": value,
+                }
+            )
         if not chosen:
-            raise HTTPException(status_code=409, detail="所选占位符已变化，请刷新待填清单后重试")
+            detail = "所选占位符已变化或没有有效内容，请刷新待填清单后重试"
+            if skipped:
+                detail += "：" + "、".join(skipped[:3])
+            raise HTTPException(status_code=409, detail=detail)
         suggestions = chosen
     elif body.high_only:
         suggestions = [s for s in suggestions if s["confidence"] == "high"]
@@ -884,7 +925,7 @@ def autofill(
         tender_id=tender_id,
         detail={"applied": result["replaced"], "sections": result["sections"]},
     )
-    return FillOut(items=[], applied=result["replaced"], sections=result["sections"])
+    return FillOut(items=[], applied=result["replaced"], sections=result["sections"], skipped=skipped)
 
 
 @router.post(
