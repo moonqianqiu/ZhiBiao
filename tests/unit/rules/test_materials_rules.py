@@ -90,6 +90,21 @@ def test_r11_missing_key_role() -> None:
     assert r11_personnel.rule.evaluate(ctx)[0].state is State.MUST_FIX
 
 
+def test_r11_incidental_personnel_word_does_not_demand_chapter() -> None:
+    """售后服务评分标准里带一句“机构设置完善、人员齐备”，不应逼货物项目补“项目管理机构与人员”章。"""
+    ctx = _ctx(
+        score_items=[
+            ScoreItemView(
+                id=1,
+                factor="售后服务方案",
+                standard="内容详尽完善，保障措施完整，机构设置完善、人员齐备，得 10 分",
+            )
+        ],
+        sections=[SectionView(id=1, title="售后服务与培训", body="x" * 60)],
+    )
+    assert r11_personnel.rule.evaluate(ctx) == []
+
+
 def test_r12_negative_deviation() -> None:
     ctx = _ctx(
         sections=[SectionView(id=1, title="技术参数响应", body="x" * 60)],

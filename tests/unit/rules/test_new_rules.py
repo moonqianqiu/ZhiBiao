@@ -54,6 +54,21 @@ def test_r05_project_code_missing() -> None:
     assert r05_project_code.rule.evaluate(ctx)[0].state is State.MUST_FIX
 
 
+def test_r05_project_code_placeholder_after_colon_is_ignored() -> None:
+    """照录格式里「项目编号：____（标段）的政府采购活动」不含字母数字，不是编号，不能报不一致。"""
+    ctx = _ctx(
+        facts={"project_code": FactView(key="project_code", value="AB-001")},
+        sections=[
+            SectionView(
+                id=1,
+                title="投标函",
+                body="项目编号：AB-001\n项目编号：____（标段）的政府采购活动\n项目编号：）（标段）项目的政",
+            )
+        ],
+    )
+    assert r05_project_code.rule.evaluate(ctx) == []
+
+
 def test_r06_two_bidder_names() -> None:
     ctx = _ctx(
         sections=[

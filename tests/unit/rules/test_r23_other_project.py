@@ -32,6 +32,15 @@ def test_own_project_name_is_fine() -> None:
     assert rule.evaluate(ctx(body)) == []
 
 
+def test_own_project_name_glued_with_leading_verb_is_fine() -> None:
+    """地名正则吞进前缀动词（针对/确保/保障偃师区…）时，去掉前缀后命中的是本项目，不能报。"""
+    ctx_ = ctx(
+        "为确保偃师区智慧城管建设项目顺利实施，针对偃师区智慧城管建设项目制定保障方案，保障偃师区智慧城管建设项目按期交付。",
+        project="偃师区智慧城管建设项目信息化服务",
+    )
+    assert rule.evaluate(ctx_) == []
+
+
 def test_performance_name_is_whitelisted() -> None:
     body = "我方曾完成某园区职工会员普惠服务项目，金额 126 万元。"
     out = rule.evaluate(ctx(body, perf=["某园区职工会员普惠服务项目"]))

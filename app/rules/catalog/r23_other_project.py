@@ -82,8 +82,13 @@ class OtherProjectNameRule:
                 key = _name_key(cand)
                 if not key:
                     continue
-                # 项目名常带年份/期数，比较时去掉数字与“年”，只留主干
-                if any(key in w or w in key for w in whitelist):
+                # 地名正则会把前面的动词/介词一起吞进来（“针对偃师区…”“确保偃师区…”）：
+                # 逐一去掉开头字符再看后缀是否落在本项目/业绩白名单里，命中任意后缀即放过。
+                # 太短的后缀（“工程”“道路工程”）任何项目名都沾边，只看够长的骨架。
+                suffix_keys = {
+                    k for i in range(len(cand)) if len(k := _name_key(cand[i:])) >= 6
+                }
+                if any(sk in w or w in sk for sk in suffix_keys for w in whitelist):
                     continue
                 if key in seen:
                     continue

@@ -12,6 +12,23 @@ from app.rules.base import RuleResult, fix, unknown
 from app.rules.context import CheckContext
 
 KEY_ROLES = ("项目经理", "技术负责人", "安全管理人员")
+# 只有这些“真在要管理人员”的表述才触发本章核对；泛泛的“人员”在售后服务方案等评分标准里
+# 太常见（如“机构设置完善、人员齐备”），会把普通货物项目误判成缺“项目管理机构与人员”章。
+PERSONNEL_REQ_KEYWORDS = (
+    "项目经理",
+    "技术负责人",
+    "建造师",
+    "项目负责人",
+    "项目管理人员",
+    "项目管理机构",
+    "项目管理班子",
+    "拟投入人员",
+    "拟投入本项目人员",
+    "拟派人员",
+    "拟派项目",
+    "人员配置",
+    "人员配备",
+)
 
 
 class PersonnelCertificateRule:
@@ -22,12 +39,19 @@ class PersonnelCertificateRule:
     def evaluate(self, ctx: CheckContext) -> list[RuleResult]:
         req_text = "\n".join(s.factor + " " + s.standard for s in ctx.score_items if s.kind == "score")
         req_text += "\n" + "\n".join(ctx.required_sections)
-        needs_personnel = any(k in req_text for k in ("项目经理", "技术负责人", "建造师", "人员"))
+        needs_personnel = any(k in req_text for k in PERSONNEL_REQ_KEYWORDS)
         if not needs_personnel:
             return []
 
         chapter = next(
-            (s for s in ctx.sections if any(k in s.title for k in ("项目管理机构", "人员", "项目经理"))),
+            (
+                s
+                for s in ctx.sections
+                if any(
+                    k in s.title
+                    for k in ("项目管理机构", "人员", "项目经理", "项目负责人", "拟投入", "管理班子")
+                )
+            ),
             None,
         )
         if chapter is None:

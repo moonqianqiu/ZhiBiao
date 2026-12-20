@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import re
+
 from app.config import get_settings
 from app.rules._text import labeled_values, same_name, snippet
 from app.rules.base import RuleResult, fix, unknown
@@ -39,6 +41,10 @@ class ProjectCodeMismatchRule:
 
         out: list[RuleResult] = []
         for value in labeled_values(text, ("项目编号", "招标编号", "采购项目编号")):
+            # 照录的招标文件格式里常见“项目编号：____（标段）的政府采购活动”这类空白占位，
+            # 冒号后同一行的残句不含任何字母数字，不是编号，别当“编号不一致”报。
+            if not re.search(r"[A-Za-z0-9]", value):
+                continue
             if same_name(value, expected):
                 continue
             idx = text.find(value)
