@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-20
+
 ### 变更
 
 - **首页与标书生成拆分**：顶部导航「标书体检」改为「标书生成」`/generate`。首页不再承载招标文件上传与写标项目列表，只保留欢迎语、项目概览（全部项目 / 编标中 / 已就绪）、功能入口卡片（标书生成、标书体检、投标人资料、用量与审计）和最近项目。
@@ -177,7 +179,8 @@
 - **导出与交付**：生成 docx（封面、目录页码、页眉页脚、表格还原），提供自查表导出、导出历史管理、公司模板样式继承与页码证据校验。
 - **任务与运维**：后台任务队列、进度推送、任务取消 / 停止、运行记录与回收站；审计前的基础用量计量；云端 CI 与页面级冒烟测试。
 
-[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.0...main
+[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.1...main
+[0.6.1]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.4.0...v0.5.0
