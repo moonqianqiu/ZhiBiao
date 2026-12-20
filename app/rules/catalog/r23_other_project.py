@@ -40,6 +40,9 @@ INDICATORS = ("本项目", "该项目", "此项目", "本工程", "该工程", "
 # 地名段起头经常被前面的动词/介词粘住（“施工参照某市某区…”），先剥掉这些字
 LEADS = set("照据按依对为向将在和与及或以从经由把被使让请须应需可要则即并而且又也都还再更最很较略稍已曾正于是令给替朝沿顺着过")
 # 业绩章里出现别家项目名是标准写法（列历史合同），不在这类章节里查其他项目名
+# 项目名里几乎不会出现虚词；出现这些字的候选句（“本项目是偃师区城市治理数字化转型的关键工程”）
+# 是对项目的描述而不是实体名称，判不准就不报。
+FUNCTION_CHARS = set("的是之了着")
 PERFORMANCE_TITLES = ("业绩", "案例", "合同", "履约经历", "类似项目")
 
 
@@ -76,6 +79,8 @@ class OtherProjectNameRule:
                 if len(cand) < 6:
                     continue
                 if any(word in cand for word in NOISE):
+                    continue
+                if any(ch in cand for ch in FUNCTION_CHARS):
                     continue
                 if any(cand.startswith(word) for word in INDICATORS):
                     continue

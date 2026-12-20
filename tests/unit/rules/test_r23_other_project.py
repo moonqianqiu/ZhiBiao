@@ -41,6 +41,25 @@ def test_own_project_name_glued_with_leading_verb_is_fine() -> None:
     assert rule.evaluate(ctx_) == []
 
 
+def test_descriptive_phrase_about_own_project_is_not_flagged() -> None:
+    """AI 正文常写“本项目是偃师区…的关键工程”，这是描述句不是别的项目名，不能误报。"""
+    ctx_ = ctx(
+        "二、项目理解分析。本项目是偃师区城市治理数字化转型的关键工程，旨在实现城市运行“一网统管”。",
+        project="偃师区智慧城管建设项目信息化服务",
+    )
+    assert rule.evaluate(ctx_) == []
+
+
+def test_real_other_project_in_same_region_still_flagged() -> None:
+    ctx_ = ctx(
+        "我方曾参与某县某镇污水处理厂工程建设，熟悉当地施工条件。",
+        project="某县某镇龙潭沟供水工程",
+    )
+    out = rule.evaluate(ctx_)
+    assert out
+    assert "污水处理厂工程" in out[0].message
+
+
 def test_performance_name_is_whitelisted() -> None:
     body = "我方曾完成某园区职工会员普惠服务项目，金额 126 万元。"
     out = rule.evaluate(ctx(body, perf=["某园区职工会员普惠服务项目"]))
