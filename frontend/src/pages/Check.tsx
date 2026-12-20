@@ -9,6 +9,7 @@ import {
   type Issue,
   type IssueReport,
   type Placeholder,
+  type ReviewReport,
   type Section,
   type TechParamItem,
 } from "../api";
@@ -17,22 +18,25 @@ import Donut from "../components/Donut";
 import FillPreviewModal from "../components/FillPreviewModal";
 import { IconAlert, IconCheck, IconHelp, IconShield } from "../components/Icons";
 import PlaceholderWorkbench from "../components/PlaceholderWorkbench";
-import ReviewPanel from "../components/ReviewPanel";
 import SourcePageLink from "../components/SourcePageLink";
 import TenderHeader from "../components/TenderHeader";
 import { STATE_TEXT } from "../format";
+import { useJob } from "../useJob";
 import { useTender } from "../useTender";
 
-type Filter = "all" | "must_fix" | "unverifiable" | "pass";
-type CheckTab = "issues" | "review" | "todo" | "quote" | "tech";
+type Filter = "all" | "must_fix" | "ai" | "unverifiable" | "pass";
+type CheckTab = "issues" | "todo" | "quote" | "tech";
 
 const CHECK_TABS: Array<{ key: CheckTab; label: string }> = [
   { key: "issues", label: "问题清单" },
-  { key: "review", label: "AI 审查" },
   { key: "todo", label: "待填项" },
   { key: "quote", label: "报价核对" },
   { key: "tech", label: "技术参数" },
 ];
+
+const SEV_TEXT: Record<string, string> = { high: "高", medium: "中", low: "低" };
+const SEV_TONE: Record<string, string> = { high: "bad", medium: "warn", low: "info" };
+const SEV_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 };
 
 function isCheckTab(value: string | null): value is CheckTab {
   return CHECK_TABS.some((t) => t.key === value);
@@ -59,7 +63,13 @@ export default function Check() {
   const { tender, reload } = useTender(id);
   const [query, setQuery] = useSearchParams();
   const tabParam = query.get("tab");
+  const filterParam = query.get("filter");
   const [tab, setTab] = useState<CheckTab>(isCheckTab(tabParam) ? tabParam : "issues");
+  const [filter, setFilter] = useState<Filter>(
+    filterParam === "ai" || filterParam === "must_fix" || filterParam === "unverifiable" || filterParam === "pass"
+      ? filterParam
+      : "all",
+  );
   useEffect(() => {
     if (tabParam === "export" && id) {
       navigate(`/tenders/${id}/export`, { replace: true });
@@ -67,6 +77,10 @@ export default function Check() {
     }
     if (isCheckTab(tabParam)) setTab(tabParam);
   }, [tabParam, id, navigate]);
+  useEffect(() => {
+    const allowed: Filter[] = ["all", "must_fix", "ai", "unverifiable", "pass"];
+    if (filterParam && allowed.includes(filterParam as Filter)) setFilter(filterParam as Filter);
+  }, [filterParam]);
 
   function selectTab(next: CheckTab) {
     setTab(next);
@@ -81,7 +95,10 @@ export default function Check() {
   const [anonLoading, setAnonLoading] = useState(false);
   const [todos, setTodos] = useState<Placeholder[]>([]);
   const [todoTotal, setTodoTotal] = useState(0);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [review, setReview] = useState<ReviewReport | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(true);
+  const [reviewStarting, setReviewStarting] = useState(false);
+  const [reviewJobId, setReviewJobId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [filling, setFilling] = useState(false);
@@ -140,20 +157,33 @@ export default function Check() {
     }
   }
 
+  async function loadReview() {
+    if (!id) return;
+    try {
+      setReview(await api.review(id));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setReviewLoading(false);
+    }
+  }
+
   async function refreshAfterFill(): Promise<number> {
     if (!id) return 0;
-    const [nextReport, nextTodos, preview] = await Promise.all([
+    const [nextReport, nextTodos, preview, nextReview] = await Promise.all([
       api.issues(id),
       api.placeholders(id),
       api
         .autofill(id, true, false)
         .catch((): FillResult => ({ items: [], applied: 0, sections: 0 })),
+      api.review(id).catch(() => null),
     ]);
     setReport(nextReport);
     setTodos(nextTodos.items);
     setTodoTotal(nextTodos.total);
     setFillPreview(preview.items);
     setPreviewReady(true);
+    if (nextReview) setReview(nextReview);
     reload();
     void loadAnonymity();
     return nextTodos.total;
@@ -163,6 +193,7 @@ export default function Check() {
     if (!id) return;
     setPreviewReady(false);
     setFillPreview([]);
+    setReviewLoading(true);
     api
       .issues(id)
       .then(setReport)
@@ -178,6 +209,11 @@ export default function Check() {
         setTodoTotal(0);
       });
     api
+      .review(id)
+      .then(setReview)
+      .catch(() => setReview(null))
+      .finally(() => setReviewLoading(false));
+    api
       .autofill(id, true, false)
       .then((p) => {
         setFillPreview(p.items);
@@ -190,14 +226,54 @@ export default function Check() {
     void loadAnonymity();
   }, [id]);
 
+  const reviewJob = useJob(reviewJobId, (done) => {
+    setReviewJobId(null);
+    setReviewStarting(false);
+    if (done.status === "done") {
+      setNote("独立审查完成，结果已并入问题清单。");
+      void loadReview();
+    } else if (done.status === "failed") {
+      setError(`审查失败：${done.error || "未知错误"}`);
+    } else {
+      setNote("已停止审查。");
+    }
+  });
+  const reviewRunning = !!reviewJob && (reviewJob.status === "pending" || reviewJob.status === "running");
+
+  async function startReview() {
+    if (!id || reviewStarting || reviewJobId) return;
+    setReviewStarting(true);
+    setError(null);
+    setNote(null);
+    try {
+      const next = await api.startReview(id);
+      setReviewJobId(next.id);
+    } catch (e) {
+      setError((e as Error).message);
+      setReviewStarting(false);
+    }
+  }
+
   const stats = report?.stats;
   const items = report?.items ?? [];
-  const filtered = items.filter((i: Issue) => filter === "all" || i.state === filter);
+  const findings = [...(review?.findings ?? [])].sort(
+    (a, b) => (SEV_RANK[a.severity] ?? 9) - (SEV_RANK[b.severity] ?? 9) || a.section_seq - b.section_seq,
+  );
+  const reviewCounts = {
+    high: findings.filter((f) => f.severity === "high").length,
+    medium: findings.filter((f) => f.severity === "medium").length,
+    low: findings.filter((f) => f.severity === "low").length,
+  };
+  const filteredRules: Issue[] =
+    filter === "ai" ? [] : items.filter((i: Issue) => filter === "all" || i.state === filter);
+  const filteredFindings = filter === "all" || filter === "ai" ? findings : [];
+  const resultCount = filteredRules.length + filteredFindings.length;
   const canExport = !!tender?.can_export || !!stats?.can_export;
   const passN = stats?.pass_ ?? 0;
   const mustN = stats?.must_fix ?? 0;
   const unvN = stats?.unverifiable ?? 0;
   const ruleTotal = stats?.total ?? passN + mustN + unvN;
+  const issueBadge = mustN + findings.length;
   const familyRows = RULE_FAMILIES.map((f) => {
     const rows = items.filter((i) => {
       const n = ruleNumber(i.rule_id);
@@ -370,15 +446,37 @@ export default function Check() {
               : "存在 blocker，先修再导"}
           </small>
         </div>
+        <div className="stat">
+          <div className="stat-top">
+            <span>AI 审查</span>
+            <span className={`stat-ico ${reviewCounts.high ? "bad" : "warn"}`}>
+              <IconHelp width={16} height={16} />
+            </span>
+          </div>
+          <strong className={reviewCounts.high ? "bad-text" : "ok-text"}>
+            {reviewLoading ? "…" : review?.at ? findings.length : "—"}
+          </strong>
+          <small>
+            {reviewLoading
+              ? "正在读取审查结果"
+              : !review?.at
+                ? "还没有运行独立审查"
+                : review.stale
+                  ? "正文已修改，建议重新审查"
+                  : findings.length
+                    ? `高 ${reviewCounts.high} · 中 ${reviewCounts.medium} · 低 ${reviewCounts.low}`
+                    : "未发现明显问题"}
+          </small>
+        </div>
       </div>
 
       <nav className="subtab-bar" aria-label="检查分区">
         {CHECK_TABS.map((t) => {
           const badge =
             t.key === "issues"
-              ? mustN > 0
-                ? mustN
-                : items.length
+              ? issueBadge > 0
+                ? issueBadge
+                : null
               : t.key === "todo"
                 ? slotTotal
                 : t.key === "tech"
@@ -448,15 +546,81 @@ export default function Check() {
         </div>
       </section>
 
-      <AnonymityPanel report={anon} loading={anonLoading} onRescan={() => void loadAnonymity()} />
+      <AnonymityPanel
+        report={anon}
+        loading={anonLoading}
+        onRescan={() => void loadAnonymity()}
+        tenderId={id}
+        onReportChange={setAnon}
+      />
+
+      <section className="panel review-control">
+        <header className="panel-head review-head">
+          <div>
+            <h2>AI 独立审查</h2>
+            <p className="muted small">
+              {review?.at
+                ? `${review.at} 完成${review.model ? ` · ${review.model}` : ""}，结果已并入下方统一问题清单`
+                : "与写作分开上下文，只给修改建议，不改正文；结果会并入下方统一问题清单"}
+            </p>
+          </div>
+          <div className="export-actions">
+            {review?.at && findings.length > 0 && (
+              <span className="review-stat-pill">
+                高 {reviewCounts.high} · 中 {reviewCounts.medium} · 低 {reviewCounts.low}
+              </span>
+            )}
+            <button
+              className="primary"
+              disabled={reviewLoading || reviewStarting || !!reviewJobId}
+              onClick={() => void startReview()}
+            >
+              {reviewJobId ? "审查中…" : review?.at ? "重新审查" : "开始审查"}
+            </button>
+          </div>
+        </header>
+        {reviewJob && reviewRunning && (
+          <div className="alert info job-banner review-progress">
+            <div className="job-line">
+              <span>{reviewJob.status === "pending" ? "等待 worker 领取…" : "正在独立复核成稿"}</span>
+              <span className="mono">{reviewJob.progress}%</span>
+            </div>
+            <div className="progress">
+              <div className="bar" style={{ width: `${reviewJob.progress}%` }} />
+            </div>
+          </div>
+        )}
+        {review?.stale && (
+          <div className="alert info review-stale">
+            正文在审查后发生了变更，结果仅供参考，建议重新审查；当前发现仍展示在下方清单中。
+          </div>
+        )}
+        {reviewLoading ? (
+          <p className="muted small">正在读取审查结果…</p>
+        ) : !review?.at ? (
+          <div className="review-empty">
+            <strong>还没有审查结果</strong>
+            <p className="muted small">
+              点击“开始审查”，AI 会通读成稿，从响应深度、逻辑结构、前后一致、空泛套话和台账一致性给出修改建议。
+            </p>
+          </div>
+        ) : findings.length === 0 ? (
+          <p className="muted small review-no-findings">
+            未发现明显问题。已复核 {review.stats?.sections ?? "—"} 章 /{" "}
+            {(review.stats?.chars ?? 0).toLocaleString()} 字
+            {review.stats?.batches ? ` · ${review.stats.batches} 批` : ""}。
+          </p>
+        ) : null}
+      </section>
 
       <section className="panel">
         <header className="panel-head">
           <div className="segmented">
             {(
               [
-                ["all", "全部", items.length],
+                ["all", "全部", items.length + findings.length],
                 ["must_fix", "必须修", stats?.must_fix ?? 0],
+                ["ai", "AI 审查", findings.length],
                 ["unverifiable", "无法核验", stats?.unverifiable ?? 0],
                 ["pass", "通过", stats?.pass_ ?? 0],
               ] as [Filter, string, number][]
@@ -466,26 +630,59 @@ export default function Check() {
               </button>
             ))}
           </div>
-          <span className="muted small">{filtered.length} 条结果</span>
+          <span className="muted small">{resultCount} 条结果</span>
         </header>
 
-        {filtered.length === 0 ? (
+        {resultCount === 0 ? (
           <p className="empty">这个分组下没有条目。</p>
         ) : (
           <table className="table issues">
             <thead>
               <tr>
-                <th style={{ width: 70 }}>规则</th>
+                <th style={{ width: 92 }}>来源</th>
                 <th style={{ width: 90 }}>结论</th>
                 <th>问题</th>
                 <th style={{ width: 300 }}>建议 / 原因</th>
-                <th className="num" style={{ width: 60 }}>
-                  页码
+                <th className="num" style={{ width: 76 }}>
+                  页码 / 定位
                 </th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map((i) => (
+              {filteredFindings.map((f, idx) => {
+                const sec = sections.find((s) => s.seq === f.section_seq);
+                return (
+                  <tr key={`ai-${f.section_seq}-${idx}`} className={`review-row ${f.severity}`}>
+                    <td>
+                      <span className="badge info">AI</span>
+                      <div className="muted small">{f.category}</div>
+                    </td>
+                    <td>
+                      <span className={`badge ${SEV_TONE[f.severity] ?? "muted"}`}>
+                        {SEV_TEXT[f.severity] ?? f.severity}风险
+                      </span>
+                    </td>
+                    <td>
+                      <div className="muted small">
+                        第 {f.section_seq} 章{sec ? `《${sec.title}》` : ""}
+                      </div>
+                      {f.quote && <blockquote className="review-quote">“{f.quote}”</blockquote>}
+                      <div>{f.issue}</div>
+                    </td>
+                    <td className="muted pre">{f.suggestion || "—"}</td>
+                    <td className="num muted">
+                      {sec && id ? (
+                        <Link className="small" to={`/tenders/${id}/outline?section=${sec.id}`}>
+                          去这一章
+                        </Link>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {filteredRules.map((i) => (
                 <tr key={i.id} className={i.state}>
                   <td className="mono">{i.rule_id}</td>
                   <td>
@@ -532,8 +729,6 @@ export default function Check() {
       </section>
         </>
       )}
-
-      {tab === "review" && id && <ReviewPanel tenderId={id} sections={sections} />}
 
       {tab === "todo" && (
         <section className="panel">
@@ -633,7 +828,7 @@ export default function Check() {
             <label className="grow">
               <span>分项报价（每行一项，可写“名称 金额”）</span>
               <textarea
-                rows={3}
+                rows={8}
                 value={quoteItems}
                 placeholder={"如：\n活动执行费 1200000\n物资采购费 1780000"}
                 onChange={(e) => setQuoteItems(e.target.value)}

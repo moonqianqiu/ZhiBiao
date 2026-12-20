@@ -17,6 +17,7 @@ from app.api.routes import knowledge as knowledge_routes
 from app.api.routes import monitor as monitor_routes
 from app.api.routes import ocr as ocr_routes
 from app.api.routes import tenders as tender_routes
+from app.api.routes import templates as template_routes
 from app.api.routes import users as user_routes
 from app.api.routes import workflow as workflow_routes
 from app.config import PROJECT_ROOT
@@ -29,7 +30,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="智标",
         description="招投标文档智能处理平台",
-        version="0.6.3",
+        version="0.7.0",
         docs_url=None,
         redoc_url=None,
     )
@@ -46,6 +47,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_routes.router, prefix="/api")
     app.include_router(user_routes.router, prefix="/api")
     app.include_router(tender_routes.router, prefix="/api")
+    app.include_router(template_routes.router, prefix="/api")
     app.include_router(document_routes.router, prefix="/api")
     app.include_router(bidder_routes.router, prefix="/api")
     app.include_router(job_routes.router, prefix="/api")

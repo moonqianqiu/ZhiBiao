@@ -139,6 +139,30 @@ def test_generation_search_excludes_demo_material(cfg) -> None:
         _cleanup(doc_id)
 
 
+def test_expired_document_is_excluded_from_search_and_generation(cfg) -> None:
+    title = f"过期资质_{uuid4().hex[:8]}"
+    marker = f"过期演示词{uuid4().hex[:8]}"
+    with SessionLocal() as session, session.begin():
+        doc = knowledge.save_document(
+            session,
+            "过期资质.txt",
+            f"{marker}：本文件证明企业具备某项已到期资质。".encode("utf-8"),
+            title=title,
+            doc_type="qualification",
+            expiry_date="2020-01-01",
+            cfg=cfg,
+        )
+        doc_id = doc.id
+    try:
+        with SessionLocal() as session:
+            result = knowledge.search(session, marker, top_k=5, cfg=cfg)
+            assert title not in [item["document_title"] for item in result["items"]]
+            ctx, _citations = knowledge.search_for_generation(session, marker, top_k=5, cfg=cfg)
+            assert title not in ctx
+    finally:
+        _cleanup(doc_id)
+
+
 def test_reject_bad_documents_and_delete(cfg) -> None:
     with SessionLocal() as session, session.begin():
         with pytest.raises(knowledge.KnowledgeError):

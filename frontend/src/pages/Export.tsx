@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, type ExportRecord } from "../api";
+import { api, type BidTemplate, type ExportRecord, type TemplateMode } from "../api";
 import TenderHeader from "../components/TenderHeader";
 import { useJob } from "../useJob";
 import { useTender } from "../useTender";
+
+const MODE_LABEL: Record<TemplateMode, string> = { open: "明标", dark: "暗标", both: "通用" };
 
 export default function ExportPage() {
   const { id } = useParams();
@@ -12,12 +14,12 @@ export default function ExportPage() {
   const [verify, setVerify] = useState(false);
   const [checklist, setChecklist] = useState(true);
   const [exportJobId, setExportJobId] = useState<string | null>(null);
-  const [uploadingTemplate, setUploadingTemplate] = useState(false);
+  const [templates, setTemplates] = useState<BidTemplate[]>([]);
+  const [templateBusy, setTemplateBusy] = useState(false);
   const [history, setHistory] = useState<ExportRecord[]>([]);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const templateInput = useRef<HTMLInputElement | null>(null);
 
   async function refreshHistory() {
     if (!id) return;
@@ -34,6 +36,10 @@ export default function ExportPage() {
     setError(null);
     setNote(null);
     void refreshHistory();
+    api
+      .templates()
+      .then((res) => setTemplates(res.items || []))
+      .catch(() => setTemplates([]));
   }, [id]);
 
   const exportJob = useJob(exportJobId, (job) => {
@@ -84,20 +90,29 @@ export default function ExportPage() {
     }
   }
 
-  async function uploadTemplate(files: FileList | null) {
-    if (!id || !files || files.length === 0) return;
+  async function changeTemplate(value: string) {
+    if (!id || templateBusy) return;
     setError(null);
     setNote(null);
-    setUploadingTemplate(true);
+    setTemplateBusy(true);
     try {
-      await api.uploadTemplate(id, files[0]);
-      setNote("模板已保存；之后每次导出都会沿用它的样式。");
+      const updated = await api.selectTemplate(id, value);
+      const prefix =
+        updated.template_selected === "auto"
+          ? "已切回自动推荐"
+          : updated.template_selected === "builtin"
+            ? "已选择内置版式"
+            : "已切换模板";
+      setNote(
+        `${prefix}：当前使用《${updated.template_name || "内置版式"}》${
+          updated.template_reason ? `（${updated.template_reason}）` : ""
+        }。`,
+      );
       reload();
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setUploadingTemplate(false);
-      if (templateInput.current) templateInput.current.value = "";
+      setTemplateBusy(false);
     }
   }
 
@@ -134,21 +149,6 @@ export default function ExportPage() {
       setError((e as Error).message);
     } finally {
       setDeleting(false);
-    }
-  }
-
-  async function removeTemplate() {
-    if (!id) return;
-    setError(null);
-    setUploadingTemplate(true);
-    try {
-      await api.deleteTemplate(id);
-      setNote("已移除公司模板，导出回到内置版式。");
-      reload();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setUploadingTemplate(false);
     }
   }
 
@@ -230,37 +230,45 @@ export default function ExportPage() {
           </p>
         ) : null}
 
-        <div className="export-template-row">
-          <div>
+        <div className="export-template-row tpl-picker-row">
+          <div className="tpl-picker-info">
             <strong>公司模板</strong>
             <span className="muted small">
-              {tender?.has_template ? "当前导出沿用公司模板样式" : "未上传时使用内置版式"}
+              当前使用 <b>{tender?.template_name || "内置版式"}</b>
+              {tender?.bid_mode === "dark" ? " · 暗标模式" : " · 明标模式"}
+              {tender?.template_reason ? ` · ${tender.template_reason}` : ""}
             </span>
           </div>
           <div className="export-actions">
-            <input
-              ref={templateInput}
-              type="file"
-              accept=".docx"
-              hidden
-              onChange={(e) => void uploadTemplate(e.target.files)}
-            />
-            <button
-              className="ghost small"
-              disabled={uploadingTemplate}
-              onClick={() => templateInput.current?.click()}
+            <select
+              className="tpl-select"
+              aria-label="选择项目模板"
+              value={tender?.template_selected || "auto"}
+              disabled={templateBusy || !tender}
+              onChange={(e) => void changeTemplate(e.target.value)}
             >
-              {uploadingTemplate ? "处理中…" : tender?.has_template ? "更换模板" : "上传公司模板"}
-            </button>
-            {tender?.has_template ? (
-              <button
-                className="ghost small"
-                disabled={uploadingTemplate}
-                onClick={() => void removeTemplate()}
-              >
-                移除
-              </button>
-            ) : null}
+              <option value="auto">自动推荐（默认模板）</option>
+              <option value="builtin">内置版式</option>
+              {tender?.template_selected &&
+              tender.template_selected !== "auto" &&
+              tender.template_selected !== "builtin" &&
+              !templates.some((t) => t.id === tender.template_selected) ? (
+                <option value={tender.template_selected}>已删除的模板（{tender.template_name}）</option>
+              ) : null}
+              {templates.map((t) => {
+                const blocked = tender?.bid_mode === "dark" && t.bid_mode === "open";
+                return (
+                  <option key={t.id} value={t.id} disabled={blocked}>
+                    {t.name}（{MODE_LABEL[t.bid_mode]}
+                    {t.is_default ? " · 默认" : ""}
+                    {blocked ? " · 暗标不可用" : ""}）
+                  </option>
+                );
+              })}
+            </select>
+            <Link className="button ghost small" to="/templates">
+              管理模板
+            </Link>
           </div>
         </div>
 

@@ -117,8 +117,17 @@ def clean_ocr_text(raw: str) -> str:
 
 
 def is_scanned_text(text: str | None, cfg: Settings | None = None) -> bool:
+    """页面文本过短且没有成段中文/英文时，才视为无文本层。
+
+    PDF 里常见的短章节页（如「10 技术方案（格式自拟）」）只有十几个字，
+    但文本层是真实存在的，不能按固定字数阈值误判成扫描件。
+    """
     settings = cfg or get_settings()
-    return len((text or "").strip()) < settings.ocr_page_min_chars
+    raw = (text or "").strip()
+    if len(raw) >= settings.ocr_page_min_chars:
+        return False
+    letters = re.findall(r"[\u4e00-\u9fffA-Za-z]", raw)
+    return len(letters) < 6
 
 
 def scanned_pages_in_texts(pairs: Iterable[tuple[int, str]], cfg: Settings | None = None) -> list[int]:

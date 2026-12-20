@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from types import SimpleNamespace
 
-from app.services.decision import TZ, countdown, parse_deadline
+from app.services.decision import TZ, _review_risks, _sort_risks, countdown, parse_deadline
 
 
 def test_parse_deadline_chinese_and_iso_formats() -> None:
@@ -45,3 +46,63 @@ def test_countdown_preserves_unparsed_text() -> None:
     missing = countdown("")
     assert missing["parsed"] is False
     assert "没有" in missing["note"]
+
+
+def test_review_findings_merge_into_decision_risks() -> None:
+    sections = [SimpleNamespace(seq=12, id=101, title="服务实施方案")]
+    meta = {
+        "ai_review": {
+            "stale": False,
+            "findings": [
+                {
+                    "severity": "high",
+                    "category": "响应深度",
+                    "section_seq": 12,
+                    "quote": "我们将提供优质服务。",
+                    "issue": "缺少具体服务响应时限。",
+                    "suggestion": "补充 7×24 小时响应与到场时限。",
+                },
+                {
+                    "severity": "low",
+                    "category": "空泛套话",
+                    "section_seq": 99,
+                    "quote": "",
+                    "issue": "措辞较空泛。",
+                    "suggestion": "补充量化指标。",
+                },
+            ],
+        }
+    }
+    risks = _review_risks(meta, sections)
+    assert len(risks) == 2
+    first = risks[0]
+    assert first["source"] == "review"
+    assert first["level"] == "high"
+    assert first["section_id"] == 101
+    assert "第 12 章《服务实施方案》" in first["title"]
+    assert "缺少具体服务响应时限" in first["detail"]
+    assert first["hint"] == "补充 7×24 小时响应与到场时限。"
+    assert risks[1]["section_id"] is None
+
+    sorted_risks = _sort_risks(risks + [{"level": "high", "source": "check", "title": "R01 规则"}])
+    assert [r["source"] for r in sorted_risks] == ["check", "review", "review"]
+
+
+def test_stale_review_risk_is_marked() -> None:
+    meta = {
+        "ai_review": {
+            "stale": True,
+            "findings": [
+                {
+                    "severity": "medium",
+                    "category": "前后一致",
+                    "section_seq": 1,
+                    "issue": "前后表述不一致。",
+                }
+            ],
+        }
+    }
+    risks = _review_risks(meta, [])
+    assert len(risks) == 1
+    assert "已过期" in risks[0]["title"]
+    assert _review_risks({}, []) == []

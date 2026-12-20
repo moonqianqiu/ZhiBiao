@@ -613,7 +613,28 @@ def _clean_stamp_placeholders(line: str, stamps: list[dict] | None) -> str:
     return cleaned or line
 
 
-def _add_body_paragraph(doc: Document, line: str, stamps: list[dict] | None = None) -> None:
+def _template_normal_font(doc: Document) -> tuple[str, Pt]:
+    """模板模式：正文跟随模板的 Normal 样式（未设置时退回内置宋体小四）。"""
+    try:
+        style = doc.styles["Normal"]
+        name = style.font.name or ""
+        if not name:
+            rpr = style.element.rPr
+            if rpr is not None and rpr.rFonts is not None:
+                name = rpr.rFonts.get(qn("w:eastAsia")) or rpr.rFonts.get(qn("w:ascii")) or ""
+        size = style.font.size or BODY_SIZE
+        return name or BODY_FONT, size
+    except Exception:  # noqa: BLE001
+        return BODY_FONT, BODY_SIZE
+
+
+def _add_body_paragraph(
+    doc: Document,
+    line: str,
+    stamps: list[dict] | None = None,
+    body_font: str = BODY_FONT,
+    body_size: Pt = BODY_SIZE,
+) -> None:
     if not line:
         return
     line = _clean_stamp_placeholders(line, stamps)
@@ -625,11 +646,18 @@ def _add_body_paragraph(doc: Document, line: str, stamps: list[dict] | None = No
     fmt.space_before = Pt(0)
     fmt.space_after = Pt(0)
     p.alignment = WD_ALIGN_PARAGRAPH.LEFT if standalone else WD_ALIGN_PARAGRAPH.JUSTIFY
-    _run(p, line)
+    _run(p, line, body_font, body_size)
     _append_stamps(p, line, stamps)
 
 
-def _body(doc: Document, text: str, skip_titles: set[str] | None = None, stamps: list[dict] | None = None) -> None:
+def _body(
+    doc: Document,
+    text: str,
+    skip_titles: set[str] | None = None,
+    stamps: list[dict] | None = None,
+    body_font: str = BODY_FONT,
+    body_size: Pt = BODY_SIZE,
+) -> None:
     stripped = text.strip()
     if _HINT_ONLY.fullmatch(stripped):
         # 空格式章只有一句"按格式填写"的提示，居中弱化，不要当正文
@@ -641,7 +669,7 @@ def _body(doc: Document, text: str, skip_titles: set[str] | None = None, stamps:
         run.font.color.rgb = RGBColor(0x80, 0x80, 0x80)
         return
     for line in _join_lines(text, skip_titles):
-        _add_body_paragraph(doc, line, stamps)
+        _add_body_paragraph(doc, line, stamps, body_font, body_size)
 
 
 def count_placeholders(section: dict) -> int:
@@ -890,6 +918,7 @@ def export_docx(
     toc_pages: list[int] | None = None,
     template: Path | None = None,
     include_pending: bool = True,
+    include_toc: bool = True,
 ) -> Path:
     if template is not None:
         doc = _blank_from_template(Path(template))
@@ -899,6 +928,7 @@ def export_docx(
         _default_styles(doc)
     _scrub_properties(doc, meta)
     from_template = template is not None
+    body_font, body_size = _template_normal_font(doc) if from_template else (BODY_FONT, BODY_SIZE)
 
     # 第 1 节：封面（无页脚页码；模板模式下页眉沿用模板）
     cover = doc.sections[0]
@@ -928,7 +958,8 @@ def export_docx(
     entries = None
     if toc_pages:
         entries = [(level, display, page) for (level, display, _), page in zip(plan, toc_pages)]
-    _toc(doc, entries)
+    if include_toc:
+        _toc(doc, entries)
 
     for level, display, sec in plan:
         doc.add_heading(display, level=level)
@@ -949,7 +980,7 @@ def export_docx(
         def flush_buffer() -> None:
             nonlocal buffer
             if buffer:
-                _body(doc, "\n".join(buffer), title_keys, stamps)
+                _body(doc, "\n".join(buffer), title_keys, stamps, body_font, body_size)
                 buffer = []
 
         for block in blocks:
@@ -978,7 +1009,7 @@ def export_docx(
                         line = _tidy(raw_line)
                         if not line or _is_title_line(line, title_keys):
                             continue
-                        _add_body_paragraph(doc, line, stamps)
+                        _add_body_paragraph(doc, line, stamps, body_font, body_size)
         flush_buffer()
         if (
             special_rows

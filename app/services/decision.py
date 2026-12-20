@@ -36,7 +36,7 @@ FACT_LABELS: tuple[tuple[str, str], ...] = (
 _DATE_RE = re.compile(r"(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})\s*日?")
 _TIME_RE = re.compile(r"(上午|下午|中午|晚上)?\s*(\d{1,2})\s*(?:[:：时点])\s*(\d{1,2})?")
 _LEVEL_ORDER = {"high": 0, "medium": 1, "low": 2}
-_SOURCE_ORDER = {"check": 0, "clarify": 1, "selfcheck": 2, "anonymity": 3, "matrix": 4}
+_SOURCE_ORDER = {"check": 0, "review": 1, "clarify": 2, "selfcheck": 3, "anonymity": 4, "matrix": 5}
 
 
 def _rule_title(rule_id: str) -> str:
@@ -417,6 +417,46 @@ def _strategy_counts(sections) -> dict[str, int]:
     return counts
 
 
+def _review_risks(meta: dict[str, Any], sections) -> list[dict[str, Any]]:
+    review = meta.get("ai_review") if isinstance(meta.get("ai_review"), dict) else None
+    findings = review.get("findings") if review and isinstance(review.get("findings"), list) else []
+    if not findings:
+        return []
+    stale = bool(review.get("stale"))
+    sec_by_seq = {sec.seq: sec for sec in sections}
+    risks = []
+    for finding in findings:
+        if not isinstance(finding, dict):
+            continue
+        issue = str(finding.get("issue") or "").strip()
+        if not issue:
+            continue
+        severity = str(finding.get("severity") or "medium").lower()
+        level = severity if severity in _LEVEL_ORDER else "medium"
+        try:
+            seq = int(finding.get("section_seq"))
+        except (TypeError, ValueError):
+            seq = 0
+        sec = sec_by_seq.get(seq)
+        category = str(finding.get("category") or "修改建议").strip()
+        suffix = f"《{sec.title}》" if sec is not None else ""
+        title = f"AI 审查{'（已过期）' if stale else ''} · {category} · 第 {seq} 章{suffix}"
+        quote = str(finding.get("quote") or "").strip()
+        detail = f"“{quote}” {issue}" if quote else issue
+        risks.append(
+            _risk(
+                level,
+                "review",
+                category,
+                title,
+                detail,
+                section_id=sec.id if sec is not None else None,
+                hint=str(finding.get("suggestion") or "").strip(),
+            )
+        )
+    return risks
+
+
 def _review_summary(meta: dict[str, Any]) -> dict[str, Any]:
     review = meta.get("ai_review") if isinstance(meta.get("ai_review"), dict) else None
     review_stats = review.get("stats") if review and isinstance(review.get("stats"), dict) else {}
@@ -462,8 +502,14 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
     consistency, conflict_items, clarify_risks = _load_consistency(session, tender_id)
     anon, anon_risks = _load_anonymity(session, tender_id)
     matrix_payload, matrix_risks = _load_matrix(session, tender_id)
+    meta = tender.meta or {}
     risks = _sort_risks(
-        _check_risks(issues) + self_risks + clarify_risks + anon_risks + matrix_risks
+        _check_risks(issues)
+        + _review_risks(meta, sections)
+        + self_risks
+        + clarify_risks
+        + anon_risks
+        + matrix_risks
     )
     risk_counts = {
         level: sum(1 for r in risks if r["level"] == level) for level in ("high", "medium", "low")
@@ -528,7 +574,7 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
             "placeholder_sections": strategy_counts["placeholder"],
             "cited_sections": sum(1 for sec in sections if sec.citations),
             "citations": sum(len(sec.citations or []) for sec in sections),
-            "review": _review_summary(tender.meta or {}),
+            "review": _review_summary(meta),
         },
         "clarifications": {
             "attachments": attachment_count,

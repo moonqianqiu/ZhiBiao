@@ -47,7 +47,24 @@ class TenderOut(BaseModel):
     job: JobOut | None = None
     last_export: dict | None = None
     has_template: bool = False
+    template_selected: str = "auto"
+    template_id: str = ""
+    template_name: str = ""
+    template_source: str = "builtin"
+    template_reason: str = ""
+    bid_mode: str = "open"
     workflow: dict | None = None
+
+
+class TemplateSelectIn(BaseModel):
+    template_id: str = "auto"
+
+
+class TemplateUpdateIn(BaseModel):
+    name: str | None = None
+    category: str | None = None
+    bid_mode: str | None = None
+    is_default: bool | None = None
 
 
 class UploadOut(BaseModel):
@@ -173,6 +190,27 @@ class PlaceholdersOut(BaseModel):
 class QuoteIn(BaseModel):
     total: str = ""
     items: list[str] = []
+
+
+class AnonymityModeIn(BaseModel):
+    mode: str = "auto"
+
+
+class AnonymityIgnoreIn(BaseModel):
+    kind: str
+    key: str
+    fingerprint: str
+    note: str = ""
+
+
+class AnonymityDuplicateKeyIn(BaseModel):
+    key: str
+    fingerprint: str
+
+
+class AnonymityIgnoreDuplicatesIn(BaseModel):
+    items: list[AnonymityDuplicateKeyIn] = []
+    note: str = ""
 
 
 class QuoteOut(QuoteIn):

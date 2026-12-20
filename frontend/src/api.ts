@@ -46,6 +46,55 @@ export interface WorkflowMeta {
   updated_at: string | null;
 }
 
+export type TemplateMode = "open" | "dark" | "both";
+
+export interface TemplateSummary {
+  page: string;
+  page_width_cm: number;
+  page_height_cm: number;
+  sections: number;
+  margins: { top: number; bottom: number; left: number; right: number };
+  fonts: Record<string, { name: string; pt: number | null }>;
+  header_text: string;
+  footer_text: string;
+  has_header_footer_image: boolean;
+  images: number;
+  tables: number;
+  paragraphs: number;
+  identity_hints: string[];
+}
+
+export interface BidTemplate {
+  id: string;
+  name: string;
+  category: string;
+  bid_mode: TemplateMode;
+  is_default: boolean;
+  readonly?: boolean;
+  notes?: string[];
+  filename: string;
+  size: number;
+  created_at: string;
+  updated_at: string;
+  summary: TemplateSummary;
+}
+
+export interface TemplatePreviewPage {
+  page: number;
+  image: string;
+}
+
+export interface TemplatePreview {
+  template_id: string;
+  template_name: string;
+  page_count: number;
+  shown_pages: number;
+  truncated: boolean;
+  renderer: string;
+  cached: boolean;
+  pages: TemplatePreviewPage[];
+}
+
 export interface Tender {
   id: string;
   filename: string;
@@ -59,6 +108,12 @@ export interface Tender {
   job: Job | null;
   last_export?: ExportRecord | null;
   has_template?: boolean;
+  template_selected?: string;
+  template_id?: string;
+  template_name?: string;
+  template_source?: string;
+  template_reason?: string;
+  bid_mode?: string;
   workflow?: WorkflowMeta | null;
 }
 
@@ -596,6 +651,8 @@ export interface RecycleBin {
 export interface AnonymityLocation {
   where: string;
   snippet: string;
+  section_id?: number | null;
+  section_seq?: number | null;
 }
 
 export interface AnonymityItem {
@@ -606,19 +663,46 @@ export interface AnonymityItem {
   message: string;
   suggestion: string;
   locations: AnonymityLocation[];
+  fingerprint?: string;
+  kind?: string;
+  ignored_at?: string;
+  note?: string;
 }
 
 export interface DuplicateGroup {
+  id?: string;
+  fingerprint?: string;
   kind: "exact" | "similar" | string;
+  category?: "template" | "format" | "content" | string;
+  category_label?: string;
   similarity: number;
   count: number;
   preview: string;
   locations: AnonymityLocation[];
+  ignored_at?: string;
+  note?: string;
+}
+
+export interface AnonymityMode {
+  selected: "auto" | "open" | "dark" | string;
+  effective: "open" | "dark" | string;
+  source: "auto" | "manual" | string;
+  auto: "open" | "dark" | string;
+  evidence: Array<{ page: number; keyword: string; snippet: string }>;
+  labels?: Record<string, string>;
+}
+
+export interface AnonymityIgnored {
+  items: AnonymityItem[];
+  duplicates: DuplicateGroup[];
+  total: number;
 }
 
 export interface AnonymityReport {
   items: AnonymityItem[];
   duplicates: DuplicateGroup[];
+  mode?: AnonymityMode;
+  ignored?: AnonymityIgnored;
   stats: {
     high: number;
     medium: number;
@@ -1207,6 +1291,38 @@ export const api = {
     return upload<Tender>(`/tenders/${id}/export/template`, data);
   },
   deleteTemplate: (id: string) => del<Tender>(`/tenders/${id}/export/template`),
+  templates: () =>
+    get<{
+      items: BidTemplate[];
+      total: number;
+      builtin: BidTemplate;
+      modes: { value: TemplateMode; label: string }[];
+    }>("/templates"),
+  createTemplate: (
+    file: File,
+    input: { name?: string; category?: string; bid_mode?: TemplateMode; is_default?: boolean },
+  ) => {
+    const data = new FormData();
+    data.append("file", file);
+    data.append("name", input.name || "");
+    data.append("category", input.category || "");
+    data.append("bid_mode", input.bid_mode || "both");
+    data.append("is_default", input.is_default ? "true" : "false");
+    return upload<BidTemplate>("/templates", data);
+  },
+  updateTemplate: (
+    id: string,
+    body: Partial<Pick<BidTemplate, "name" | "category" | "bid_mode" | "is_default">>,
+  ) => patch<BidTemplate>(`/templates/${id}`, body),
+  replaceTemplateFile: (id: string, file: File) => {
+    const data = new FormData();
+    data.append("file", file);
+    return upload<BidTemplate>(`/templates/${id}/file`, data);
+  },
+  deleteLibraryTemplate: (id: string) => del<{ deleted: boolean; id: string }>(`/templates/${id}`),
+  previewTemplate: (id: string) => get<TemplatePreview>(`/templates/${id}/preview`),
+  selectTemplate: (tenderId: string, templateId: string) =>
+    put<Tender>(`/tenders/${tenderId}/template`, { template_id: templateId }),
   cancelJob: (jobId: string) =>
     post<{ status: string; cancelled: boolean; cancelling: boolean }>(`/jobs/${jobId}/cancel`),
   deleteTender: (id: string) =>
@@ -1288,6 +1404,22 @@ export const api = {
   discardRewrite: (tenderId: string, rewriteId: string) =>
     post<{ discarded: boolean }>(`/tenders/${tenderId}/rewrites/${rewriteId}/discard`),
   anonymity: (tenderId: string) => get<AnonymityReport>(`/tenders/${tenderId}/anonymity`),
+  setAnonymityMode: (tenderId: string, mode: "auto" | "open" | "dark") =>
+    put<AnonymityReport>(`/tenders/${tenderId}/anonymity/mode`, { mode }),
+  ignoreAnonymity: (
+    tenderId: string,
+    payload: { kind: "item" | "duplicate"; key: string; fingerprint: string; note?: string },
+  ) => post<AnonymityReport>(`/tenders/${tenderId}/anonymity/ignore`, payload),
+  ignoreAnonymityDuplicates: (
+    tenderId: string,
+    items: Array<{ key: string; fingerprint: string }>,
+    note?: string,
+  ) =>
+    post<AnonymityReport>(`/tenders/${tenderId}/anonymity/ignore-duplicates`, { items, note }),
+  removeAnonymityIgnore: (tenderId: string, kind: "item" | "duplicate", key: string) =>
+    del<AnonymityReport>(
+      `/tenders/${tenderId}/anonymity/ignore/${kind}/${encodeURIComponent(key)}`,
+    ),
   scoreMatrix: (tenderId: string) => get<ScoreMatrix>(`/tenders/${tenderId}/score-matrix`),
   decisionSheet: (tenderId: string) => get<DecisionSheet>(`/tenders/${tenderId}/decision-sheet`),
   page: (tenderId: string, pageNo: number) => get<PageContent>(`/tenders/${tenderId}/pages/${pageNo}`),

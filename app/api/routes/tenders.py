@@ -12,6 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_any_tender_or_404, get_tender_or_404
 from app.api.schemas import (
+    AnonymityIgnoreDuplicatesIn,
+    AnonymityIgnoreIn,
+    AnonymityModeIn,
     FactOut,
     FillIn,
     FillOut,
@@ -44,11 +47,17 @@ from app.api.schemas import (
     SectionUpdateIn,
     TenderCounts,
     TenderOut,
+    TemplateSelectIn,
     UploadOut,
 )
 from app.agent import store as workflow_store
 from app.config import get_settings
-from app.export.template_store import delete_template, has_template, save_template
+from app.export.template_store import (
+    delete_template,
+    get_library_template,
+    resolve_project_template,
+    save_template,
+)
 from app.core import repo
 from app.extraction.runner import MODULES
 from app.core.db import get_session
@@ -119,6 +128,7 @@ def _latest_job(session: Session, tender_id: UUID) -> Job | None:
 def _tender_out(session: Session, tender: Tender) -> TenderOut:
     job = _latest_job(session, tender.id)
     owner = session.get(User, tender.owner_id) if tender.owner_id else None
+    tpl = resolve_project_template(session, tender)
     return TenderOut(
         id=tender.id,
         filename=tender.filename,
@@ -131,7 +141,13 @@ def _tender_out(session: Session, tender: Tender) -> TenderOut:
         can_export=bool((tender.meta or {}).get("can_export")),
         job=JobOut.model_validate(job) if job else None,
         last_export=(tender.meta or {}).get("last_export"),
-        has_template=has_template(tender.id),
+        has_template=tpl["path"] is not None,
+        template_selected=tpl["selected"],
+        template_id=tpl["id"],
+        template_name=tpl["name"],
+        template_source=tpl["source"],
+        template_reason=tpl["reason"],
+        bid_mode=tpl["effective_bid_mode"],
         workflow=(tender.meta or {}).get("workflow"),
     )
 
@@ -495,6 +511,75 @@ def get_selfcheck(tender_id: UUID, session: Session = Depends(get_session)) -> S
 def scan_anonymity(tender_id: UUID, session: Session = Depends(get_session)) -> dict:
     """暗标元数据 + 文档内部重复自检（独立检查包，不占 24 条规则编号）。"""
     _get_tender(session, tender_id)
+    return anonymity.scan_tender(session, tender_id)
+
+
+@router.put("/{tender_id}/anonymity/mode")
+def set_anonymity_mode(
+    tender_id: UUID,
+    body: AnonymityModeIn,
+    session: Session = Depends(get_session),
+) -> dict:
+    _get_tender(session, tender_id)
+    try:
+        anonymity.set_mode(session, tender_id, body.mode)
+        return anonymity.scan_tender(session, tender_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/{tender_id}/anonymity/ignore")
+def ignore_anonymity_item(
+    tender_id: UUID,
+    body: AnonymityIgnoreIn,
+    session: Session = Depends(get_session),
+) -> dict:
+    _get_tender(session, tender_id)
+    try:
+        anonymity.add_ignore(
+            session,
+            tender_id,
+            kind=body.kind,
+            key=body.key,
+            fingerprint=body.fingerprint,
+            note=body.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return anonymity.scan_tender(session, tender_id)
+
+
+@router.post("/{tender_id}/anonymity/ignore-duplicates")
+def ignore_anonymity_duplicates(
+    tender_id: UUID,
+    body: AnonymityIgnoreDuplicatesIn,
+    session: Session = Depends(get_session),
+) -> dict:
+    _get_tender(session, tender_id)
+    try:
+        anonymity.add_duplicate_ignores(
+            session,
+            tender_id,
+            [{"key": item.key, "fingerprint": item.fingerprint} for item in body.items],
+            note=body.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return anonymity.scan_tender(session, tender_id)
+
+
+@router.delete("/{tender_id}/anonymity/ignore/{kind}/{key}")
+def remove_anonymity_ignore(
+    tender_id: UUID,
+    kind: str,
+    key: str,
+    session: Session = Depends(get_session),
+) -> dict:
+    _get_tender(session, tender_id)
+    try:
+        anonymity.remove_ignore(session, tender_id, kind=kind, key=key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return anonymity.scan_tender(session, tender_id)
 
 
@@ -1187,6 +1272,43 @@ def export_job(
     return JobOut.model_validate(job)
 
 
+@router.put("/{tender_id}/template", response_model=TenderOut)
+def select_template(
+    tender_id: UUID,
+    body: TemplateSelectIn,
+    session: Session = Depends(get_session),
+) -> TenderOut:
+    """为当前项目选择模板：auto（默认推荐）/ builtin（内置）/ 模板库 id。"""
+    tender = _get_tender(session, tender_id)
+    selected = (body.template_id or "auto").strip()
+    if selected not in ("auto", "builtin"):
+        entry = get_library_template(selected)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="模板不存在，可能已被删除")
+        mode_info = anonymity.resolve_mode(session, tender)
+        if mode_info["effective"] == "dark" and entry.get("bid_mode") == "open":
+            raise HTTPException(status_code=400, detail="暗标项目不能选择明标公司模板，请改用暗标模板或通用模板")
+    before = resolve_project_template(session, tender)["path"]
+    tender.meta = {**(tender.meta or {}), "template_id": selected}
+    session.commit()
+    session.refresh(tender)
+    after_info = resolve_project_template(session, tender)
+    if before != after_info["path"]:
+        pipeline.mark_export_evidence_stale(tender_id, "项目模板已更换，分页可能变化")
+    audit.log_action(
+        "template.select",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={
+            "selected": selected,
+            "resolved_id": after_info["id"],
+            "resolved_source": after_info["source"],
+        },
+    )
+    return _tender_out(session, tender)
+
+
 @router.post("/{tender_id}/export/template", response_model=TenderOut)
 async def upload_template(
     tender_id: UUID,
@@ -1204,6 +1326,8 @@ async def upload_template(
         save_template(tender_id, data)
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    tender.meta = {**(tender.meta or {}), "template_id": "legacy"}
+    session.commit()
     pipeline.mark_export_evidence_stale(tender_id, "公司模板已更换，分页可能变化")
     session.refresh(tender)
     audit.log_action(
@@ -1220,6 +1344,9 @@ async def upload_template(
 def remove_template(tender_id: UUID, session: Session = Depends(get_session)) -> TenderOut:
     tender = _get_tender(session, tender_id)
     if delete_template(tender_id):
+        if (tender.meta or {}).get("template_id") == "legacy":
+            tender.meta = {**(tender.meta or {}), "template_id": "builtin"}
+            session.commit()
         pipeline.mark_export_evidence_stale(tender_id, "公司模板已移除，分页可能变化")
     session.refresh(tender)
     audit.log_action(

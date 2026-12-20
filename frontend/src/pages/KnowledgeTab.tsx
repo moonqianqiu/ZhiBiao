@@ -53,6 +53,12 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
   const [detail, setDetail] = useState<KnowledgeDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
+  const [editing, setEditing] = useState<KnowledgeDoc | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDocType, setEditDocType] = useState("other");
+  const [editTags, setEditTags] = useState("");
+  const [editExpiry, setEditExpiry] = useState("");
+
   const [query, setQuery] = useState("");
   const [searchType, setSearchType] = useState("");
   const [semantic, setSemantic] = useState(false);
@@ -89,6 +95,19 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
     return { enabled, chunks, embedded, chars };
   }, [docs]);
 
+  const pendingEmbedDocs = useMemo(
+    () =>
+      docs.filter(
+        (d) => d.enabled && d.chunk_count > 0 && d.embedded_chunks < d.chunk_count,
+      ),
+    [docs],
+  );
+
+  function clearFile() {
+    setFile(null);
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
   async function upload() {
     if (!file || busy) {
       if (!file) setError("请先选择要入库的文件（PDF / DOCX / TXT / MD）");
@@ -106,8 +125,8 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
       });
       setNote(
         doc.chunk_count === 0
-          ? `已入库《${doc.title}》：扫描件 PDF，暂无文本，请先做 OCR`
-          : `已入库《${doc.title}》：${doc.chunk_count} 个切片，${doc.char_count} 字。`,
+          ? `已入库《${doc.title}》：扫描件 PDF，暂无文本，请先手动做 OCR`
+          : `已入库《${doc.title}》：已自动切片为 ${doc.chunk_count} 片、${doc.char_count} 字；向量化需手动触发。`,
       );
       setFile(null);
       setTitle("");
@@ -138,13 +157,76 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
   }
 
   async function embed(doc: KnowledgeDoc) {
-    setBusy(doc.id);
+    setBusy(`embed:${doc.id}`);
     setError(null);
     setNote(null);
     try {
       const res = await api.embedKnowledge(doc.id);
       setNote(`已为《${doc.title}》生成 ${res.embedded} 个切片的向量。`);
       await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function embedMissing() {
+    if (busy || pendingEmbedDocs.length === 0) return;
+    const targets = pendingEmbedDocs;
+    const ok = window.confirm(
+      `将为 ${targets.length} 份未向量化素材补齐向量索引：\n${targets
+        .map((d) => `· ${d.title}`)
+        .join("\n")}\n\n切片文本会发送到 AI 服务，确认继续？`,
+    );
+    if (!ok) return;
+    setBusy("embed:all");
+    setError(null);
+    setNote(null);
+    let done = 0;
+    let chunks = 0;
+    try {
+      for (const doc of targets) {
+        const res = await api.embedKnowledge(doc.id);
+        done += 1;
+        chunks += res.embedded;
+      }
+      setNote(`已为 ${done} 份素材补齐 ${chunks} 个切片的向量。`);
+      await load();
+    } catch (e) {
+      setError(`已处理 ${done}/${targets.length} 份后中断：${(e as Error).message}`);
+      await load();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function openEdit(doc: KnowledgeDoc) {
+    setEditing(doc);
+    setEditTitle(doc.title);
+    setEditDocType(doc.doc_type);
+    setEditTags(doc.tags.join("，"));
+    setEditExpiry(doc.expiry_date || "");
+  }
+
+  async function saveEdit() {
+    if (!editing || busy) return;
+    setBusy(`edit:${editing.id}`);
+    setError(null);
+    setNote(null);
+    try {
+      const next = await api.updateKnowledge(editing.id, {
+        title: editTitle,
+        doc_type: editDocType,
+        tags: editTags
+          .split(/[,，、\s]+/)
+          .map((t) => t.trim())
+          .filter(Boolean),
+        expiry_date: editExpiry,
+      });
+      setDocs((list) => list.map((d) => (d.id === editing.id ? { ...d, ...next } : d)));
+      setNote(`已更新《${next.title}》。`);
+      setEditing(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -300,7 +382,10 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
               {stats.embedded.toLocaleString()} <small>片</small>
             </strong>
             <small className="muted">
-              {stats.chunks ? `${Math.round((stats.embedded / stats.chunks) * 100)}% 已向量化` : "关键词检索随时可用"}
+              {stats.chunks
+                ? `${Math.round((stats.embedded / stats.chunks) * 100)}% 已向量化`
+                : "关键词检索随时可用"}
+              {pendingEmbedDocs.length > 0 ? ` · ${pendingEmbedDocs.length} 份待补齐` : ""}
             </small>
           </div>
         </div>
@@ -323,20 +408,40 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
           </div>
         </header>
         <div className="know-upload-grid">
-          <label className="profile-field span-2">
+          <div className="profile-field span-2">
             <span>素材文件</span>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".pdf,.docx,.txt,.md"
-              onChange={(e) => {
-                const picked = e.target.files?.[0] ?? null;
-                setFile(picked);
-                if (picked && !title) setTitle(picked.name.replace(/\.[^.]+$/, ""));
-              }}
-            />
-            <small>支持 PDF / DOCX / TXT / MD，单文件不超过 32 MB</small>
-          </label>
+            <div className={`know-dropzone ${file ? "has-file" : ""}`}>
+              <label className="know-dropzone-main">
+                <input
+                  ref={fileRef}
+                  className="know-file-input"
+                  type="file"
+                  accept=".pdf,.docx,.txt,.md"
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] ?? null;
+                    setFile(picked);
+                    if (picked && !title) setTitle(picked.name.replace(/\.[^.]+$/, ""));
+                  }}
+                />
+                <span className="know-dropzone-icon">
+                  <IconDoc width={19} height={19} />
+                </span>
+                <span className="know-dropzone-text">
+                  <strong>{file ? file.name : "点击选择素材文件"}</strong>
+                  <small>
+                    {file
+                      ? `${(file.size / 1024 / 1024).toFixed(2)} MB · 点击更换文件`
+                      : "支持 PDF / DOCX / TXT / MD，单文件不超过 32 MB"}
+                  </small>
+                </span>
+              </label>
+              {file && (
+                <button type="button" className="ghost mini" onClick={clearFile}>
+                  移除
+                </button>
+              )}
+            </div>
+          </div>
           <label className="profile-field">
             <span>显示标题</span>
             <input
@@ -370,11 +475,11 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
           <label className="profile-field">
             <span>有效期（可选）</span>
             <input
+              type="date"
               value={expiryDate}
-              placeholder="2027-12-31"
               onChange={(e) => setExpiryDate(e.target.value)}
             />
-            <small>有期限的资质证照建议填写</small>
+            <small>到期后自动不参与检索；留空表示长期有效</small>
           </label>
           <div className="know-upload-action">
             <button className="primary" disabled={busy === "upload" || !file} onClick={() => void upload()}>
@@ -382,6 +487,9 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
             </button>
           </div>
         </div>
+        <p className="know-upload-tip">
+          上传后自动提取文本并切片；切片不会自动向量化，需要时手动点击「向量化」或「一键补齐向量化」（会把切片文本发送到 AI 服务）。
+        </p>
       </section>
 
       <section className="panel">
@@ -389,7 +497,22 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
           <div>
             <h2>素材列表</h2>
           </div>
-          <span className="muted small">{loading ? "加载中…" : `共 ${docs.length} 份`}</span>
+          <div className="know-list-actions">
+            <span className="muted small">{loading ? "加载中…" : `共 ${docs.length} 份`}</span>
+            {pendingEmbedDocs.length > 0 && (
+              <button
+                type="button"
+                className="ghost small"
+                disabled={!!busy}
+                title="逐份把缺向量的切片发送到 AI 服务补齐"
+                onClick={() => void embedMissing()}
+              >
+                {busy === "embed:all"
+                  ? "补齐中…"
+                  : `一键补齐向量化（${pendingEmbedDocs.length} 份）`}
+              </button>
+            )}
+          </div>
         </header>
         {!loading && docs.length === 0 ? (
           <p className="empty">素材库为空，先上传一份素材。</p>
@@ -404,15 +527,28 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
                   <th style={{ width: 92 }}>切片 / 字数</th>
                   <th style={{ width: 112 }}>有效期</th>
                   <th style={{ width: 82 }}>状态</th>
-                  <th style={{ width: 250 }}>操作</th>
+                  <th style={{ width: 288 }}>操作</th>
                 </tr>
               </thead>
               <tbody>
                 {docs.map((doc) => {
                   const exp = expiryStatus(doc.expiry_date);
-                  const isBusy = busy === doc.id;
+                  const isBusy = busy === doc.id || busy === `embed:${doc.id}`;
+                  const allBusy = busy === "embed:all";
+                  const embedBusy = busy === `embed:${doc.id}`;
                   const scanned = scannedPagesOf(doc);
                   const ocrPages = ocrPagesOf(doc);
+                  const vectorDone = doc.chunk_count > 0 && doc.embedded_chunks >= doc.chunk_count;
+                  const vectorPartial = doc.embedded_chunks > 0 && !vectorDone;
+                  const vectorLabel =
+                    doc.chunk_count === 0
+                      ? "待解析切片"
+                      : vectorDone
+                        ? "已向量化"
+                        : vectorPartial
+                          ? `向量 ${doc.embedded_chunks}/${doc.chunk_count}`
+                          : "未向量化";
+                  const vectorCls = vectorDone ? "ok" : vectorPartial ? "warn" : "muted";
                   return (
                     <tr key={doc.id} className={doc.enabled ? "" : "know-disabled"}>
                       <td>
@@ -443,11 +579,7 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
                         <div className="know-chunk-meta">
                           <span>{doc.chunk_count} 片</span>
                           <small className="muted">{doc.char_count.toLocaleString()} 字</small>
-                          {doc.embedded_chunks > 0 && (
-                            <small className="know-embedded">
-                              向量 {doc.embedded_chunks}/{doc.chunk_count}
-                            </small>
-                          )}
+                          <span className={`status-chip ${vectorCls} know-vector-chip`}>{vectorLabel}</span>
                           {scanned.length > 0 && (
                             <small
                               className="know-scan-flag"
@@ -473,16 +605,19 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
                       </td>
                       <td>
                         <div className="know-actions">
-                          <button className="ghost mini" onClick={() => void openDetail(doc)}>
-                            {detail?.id === doc.id ? "收起" : "切片"}
+                          <button className="ghost mini" disabled={isBusy || allBusy} onClick={() => void openDetail(doc)}>
+                            {detail?.id === doc.id ? "收起切片" : "查看切片"}
                           </button>
-                          <button className="ghost mini" disabled={isBusy} onClick={() => void toggle(doc)}>
+                          <button className="ghost mini" disabled={isBusy || allBusy} onClick={() => openEdit(doc)}>
+                            编辑
+                          </button>
+                          <button className="ghost mini" disabled={isBusy || allBusy} onClick={() => void toggle(doc)}>
                             {doc.enabled ? "停用" : "启用"}
                           </button>
                           {scanned.length > 0 && (
                             <button
                               className="ghost mini"
-                              disabled={isBusy || !ocrCap?.available}
+                              disabled={isBusy || allBusy || !ocrCap?.available}
                               title={
                                 ocrCap?.available
                                   ? "识别扫描页并重建切片"
@@ -497,17 +632,35 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
                           )}
                           <button
                             className="ghost mini"
-                            disabled={isBusy || !doc.enabled || doc.chunk_count === 0}
+                            disabled={
+                              isBusy ||
+                              allBusy ||
+                              !doc.enabled ||
+                              doc.chunk_count === 0 ||
+                              vectorDone
+                            }
                             title={
                               doc.chunk_count === 0
                                 ? "还没有切片：扫描件先做 OCR 补文本"
-                                : "生成向量索引（发送切片文本到 AI 服务）"
+                                : vectorDone
+                                  ? "所有切片均已生成向量，无需重复点击"
+                                  : "生成向量索引（发送切片文本到 AI 服务）"
                             }
                             onClick={() => void embed(doc)}
                           >
-                            {isBusy ? "处理中…" : "向量化"}
+                            {embedBusy
+                              ? "处理中…"
+                              : vectorDone
+                                ? "已向量化"
+                                : vectorPartial
+                                  ? "补齐向量化"
+                                  : "向量化"}
                           </button>
-                          <button className="ghost mini danger" disabled={isBusy} onClick={() => void remove(doc)}>
+                          <button
+                            className="ghost mini danger"
+                            disabled={isBusy || allBusy}
+                            onClick={() => void remove(doc)}
+                          >
                             删除
                           </button>
                         </div>
@@ -627,6 +780,83 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
           </div>
         )}
       </section>
+
+      {editing && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={() => {
+            if (!busy) setEditing(null);
+          }}
+        >
+          <div
+            className="modal-card know-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="编辑素材信息"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="modal-head">
+              <div>
+                <h2>编辑素材信息</h2>
+                <p className="muted small">{editing.filename}</p>
+              </div>
+              <button className="ghost small" disabled={!!busy} onClick={() => setEditing(null)}>
+                关闭
+              </button>
+            </div>
+            <div className="know-edit-grid">
+              <label className="profile-field span-2">
+                <span>显示标题</span>
+                <input
+                  value={editTitle}
+                  maxLength={120}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                />
+              </label>
+              <label className="profile-field">
+                <span>素材类型</span>
+                <select value={editDocType} onChange={(e) => setEditDocType(e.target.value)}>
+                  {types.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="profile-field">
+                <span>有效期（可选）</span>
+                <input
+                  type="date"
+                  value={editExpiry}
+                  onChange={(e) => setEditExpiry(e.target.value)}
+                />
+                <small>到期后自动不参与检索；留空表示长期有效</small>
+              </label>
+              <label className="profile-field span-2">
+                <span>标签</span>
+                <input
+                  value={editTags}
+                  placeholder="逗号或顿号分隔"
+                  onChange={(e) => setEditTags(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="modal-actions">
+              <button className="ghost" disabled={!!busy} onClick={() => setEditing(null)}>
+                取消
+              </button>
+              <button
+                className="primary"
+                disabled={!!busy || !editTitle.trim()}
+                onClick={() => void saveEdit()}
+              >
+                {busy === `edit:${editing.id}` ? "保存中…" : "保存"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

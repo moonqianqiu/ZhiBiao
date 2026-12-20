@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -614,6 +614,17 @@ def _row_payload(chunk: KnowledgeChunk, doc: KnowledgeDocument) -> dict[str, Any
 _DEMO_MARKERS = ("演示", "样例", "示例", "占位")
 
 
+def _is_expired(raw: str | None) -> bool:
+    text = (raw or "").strip().replace("/", "-")
+    if not text:
+        return False
+    try:
+        expires = date.fromisoformat(text[:10])
+    except ValueError:
+        return False
+    return expires < date.today()
+
+
 def _is_demo_material(doc: KnowledgeDocument) -> bool:
     """演示/样例素材只用于体验检索，不能作为真实标书写作的事实来源。"""
     haystack = " ".join(
@@ -654,6 +665,7 @@ def search(
         stmt = stmt.where(KnowledgeDocument.doc_type == doc_type)
     stmt = stmt.order_by(KnowledgeChunk.document_id, KnowledgeChunk.chunk_index).limit(5000)
     rows = session.execute(stmt).all()
+    rows = [(chunk, doc) for chunk, doc in rows if not _is_expired(doc.expiry_date)]
     if exclude_demo:
         rows = [(chunk, doc) for chunk, doc in rows if not _is_demo_material(doc)]
 

@@ -26,6 +26,7 @@ const WORKFLOW_PHASE: Record<string, string> = {
 };
 const SOURCE_TEXT: Record<string, string> = {
   check: "24 条规则",
+  review: "AI 审查",
   clarify: "澄清与更正",
   selfcheck: "读标自检",
   anonymity: "暗标自检",
@@ -288,14 +289,65 @@ export default function Decision() {
             </div>
           </section>
 
-          <div className="decision-grid overview-meta">
+          <section className="panel decision-section">
+            <header className="decision-head">
+              <div>
+                <h2>风险条</h2>
+                <span className="muted small">
+                  高风险 {sheet.risk_counts.high} · 提醒 {sheet.risk_counts.medium} · 关注 {sheet.risk_counts.low}
+                </span>
+              </div>
+              <Link className="small no-print" to={`/tenders/${sheet.tender.id}/check`}>
+                去检查页处理 →
+              </Link>
+            </header>
+            {sheet.risks.length === 0 ? (
+              <p className="empty">当前没有风险项。</p>
+            ) : (
+              <ol className="risk-list">
+                {sheet.risks.map((r, i) => (
+                  <li key={`${r.source}-${r.title}-${i}`} className={`risk-row ${r.level}`}>
+                    <span className={`badge ${r.level === "high" ? "bad" : r.level === "medium" ? "warn" : "muted"}`}>
+                      {RISK_TEXT[r.level] ?? r.level}
+                    </span>
+                    <div className="risk-body">
+                      <div className="risk-title">
+                        <strong>{r.title}</strong>
+                        <span className="tag">{SOURCE_TEXT[r.source] ?? r.source} · {r.kind}</span>
+                      </div>
+                      <p>{r.detail}</p>
+                      {r.hint && <small className="muted">{r.hint}</small>}
+                    </div>
+                    <div className="risk-side">
+                      {r.page ? <SourcePageLink tenderId={sheet.tender.id} page={r.page} quote={r.detail} /> : null}
+                      {r.source === "check" && (
+                        <Link className="small no-print" to={`/tenders/${sheet.tender.id}/check`}>
+                          去处理
+                        </Link>
+                      )}
+                      {(r.source === "review" || r.source === "matrix") && r.section_id && (
+                        <Link
+                          className="small no-print"
+                          to={`/tenders/${sheet.tender.id}/outline?section=${r.section_id}`}
+                        >
+                          去这一章
+                        </Link>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+
+          <div className="decision-masonry">
             <section className="panel decision-section overview-ai">
               <header className="decision-head">
                 <div>
                   <h2>AI 参与</h2>
                   <span className="muted small">哪些环节用了模型，哪些是规则/模板</span>
                 </div>
-                <Link className="small no-print" to={`/tenders/${sheet.tender.id}/check?tab=review`}>
+                <Link className="small no-print" to={`/tenders/${sheet.tender.id}/check?filter=ai`}>
                   查看 AI 审查 →
                 </Link>
               </header>
@@ -327,7 +379,7 @@ export default function Decision() {
                   </strong>
                   <em>
                     {!sheet.ai.review.present
-                      ? "到检查页的 AI 审查手动触发"
+                      ? "到检查页的问题清单里手动触发"
                       : sheet.ai.review.stale
                         ? "正文已修改，建议重新审查"
                         : `高 ${sheet.ai.review.high} · 中 ${sheet.ai.review.medium} · 低 ${sheet.ai.review.low}`}
@@ -404,60 +456,7 @@ export default function Decision() {
                 </>
               )}
             </section>
-          </div>
 
-          <section className="panel decision-section">
-            <header className="decision-head">
-              <div>
-                <h2>风险条</h2>
-                <span className="muted small">
-                  高风险 {sheet.risk_counts.high} · 提醒 {sheet.risk_counts.medium} · 关注 {sheet.risk_counts.low}
-                </span>
-              </div>
-              <Link className="small no-print" to={`/tenders/${sheet.tender.id}/check`}>
-                去检查页处理 →
-              </Link>
-            </header>
-            {sheet.risks.length === 0 ? (
-              <p className="empty">当前没有风险项。</p>
-            ) : (
-              <ol className="risk-list">
-                {sheet.risks.map((r, i) => (
-                  <li key={`${r.source}-${r.title}-${i}`} className={`risk-row ${r.level}`}>
-                    <span className={`badge ${r.level === "high" ? "bad" : r.level === "medium" ? "warn" : "muted"}`}>
-                      {RISK_TEXT[r.level] ?? r.level}
-                    </span>
-                    <div className="risk-body">
-                      <div className="risk-title">
-                        <strong>{r.title}</strong>
-                        <span className="tag">{SOURCE_TEXT[r.source] ?? r.source} · {r.kind}</span>
-                      </div>
-                      <p>{r.detail}</p>
-                      {r.hint && <small className="muted">{r.hint}</small>}
-                    </div>
-                    <div className="risk-side">
-                      <SourcePageLink tenderId={sheet.tender.id} page={r.page} quote={r.detail} />
-                      {r.source === "check" && (
-                        <Link className="small no-print" to={`/tenders/${sheet.tender.id}/check`}>
-                          去处理
-                        </Link>
-                      )}
-                      {r.source === "matrix" && r.section_id && (
-                        <Link
-                          className="small no-print"
-                          to={`/tenders/${sheet.tender.id}/outline?section=${r.section_id}`}
-                        >
-                          去这一章
-                        </Link>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-
-          <div className="decision-grid">
             <section className="panel decision-section">
               <header className="decision-head">
                 <div>
@@ -534,9 +533,7 @@ export default function Decision() {
                 </ul>
               )}
             </section>
-          </div>
 
-          <div className="decision-grid">
             <section className="panel decision-section">
               <header className="decision-head">
                 <div>

@@ -10,7 +10,12 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import RGBColor
 
-from app.services.anonymity import find_duplicates, scan_docx
+from app.services.anonymity import (
+    _apply_ignores,
+    detect_bid_mode,
+    find_duplicates,
+    scan_docx,
+)
 
 DUP = (
     "本项目采用先进的智慧校园整体架构，覆盖教学、科研、管理与服务等多个业务场景，"
@@ -71,7 +76,7 @@ def _by_key(report: dict) -> dict:
 
 def test_scan_detects_metadata_company_hidden_white_and_revisions() -> None:
     data = _with_comment(_make_docx())
-    report = scan_docx(data, company_names=["某某科技有限公司"])
+    report = scan_docx(data, company_names=["某某科技有限公司"], bid_mode="dark")
     items = _by_key(report)
 
     assert items["core_author"]["risk"] == "high"
@@ -119,3 +124,109 @@ def test_scan_reports_no_high_company_name_when_unconfigured() -> None:
     company = _by_key(report)["company_name"]
     assert company["risk"] == "pass"
     assert "未配置" in company["message"]
+
+
+def test_open_bid_marks_company_name_as_passed() -> None:
+    report = scan_docx(_make_docx(), company_names=["某某科技有限公司"], bid_mode="open")
+    company = _by_key(report)["company_name"]
+    assert company["risk"] == "pass"
+    assert company["count"] == 0
+    assert "明标" in company["message"]
+    assert company["locations"], "明标下仍保留命中位置供人工查看"
+    assert report["meta"]["bid_mode"] == "open"
+
+
+def test_detect_bid_mode_marks_dark_only_with_evidence() -> None:
+    mode, evidence = detect_bid_mode([(1, "本项目采用暗标评审，正文不得出现投标人名称。")])
+    assert mode == "dark"
+    assert evidence and evidence[0]["page"] == 1
+    assert "暗标" in evidence[0]["keyword"]
+
+    mode, evidence = detect_bid_mode([(1, "本项目为明标，投标文件需加盖公章。")])
+    assert mode == "open"
+    assert evidence == []
+
+
+def test_duplicates_are_classified_and_have_stable_ids() -> None:
+    template_note = "说明：该章为证照/证明材料类章节，请插入真实有效的扫描件，并核对单位名称、有效期，确保材料清晰完整并与招标文件要求一致。"
+    formal = "本公司郑重声明，根据政府采购促进中小企业发展管理办法的规定参加本次采购活动，并承担相应责任。"
+    body = "本项目采用分层架构设计，通过统一网关完成鉴权、限流、审计和链路追踪，保障系统稳定可靠运行。"
+    entries = [
+        {"where": "第 1 章《第一章 营业执照》", "text": template_note},
+        {"where": "第 2 章《第二章 资格证明》", "text": template_note},
+        {"where": "第 3 章《第三章 中小企业声明函》", "text": formal},
+        {"where": "第 11 章《第十一章 中小企业声明函（货物）格式》", "text": formal},
+        {"where": "第 6 章《第六章 服务方案》", "text": body},
+        {"where": "第 7 章《第七章 技术方案》", "text": body},
+    ]
+    groups, _ = find_duplicates(entries)
+    by_cat = {g["category"] for g in groups}
+    assert {"template", "format", "content"} <= by_cat
+    assert all(g["id"] and g["fingerprint"] for g in groups)
+
+    again, _ = find_duplicates(entries)
+    assert [g["id"] for g in groups] == [g["id"] for g in again]
+
+
+def test_apply_ignores_hides_matching_items_and_duplicates() -> None:
+    report = scan_docx(_make_docx(), company_names=["某某科技有限公司"], bid_mode="open")
+    revisions = _by_key(report)["revisions"]
+    group = report["duplicates"][0]
+    meta = {
+        "anonymity_ignores": {
+            "items": {"revisions": {"fingerprint": revisions["fingerprint"], "ignored_at": "2026-12-20 21:00"}},
+            "duplicates": {group["id"]: {"fingerprint": group["fingerprint"], "ignored_at": "2026-12-20 21:00"}},
+        }
+    }
+    _apply_ignores(report, meta)
+    assert _by_key(report).get("revisions") is None
+    assert report["duplicates"] == []
+    assert report["ignored"]["total"] == 2
+    assert report["ignored"]["items"][0]["label"] == revisions["label"]
+    assert report["ignored"]["duplicates"][0]["id"] == group["id"]
+
+    stale_meta = {
+        "anonymity_ignores": {
+            "items": {"revisions": {"fingerprint": "stale-fp", "ignored_at": "x"}},
+            "duplicates": {},
+        }
+    }
+    fresh = scan_docx(_make_docx(), company_names=["某某科技有限公司"], bid_mode="open")
+    _apply_ignores(fresh, stale_meta)
+    assert _by_key(fresh)["revisions"]["risk"] == "medium"
+    assert fresh["ignored"]["total"] == 0
+
+
+def test_accepting_all_duplicates_updates_summary_and_ignores_legacy_summary() -> None:
+    report = scan_docx(_make_docx(), company_names=[])
+    assert _by_key(report)["duplicates"]["risk"] == "low"
+    assert len(report["duplicates"]) >= 1
+    legacy = {
+        "anonymity_ignores": {
+            "items": {"duplicates": {"fingerprint": _by_key(report)["duplicates"]["fingerprint"], "ignored_at": "x"}},
+            "duplicates": {},
+        }
+    }
+    _apply_ignores(report, legacy)
+    assert _by_key(report)["duplicates"]["risk"] == "low"
+    assert len(report["duplicates"]) >= 1
+    assert report["ignored"]["total"] == 0
+
+    # 接受每一组重复后，汇总项自动变为通过、计数归零
+    meta = {
+        "anonymity_ignores": {
+            "items": {},
+            "duplicates": {
+                g["id"]: {"fingerprint": g["fingerprint"], "ignored_at": "2026-12-20 21:00"}
+                for g in report["duplicates"]
+            },
+        }
+    }
+    _apply_ignores(report, meta)
+    summary = _by_key(report)["duplicates"]
+    assert report["duplicates"] == []
+    assert summary["risk"] == "pass"
+    assert summary["count"] == 0
+    assert "未发现" in summary["message"]
+    assert report["stats"]["duplicate_groups"] == 0
+    assert report["ignored"]["duplicates"]

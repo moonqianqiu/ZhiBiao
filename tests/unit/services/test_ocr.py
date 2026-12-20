@@ -91,8 +91,15 @@ def test_clean_ocr_text_strips_internal_tokens() -> None:
 
 def test_scanned_pages_threshold_and_pending() -> None:
     cfg = _cfg(ocr_page_min_chars=20)
-    pairs = [(1, "字" * 20), (2, "字" * 19), (3, ""), (4, "字" * 25)]
+    pairs = [
+        (1, "字" * 20),
+        (2, "字" * 5),
+        (3, ""),
+        (4, "字" * 25),
+        (5, "10 技术方案（格式自拟）"),
+    ]
     assert ocr.scanned_pages_in_texts(pairs, cfg) == [2, 3]
+    assert ocr.is_scanned_text("10 技术方案（格式自拟）", cfg) is False
     assert ocr.scanned_pages_in_texts([(1, "  "), (2, "短"), (3, "字" * 30)], cfg) == [1, 2]
     # 已成功 / 明确识别为空的页不再提示；失败页不在 meta 里，允许重试
     meta = {"pages": [2], "empty": [3], "failed": [{"page": 4, "error": "timeout"}]}

@@ -24,6 +24,7 @@ import Login from "./pages/Login";
 import Monitor from "./pages/Monitor";
 import Outline from "./pages/Outline";
 import Recycle from "./pages/Recycle";
+import Templates from "./pages/Templates";
 import Users from "./pages/Users";
 import Workflow from "./pages/Workflow";
 
@@ -169,6 +170,10 @@ export default function App() {
                 <IconUsers width={16} height={16} />
                 <span>投标人资料</span>
               </NavLink>
+              <NavLink to="/templates" className={navClass}>
+                <IconLayers width={16} height={16} />
+                <span>模板管理</span>
+              </NavLink>
               <NavLink to="/monitor" className={navClass}>
                 <IconChart width={16} height={16} />
                 <span>用量与审计</span>
@@ -222,6 +227,7 @@ export default function App() {
             <Route path="/" element={<Home />} />
             <Route path="/generate" element={<Generate />} />
             <Route path="/bidder" element={<Bidder />} />
+            <Route path="/templates" element={<Templates />} />
             <Route path="/bidcheck" element={<Navigate to="/generate?tab=bidcheck" replace />} />
             <Route path="/materials" element={<Navigate to="/bidder?tab=performances" replace />} />
             <Route path="/monitor" element={<Monitor />} />

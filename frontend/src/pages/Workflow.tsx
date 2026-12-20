@@ -418,7 +418,7 @@ export default function Workflow() {
         <label className="grow">
           <span>分项报价（每行一项，可写“名称 金额”）</span>
           <textarea
-            rows={2}
+            rows={8}
             value={quoteItems}
             placeholder={"如：\n物资采购费 2400000\n仓储与配送费 300000"}
             onChange={(e) => {

@@ -1425,7 +1425,7 @@ def export_tender(
     with_checklist: bool = True,
 ) -> Path:
     from app.export import export_docx
-    from app.export.template_store import has_template, template_path
+    from app.export.template_store import resolve_project_template
 
     def _report(pct: int, msg: str) -> None:
         if report:
@@ -1433,7 +1433,13 @@ def export_tender(
 
     _report(5, "整理导出数据")
     gen, meta = build_export_payload(tender_id)
-    tpl = template_path(tender_id) if has_template(tender_id) else None
+    with SessionLocal() as session:
+        tender = session.get(Tender, tender_id)
+        tpl = (
+            resolve_project_template(session, tender)["path"]
+            if tender is not None
+            else None
+        )
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     toc_pages = None

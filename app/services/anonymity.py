@@ -14,11 +14,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
-from collections import OrderedDict
+from collections import Counter, OrderedDict
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -52,6 +55,28 @@ _DUP_MIN_CHARS = 40
 _DUP_MAX_PARAGRAPHS = 700
 _DUP_SIMILARITY = 0.72
 _DUP_MAX_GROUPS = 20
+
+_DARK_PATTERNS = (
+    re.compile(r"暗标"),
+    re.compile(r"匿名(?:投标|评审|密封|处理|递交)"),
+    re.compile(r"不得[^。；\n]{0,12}(?:出现|体现|显示|暴露|泄露)[^。；\n]{0,12}(?:投标人名称|投标人|公司名称|单位名称)"),
+)
+_TEMPLATE_HINTS = (
+    "该章为证照/证明材料类章节",
+    "请插入真实有效",
+    "请根据实际情况填写",
+    "本页为格式",
+    "格式模板",
+)
+_STATUTORY_HINTS = (
+    "郑重声明",
+    "财库",
+    "财政部",
+    "残疾人就业政府采购",
+)
+_CHAPTER_REF = re.compile(r"第\s*\d+\s*章《([^》]+)》")
+_CN_CHAPTER_PREFIX = re.compile(r"^第[一二三四五六七八九十百0-9]+[章节部分]+[\s　]*")
+_MODE_VALUES = {"auto", "open", "dark"}
 
 # 内部重复检测去掉空白与常见标点后比较，不改动原始展示文本。
 _DUP_PUNCT = re.compile(r"[\s　，。,.；;：:、！!？?（）()【】\[\]\"'“”‘’《》<>—\-_~·]")
@@ -281,6 +306,59 @@ def _scan_document_body(
     }
 
 
+def _digest(payload: Any, *, salt: str = "") -> str:
+    raw = salt + json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _where_chapter_title(where: str) -> tuple[str, str]:
+    """返回 (原始章标题, 归一化标题)。"""
+    match = _CHAPTER_REF.search(where or "")
+    if not match:
+        return "", ""
+    raw = match.group(1).strip()
+    norm = _CN_CHAPTER_PREFIX.sub("", raw)
+    norm = re.sub(r"[\s　（）()【】\[\]《》·—\-_]", "", norm)
+    return raw, norm
+
+
+def _classify_duplicate(group: dict[str, Any]) -> dict[str, str]:
+    preview = str(group.get("preview") or "")
+    if any(hint in preview for hint in _TEMPLATE_HINTS):
+        return {"category": "template", "category_label": "模板说明"}
+    raw_titles: list[str] = []
+    norm_titles: list[str] = []
+    for loc in group.get("locations") or []:
+        raw, norm = _where_chapter_title(str(loc.get("where") or ""))
+        if raw:
+            raw_titles.append(raw)
+        if norm:
+            norm_titles.append(norm)
+    if any("格式" in title or "模板" in title for title in raw_titles):
+        return {"category": "format", "category_label": "格式章重复"}
+    for i, first in enumerate(norm_titles):
+        for second in norm_titles[i + 1 :]:
+            if first and second and (first in second or second in first):
+                return {"category": "format", "category_label": "格式章重复"}
+    if any(hint in preview for hint in _STATUTORY_HINTS):
+        return {"category": "template", "category_label": "模板说明"}
+    return {"category": "content", "category_label": "正文实质重复"}
+
+
+def _decorate_duplicates(groups: list[dict[str, Any]]) -> None:
+    for group in groups:
+        group.update(_classify_duplicate(group))
+        canonical = {
+            "kind": group.get("kind"),
+            "similarity": group.get("similarity"),
+            "count": group.get("count"),
+            "preview": group.get("preview"),
+            "locations": group.get("locations"),
+        }
+        group["id"] = _digest(canonical, salt="dup:id:")
+        group["fingerprint"] = _digest(canonical, salt="dup:fp:")
+
+
 def find_duplicates(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
     """同文档完全重复 + 高相似段落，返回 (分组, 是否因数量截断)。"""
     candidate = []
@@ -360,6 +438,7 @@ def find_duplicates(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]]
                     break
             if len(groups) >= _DUP_MAX_GROUPS:
                 break
+    _decorate_duplicates(groups)
     return groups, truncated
 
 
@@ -460,7 +539,7 @@ def _doc_company_item(app: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _company_name_item(names: list[str], hits: list[dict[str, Any]]) -> dict[str, Any]:
+def _company_name_item(names: list[str], hits: list[dict[str, Any]], bid_mode: str) -> dict[str, Any]:
     if not names:
         return _item(
             "company_name",
@@ -470,7 +549,7 @@ def _company_name_item(names: list[str], hits: list[dict[str, Any]]) -> dict[str
             "未配置投标人公司名称，跳过正文公司名比对",
             suggestion="先在「投标人资料」填写公司名称后重新扫描",
         )
-    if hits:
+    if hits and bid_mode == "dark":
         return _item(
             "company_name",
             "正文 / 封面出现公司名",
@@ -478,6 +557,16 @@ def _company_name_item(names: list[str], hits: list[dict[str, Any]]) -> dict[str
             len(hits),
             f"正文中命中投标人公司名 {len(hits)} 处，暗标场景可能暴露身份",
             suggestion="暗标要求匿名时，删除或替换正文与封面中的公司名称",
+            locations=hits,
+        )
+    if hits:
+        return _item(
+            "company_name",
+            "正文 / 封面出现公司名",
+            "pass",
+            0,
+            f"命中投标人公司名 {len(hits)} 处；当前为明标项目，封面与落款可保留，不计为问题",
+            suggestion="明标无需删除公司名；如果招标文件要求暗标或匿名，请切换为「暗标」后重新扫描",
             locations=hits,
         )
     return _item(
@@ -593,23 +682,53 @@ def _duplicates_item(duplicates: list[dict[str, Any]]) -> dict[str, Any]:
         )
     exact_n = sum(1 for g in duplicates if g["kind"] == "exact")
     similar_n = len(duplicates) - exact_n
+    cats = Counter(str(g.get("category") or "content") for g in duplicates)
+    bits = []
+    if cats.get("content"):
+        bits.append(f"正文实质重复 {cats['content']} 组")
+    if cats.get("format"):
+        bits.append(f"格式章重复 {cats['format']} 组")
+    if cats.get("template"):
+        bits.append(f"模板说明重复 {cats['template']} 组")
     locs = [
         {"where": g["locations"][0]["where"], "snippet": g["preview"]} for g in duplicates[:8]
     ]
+    has_content = bool(cats.get("content"))
     return _item(
         "duplicates",
         "文档内部重复段落",
-        "medium",
+        "medium" if has_content else "low",
         len(duplicates),
-        f"发现 {len(duplicates)} 组重复/高相似段落（完全重复 {exact_n} 组，高相似 {similar_n} 组）",
-        suggestion="逐组核对是否为复制粘贴冗余；保留一处或改写其中一处",
+        f"发现 {len(duplicates)} 组重复/高相似段落（完全重复 {exact_n} 组，高相似 {similar_n} 组；"
+        + "，".join(bits)
+        + "）",
+        suggestion=(
+            "优先核对正文实质重复；格式章与模板说明重复可确认接受或忽略"
+            if has_content
+            else "仅发现格式章或模板说明重复，多为标书格式章/模板提示，可逐组确认接受或忽略"
+        ),
         locations=locs,
     )
 
 
-def scan_docx(data: bytes, *, company_names: list[str] | None = None) -> dict[str, Any]:
+def _decorate_items(items: list[dict[str, Any]]) -> None:
+    for item in items:
+        canonical = {
+            "key": item.get("key"),
+            "risk": item.get("risk"),
+            "count": item.get("count"),
+            "message": item.get("message"),
+            "locations": item.get("locations"),
+        }
+        item["fingerprint"] = _digest(canonical, salt="item:fp:")
+
+
+def scan_docx(
+    data: bytes, *, company_names: list[str] | None = None, bid_mode: str = "open"
+) -> dict[str, Any]:
     """扫描一份 docx 字节流，返回可直接落 JSONB / 给页面渲染的结构。"""
     names = [n.strip() for n in (company_names or []) if n and n.strip()]
+    mode = bid_mode if bid_mode in {"open", "dark"} else "open"
     with zipfile.ZipFile(BytesIO(data)) as zf:
         core, app = _read_props(zf)
         header_footer = _header_footer_scan(zf, names)
@@ -624,7 +743,7 @@ def scan_docx(data: bytes, *, company_names: list[str] | None = None) -> dict[st
     items = [
         _core_author_item(core),
         _doc_company_item(app),
-        _company_name_item(names, body["company_hits"]),
+        _company_name_item(names, body["company_hits"], mode),
         _header_footer_item(header_footer["company_hits"], header_footer["images"]),
         _suspicious_text_item(
             "hidden_text",
@@ -647,6 +766,7 @@ def scan_docx(data: bytes, *, company_names: list[str] | None = None) -> dict[st
         _duplicates_item(duplicates),
     ]
 
+    _decorate_items(items)
     counts = {
         level: sum(1 for i in items if i["risk"] == level)
         for level in ("high", "medium", "low", "pass")
@@ -667,6 +787,7 @@ def scan_docx(data: bytes, *, company_names: list[str] | None = None) -> dict[st
             "core": core,
             "app": app,
             "company_names_checked": names,
+            "bid_mode": mode,
             "comment_count": len(comments),
             "revision_count": len(revisions),
         },
@@ -685,17 +806,276 @@ def company_names(session) -> list[str]:
     return [row.company_name.strip()] if (row.company_name or "").strip() else []
 
 
+def detect_bid_mode(texts: list[tuple[int, str]]) -> tuple[str, list[dict[str, Any]]]:
+    """从招标文件页面文本判断是否出现暗标/匿名要求，返回 (mode, 证据)。"""
+    evidence: list[dict[str, Any]] = []
+    for page_no, text in texts:
+        body = text or ""
+        for pattern in _DARK_PATTERNS:
+            match = pattern.search(body)
+            if not match:
+                continue
+            start = max(0, match.start() - 24)
+            end = min(len(body), match.end() + 24)
+            snippet = re.sub(r"\s+", " ", body[start:end]).strip()
+            evidence.append(
+                {
+                    "page": page_no,
+                    "keyword": match.group(0),
+                    "snippet": ("…" if start > 0 else "") + snippet + ("…" if end < len(body) else ""),
+                }
+            )
+            if len(evidence) >= 3:
+                return "dark", evidence
+    return ("dark" if evidence else "open"), evidence
+
+
+def resolve_mode(session, tender) -> dict[str, Any]:
+    from sqlalchemy import select
+
+    from app.core.models import Page
+
+    rows = session.execute(
+        select(Page.page_no, Page.text).where(Page.tender_id == tender.id).order_by(Page.page_no)
+    ).all()
+    auto_mode, evidence = detect_bid_mode([(int(no), text or "") for no, text in rows])
+    meta = tender.meta or {}
+    selected = str(meta.get("anonymity_mode") or "auto")
+    if selected not in _MODE_VALUES:
+        selected = "auto"
+    effective = selected if selected in {"open", "dark"} else auto_mode
+    return {
+        "selected": selected,
+        "effective": effective,
+        "source": "manual" if selected in {"open", "dark"} else "auto",
+        "auto": auto_mode,
+        "evidence": evidence,
+        "labels": {"auto": "自动判断", "open": "明标", "dark": "暗标"},
+    }
+
+
+def _load_ignores(meta: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    raw = meta.get("anonymity_ignores")
+    if not isinstance(raw, dict):
+        return {"items": {}, "duplicates": {}}
+    return {
+        "items": dict(raw.get("items") or {}) if isinstance(raw.get("items"), dict) else {},
+        "duplicates": dict(raw.get("duplicates") or {})
+        if isinstance(raw.get("duplicates"), dict)
+        else {},
+    }
+
+
+def _get_tender(session, tender_id):
+    from app.core.models import Tender
+
+    tender = session.get(Tender, tender_id)
+    if tender is None or tender.deleted_at is not None:
+        raise RuntimeError("招标文件不存在")
+    return tender
+
+
+def set_mode(session, tender_id, mode: str) -> dict[str, Any]:
+    if mode not in _MODE_VALUES:
+        raise ValueError("不支持的标书模式")
+    tender = _get_tender(session, tender_id)
+    tender.meta = {**(tender.meta or {}), "anonymity_mode": mode}
+    session.commit()
+    return resolve_mode(session, tender)
+
+
+def add_ignore(
+    session, tender_id, *, kind: str, key: str, fingerprint: str, note: str = ""
+) -> None:
+    if kind not in {"item", "duplicate"}:
+        raise ValueError("不支持的忽略类型")
+    key = (key or "").strip()[:80]
+    fingerprint = (fingerprint or "").strip()[:64]
+    if not key or not fingerprint:
+        raise ValueError("缺少忽略项目标识")
+    tender = _get_tender(session, tender_id)
+    meta = tender.meta or {}
+    ignores = _load_ignores(meta)
+    bucket = "items" if kind == "item" else "duplicates"
+    ignores[bucket][key] = {
+        "fingerprint": fingerprint,
+        "ignored_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "note": (note or "").strip()[:160],
+    }
+    tender.meta = {**meta, "anonymity_ignores": ignores}
+    session.commit()
+
+
+def add_duplicate_ignores(
+    session, tender_id, groups: list[dict[str, Any]], note: str = ""
+) -> int:
+    """批量接受多组重复段落，只写一次库、只重扫一次。"""
+    tender = _get_tender(session, tender_id)
+    meta = tender.meta or {}
+    ignores = _load_ignores(meta)
+    ignored_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+    added = 0
+    for group in groups:
+        key = str(group.get("key") or "").strip()[:80]
+        fingerprint = str(group.get("fingerprint") or "").strip()[:64]
+        if not key or not fingerprint:
+            continue
+        ignores["duplicates"][key] = {
+            "fingerprint": fingerprint,
+            "ignored_at": ignored_at,
+            "note": (note or "").strip()[:160],
+        }
+        added += 1
+    if added == 0:
+        raise ValueError("缺少要接受的重复段落")
+    tender.meta = {**meta, "anonymity_ignores": ignores}
+    session.commit()
+    return added
+
+
+def remove_ignore(session, tender_id, *, kind: str, key: str) -> None:
+    if kind not in {"item", "duplicate"}:
+        raise ValueError("不支持的忽略类型")
+    key = (key or "").strip()[:80]
+    tender = _get_tender(session, tender_id)
+    meta = tender.meta or {}
+    ignores = _load_ignores(meta)
+    bucket = "items" if kind == "item" else "duplicates"
+    ignores[bucket].pop(key, None)
+    tender.meta = {**meta, "anonymity_ignores": ignores}
+    session.commit()
+
+
+def _apply_ignores(report: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+    ignores = _load_ignores(meta)
+
+    active_dups: list[dict[str, Any]] = []
+    ignored_dups: list[dict[str, Any]] = []
+    for group in report.get("duplicates") or []:
+        record = ignores["duplicates"].get(group.get("id"))
+        if (
+            isinstance(record, dict)
+            and record.get("fingerprint") == group.get("fingerprint")
+        ):
+            ignored_dups.append(
+                {
+                    **group,
+                    "kind": "duplicate",
+                    "ignored_at": record.get("ignored_at") or "",
+                    "note": record.get("note") or "",
+                }
+            )
+        else:
+            active_dups.append(group)
+    report["duplicates"] = active_dups
+
+    active_items: list[dict[str, Any]] = []
+    ignored_items: list[dict[str, Any]] = []
+    summary = _duplicates_item(active_dups)
+    _decorate_items([summary])
+    for item in report.get("items") or []:
+        if item.get("key") == "duplicates":
+            # 重复项汇总不再单独忽略；以逐组「接受此重复」为准，保持计数联动。
+            active_items.append(summary)
+            continue
+        record = ignores["items"].get(item.get("key"))
+        if (
+            isinstance(record, dict)
+            and item.get("risk") != "pass"
+            and record.get("fingerprint") == item.get("fingerprint")
+        ):
+            ignored_items.append(
+                {
+                    **item,
+                    "kind": "item",
+                    "ignored_at": record.get("ignored_at") or "",
+                    "note": record.get("note") or "",
+                }
+            )
+        else:
+            active_items.append(item)
+
+    report["items"] = active_items
+    stats = report.setdefault("stats", {})
+    for level in ("high", "medium", "low", "pass"):
+        stats[level] = sum(1 for item in active_items if item.get("risk") == level)
+    stats["duplicate_groups"] = len(active_dups)
+    report["ignored"] = {
+        "items": ignored_items,
+        "duplicates": ignored_dups,
+        "total": len(ignored_items) + len(ignored_dups),
+    }
+    return report
+
+
+def _norm_sec_title(text: str) -> str:
+    norm = _CN_CHAPTER_PREFIX.sub("", (text or "").strip())
+    return re.sub(r"[\s　（）()【】\[\]《》·—\-_]", "", norm)
+
+
+def _enrich_report_sections(report: dict[str, Any], sections) -> None:
+    sec_rows = [(sec, _norm_sec_title(sec.title or "")) for sec in sections]
+
+    def match(where: str):
+        _raw, norm_title = _where_chapter_title(where)
+        if norm_title:
+            for sec, norm in sec_rows:
+                if norm and norm == norm_title:
+                    return sec
+            for sec, norm in sec_rows:
+                if norm and (norm in norm_title or norm_title in norm):
+                    return sec
+        if "封面" in (where or ""):
+            for sec, norm in sec_rows:
+                if "封面" in norm:
+                    return sec
+        return None
+
+    def enrich_locations(locations: list[dict[str, Any]] | None) -> None:
+        for loc in locations or []:
+            if not isinstance(loc, dict) or loc.get("section_id"):
+                continue
+            sec = match(str(loc.get("where") or ""))
+            if sec is not None:
+                loc["section_id"] = sec.id
+                loc["section_seq"] = sec.seq
+
+    for item in report.get("items") or []:
+        enrich_locations(item.get("locations"))
+    for group in report.get("duplicates") or []:
+        enrich_locations(group.get("locations"))
+
+
 def scan_tender(session, tender_id) -> dict[str, Any]:
     """按当前库里的正文与模板即时生成 docx，再跑暗标 + 内部重复扫描。"""
-    from app.export.template_store import has_template, template_path
+    from sqlalchemy import select
+
+    from app.core.models import Section
+    from app.export.template_store import resolve_project_template
     from app.services import pipeline
 
+    tender = _get_tender(session, tender_id)
+    mode_info = resolve_mode(session, tender)
     gen, meta = pipeline.build_export_payload(tender_id)
-    tpl = template_path(tender_id) if has_template(tender_id) else None
+    tpl = resolve_project_template(
+        session, tender, effective_mode=mode_info["effective"]
+    )["path"]
     from app.export import export_docx
 
     with tempfile.TemporaryDirectory(prefix="zhibiao_anonymity_") as tmp:
         out = Path(tmp) / "scan.docx"
         export_docx(gen, meta, out, None, template=tpl)
         data = out.read_bytes()
-    return scan_docx(data, company_names=company_names(session))
+    report = scan_docx(
+        data,
+        company_names=company_names(session),
+        bid_mode=mode_info["effective"],
+    )
+    sections = session.scalars(
+        select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)
+    ).all()
+    _enrich_report_sections(report, sections)
+    report["mode"] = mode_info
+    report["meta"] = {**report.get("meta", {}), "mode": mode_info}
+    _apply_ignores(report, tender.meta or {})
+    return report
