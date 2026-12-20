@@ -187,13 +187,13 @@ await visit(`/tenders/${demo.id}/outline`, "大纲页", async () => {
   ok("大纲页有左右分栏", (await page.locator(".outline-workspace").count()) === 1);
   ok("大纲页有章节目录", (await page.locator(".outline-tree li").count()) >= 1);
   ok("大纲页默认选中一章", (await page.locator(".outline-tree li.open").count()) === 1);
-  ok("项目步骤导航四步", (await page.locator(".flow-nav .flow-step").count()) === 4);
-  ok("提供下一步引导", (await page.locator(".flow-next").count()) === 1);
+  ok("项目导航五项（总览/读标/大纲/检查/导出）", (await page.locator(".flow-nav .flow-step").count()) === 5);
+  ok("不再显示下一步按钮", (await page.locator(".flow-next").count()) === 0);
 });
 
 await visit(`/tenders/${demo.id}/check`, "检查页", async () => {
   ok("统计卡四格", (await page.locator(".stat-row .stat").count()) === 4);
-  ok("检查子页签六个", (await page.locator(".subtab-bar .subtab").count()) === 6);
+  ok("检查子页签五个", (await page.locator(".subtab-bar .subtab").count()) === 5);
   await page.waitForSelector(".anonymity-panel .anon-stats", { timeout: 15000 });
   ok("暗标自检面板四格", (await page.locator(".anonymity-panel .anon-stat").count()) === 4);
   ok("暗标自检九项", (await page.locator(".anonymity-panel .anon-item").count()) === 9);
@@ -225,10 +225,9 @@ await visit(`/tenders/${demo.id}/check`, "检查页", async () => {
     ok("跳转后大纲自动选中该章", true, "无聚合规则，跳过");
   }
 
-  // 回到检查页并切到「导出」子页签
-  await page.goto(`${BASE}/tenders/${demo.id}/check`, { waitUntil: "domcontentloaded" });
-  await page.waitForTimeout(800);
-  await page.locator(".subtab-bar .subtab", { hasText: "导出" }).click();
+  });
+
+await visit(`/tenders/${demo.id}/export`, "导出页", async () => {
   await page.getByRole("button", { name: /导出 docx/ }).waitFor({ timeout: 10000 });
   ok("导出按钮在", (await page.getByRole("button", { name: /导出 docx/ }).count()) === 1);
   ok(
@@ -252,13 +251,15 @@ await visit(`/tenders/${demo.id}/facts?tab=matrix`, "响应矩阵", async () => 
   ok("响应矩阵有行", (await page.locator(".matrix-table tbody tr").count()) >= 1);
 });
 
-await visit(`/tenders/${demo.id}/decision`, "一页纸决策单", async () => {
+await visit(`/tenders/${demo.id}/overview`, "项目总览", async () => {
   await page.waitForSelector(".decision-hero", { timeout: 20000 });
-  ok("决策单 KPI 六卡", (await page.locator(".decision-kpis .dk").count()) === 6);
-  ok("决策单台账或空态", (await page.locator(".fact-grid > div, .empty").count()) >= 1);
+  ok("项目总览 KPI 六卡", (await page.locator(".decision-kpis .dk").count()) === 6);
+  ok("项目总览有 AI 参与摘要", (await page.locator(".ai-summary-grid > div").count()) === 4);
+  ok("项目总览有澄清对账卡", (await page.locator(".clarify-summary > div").count()) === 4);
+  ok("项目总览台账或空态", (await page.locator(".fact-grid > div, .empty").count()) >= 1);
 });
 
-await visit(`/tenders/${demo.id}/documents`, "澄清答疑", async () => {
+await visit(`/tenders/${demo.id}/facts?tab=documents`, "澄清与更正（读标要求子页签）", async () => {
   await page.waitForSelector(".doc-upload", { timeout: 15000 });
   ok("附件页有上传区", (await page.locator(".doc-upload select").count()) === 1);
   ok("附件页有附件表或空态", (await page.locator("table, .empty").count()) >= 1);

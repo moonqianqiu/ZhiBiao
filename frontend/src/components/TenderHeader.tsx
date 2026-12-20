@@ -6,26 +6,22 @@ import { useJob } from "../useJob";
 import { IconAlert } from "./Icons";
 import Pipeline from "./Pipeline";
 
-const FLOW_STEPS = [
-  { key: "facts", label: "读标要求", hint: "核对台账、评分与红线" },
-  { key: "outline", label: "大纲与正文", hint: "写作与逐章修改" },
-  { key: "check", label: "检查与导出", hint: "处理问题并导出" },
-  { key: "decision", label: "决策单", hint: "一页纸汇总" },
-];
+export type FlowKey = "overview" | "facts" | "outline" | "check" | "export";
 
-const NEXT_STEP: Record<string, { key: string; label: string }> = {
-  facts: { key: "outline", label: "大纲与正文" },
-  outline: { key: "check", label: "检查与导出" },
-  check: { key: "decision", label: "一页纸决策单" },
-  documents: { key: "facts", label: "读标要求" },
-};
+const FLOW_STEPS: Array<{ key: FlowKey; label: string; hint: string }> = [
+  { key: "overview", label: "项目总览", hint: "风险、进度与 AI 参与" },
+  { key: "facts", label: "读标要求", hint: "台账、评分、红线与澄清" },
+  { key: "outline", label: "大纲与正文", hint: "写作与逐章修改" },
+  { key: "check", label: "检查", hint: "规则、AI 审查与待填项" },
+  { key: "export", label: "导出", hint: "标书、自查表与历史" },
+];
 
 function fmtPages(pages: number[], max = 8): string {
   const shown = pages.slice(0, max).join("、");
   return pages.length > max ? `第 ${shown} 等页` : `第 ${shown} 页`;
 }
 
-export default function TenderHeader({ tender, active }: { tender: Tender | null; active: string }) {
+export default function TenderHeader({ tender, active }: { tender: Tender | null; active: FlowKey }) {
   const base = tender ? `/tenders/${tender.id}` : "";
   const tenderId = tender?.id;
   const tenderStatus = tender?.status;
@@ -113,8 +109,6 @@ export default function TenderHeader({ tender, active }: { tender: Tender | null
   const jobActive =
     Boolean(ocrJobId) && (!liveJob || liveJob.status === "pending" || liveJob.status === "running");
   const ocrPct = liveJob ? liveJob.progress : 0;
-  const nextStep = NEXT_STEP[active] ?? null;
-  const stepIndex = FLOW_STEPS.findIndex((s) => s.key === active);
 
   return (
     <div className="tender-head">
@@ -220,38 +214,24 @@ export default function TenderHeader({ tender, active }: { tender: Tender | null
           )}
         </>
       )}
-      <nav className="flow-nav" aria-label="项目步骤">
+      <nav className="flow-nav" aria-label="项目导航">
         <div className="flow-steps">
-          {FLOW_STEPS.map((s, i) => (
+          {FLOW_STEPS.map((s) => (
             <Link
               key={s.key}
               to={`${base}/${s.key}`}
-              className={`flow-step${active === s.key ? " active" : ""}${stepIndex > i ? " done" : ""}`}
-              aria-current={active === s.key ? "step" : undefined}
+              className={`flow-step${active === s.key ? " active" : ""}`}
+              aria-current={active === s.key ? "page" : undefined}
+              title={s.hint}
             >
-              <span className="flow-num">{i + 1}</span>
               <span className="flow-copy">
                 <strong>{s.label}</strong>
-                <small>{s.hint}</small>
               </span>
               {s.key === "check" && tender && tender.counts.must_fix > 0 && (
                 <em className="flow-badge">{tender.counts.must_fix}</em>
               )}
             </Link>
           ))}
-        </div>
-        <div className="flow-side">
-          <Link
-            to={`${base}/documents`}
-            className={`flow-aux${active === "documents" ? " active" : ""}`}
-          >
-            澄清答疑
-          </Link>
-          {nextStep && (
-            <Link to={`${base}/${nextStep.key}`} className="flow-next">
-              下一步：{nextStep.label} →
-            </Link>
-          )}
         </div>
       </nav>
     </div>

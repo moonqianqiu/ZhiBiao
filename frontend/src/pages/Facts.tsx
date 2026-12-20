@@ -13,16 +13,22 @@ import SourcePageLink from "../components/SourcePageLink";
 import TenderHeader from "../components/TenderHeader";
 import { useJob } from "../useJob";
 import { useTender } from "../useTender";
+import { DocumentsContent } from "./Documents";
 
-type Tab = "facts" | "scores" | "matrix" | "rejects";
+type Tab = "facts" | "scores" | "matrix" | "rejects" | "documents";
+type ExtractTab = Exclude<Tab, "documents">;
 type MatrixFilter = "all" | "must_fix" | "unverifiable" | "partial" | "responded";
 
-const MODULE_OF_TAB: Record<Tab, { module: string; label: string }> = {
+const MODULE_OF_TAB: Record<ExtractTab, { module: string; label: string }> = {
   facts: { module: "basic", label: "项目信息" },
   scores: { module: "scoring", label: "评分" },
   matrix: { module: "scoring", label: "评分" },
   rejects: { module: "reject", label: "否决" },
 };
+
+function isTab(value: string | null): value is Tab {
+  return value === "facts" || value === "scores" || value === "matrix" || value === "rejects" || value === "documents";
+}
 
 const MATRIX_STATUS_TONE: Record<string, string> = {
   responded: "ok",
@@ -46,24 +52,28 @@ const SCORE_KIND: Record<string, string> = {
 
 export default function Facts() {
   const { id } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { tender, reload } = useTender(id);
   const requestedTab = searchParams.get("tab");
-  const [tab, setTab] = useState<Tab>(
-    requestedTab === "matrix" || requestedTab === "scores" || requestedTab === "rejects"
-      ? requestedTab
-      : "facts",
-  );
+  const [tab, setTab] = useState<Tab>(isTab(requestedTab) ? requestedTab : "facts");
   useEffect(() => {
-    if (requestedTab === "matrix" || requestedTab === "scores" || requestedTab === "rejects") {
-      setTab(requestedTab);
-    }
+    if (isTab(requestedTab)) setTab(requestedTab);
   }, [requestedTab]);
+
+  function selectTab(next: Tab) {
+    setTab(next);
+    const params = new URLSearchParams(searchParams);
+    if (next === "facts") params.delete("tab");
+    else params.set("tab", next);
+    setSearchParams(params, { replace: true });
+  }
+
   const [facts, setFacts] = useState<Fact[]>([]);
   const [scores, setScores] = useState<Score[]>([]);
   const [rejects, setRejects] = useState<Reject[]>([]);
   const [sc, setSc] = useState<SelfCheckReport | null>(null);
   const [matrixData, setMatrixData] = useState<ScoreMatrix | null>(null);
+  const [conflictCount, setConflictCount] = useState(0);
   const [matrixFilter, setMatrixFilter] = useState<MatrixFilter>("all");
   const [keyword, setKeyword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -80,13 +90,15 @@ export default function Facts() {
       api.rejects(id),
       api.selfcheck(id),
       api.scoreMatrix(id).catch(() => null),
+      api.clarifyConsistency(id).catch(() => null),
     ])
-      .then(([f, s, r, selfcheck, m]) => {
+      .then(([f, s, r, selfcheck, m, consistency]) => {
         setFacts(f);
         setScores(s);
         setRejects(r);
         setSc(selfcheck);
         setMatrixData(m);
+        setConflictCount(consistency?.summary?.conflict ?? 0);
       })
       .catch((e) => setError((e as Error).message));
   };
@@ -103,7 +115,7 @@ export default function Facts() {
     reload();
     setNote(
       done.status === "done"
-        ? `${MODULE_OF_TAB[tab].label}已重跑，台账与检查已更新。`
+        ? `${tab === "documents" ? "台账" : MODULE_OF_TAB[tab].label}已重跑，台账与检查已更新。`
         : done.status === "cancelled"
           ? "已停止，台账未变。"
           : `重跑失败：${done.error ?? "未知错误"}`,
@@ -111,7 +123,7 @@ export default function Facts() {
   });
 
   async function rerunModule() {
-    if (!id) return;
+    if (!id || tab === "documents") return;
     const target = MODULE_OF_TAB[tab];
     if (!confirm(`重跑「${target.label}」抽取会覆盖当前这一段台账，继续？`)) return;
     setBusy(true);
@@ -140,6 +152,7 @@ export default function Facts() {
   const openingRejects = rejects.filter((r) => r.stage === "opening").length;
   const matrixItems = matrixData?.items ?? [];
   const mstats = matrixData?.stats;
+  const activeModule = tab === "documents" ? null : MODULE_OF_TAB[tab];
   const matrixShown = matrixItems.filter((i) => {
     if (matrixFilter !== "all" && i.status !== matrixFilter) return false;
     return !kw || hit(i.factor) || hit(i.standard) || hit(i.primary_section_title) || hit(i.reason);
@@ -203,41 +216,57 @@ export default function Facts() {
         </div>
       </section>
 
-      <div className="subbar">
-        <div className="segmented">
-          <button className={tab === "facts" ? "on" : ""} onClick={() => setTab("facts")}>
-            事实台账 <span>{facts.length}</span>
-          </button>
-          <button className={tab === "scores" ? "on" : ""} onClick={() => setTab("scores")}>
-            评审因素 <span>{scores.length}</span>
-          </button>
-          <button className={tab === "matrix" ? "on" : ""} onClick={() => setTab("matrix")}>
-            响应矩阵 <span>{scoreCount}</span>
-          </button>
-          <button className={tab === "rejects" ? "on" : ""} onClick={() => setTab("rejects")}>
-            否决清单 <span>{rejects.length}</span>
+      {conflictCount > 0 && (
+        <div className="alert warn doc-conflict-banner">
+          <span>澄清 / 更正与主文件有 {conflictCount} 个字段冲突，请以最新文件为准。</span>
+          <button className="link small" onClick={() => selectTab("documents")}>
+            查看澄清与更正 →
           </button>
         </div>
-        <button
-          className="ghost"
-          disabled={busy || !!jobId}
-          onClick={() => void rerunModule()}
-          title="只重跑当前分段，合并回台账后重算检查"
-        >
-          {jobId ? `重跑${MODULE_OF_TAB[tab].label}中…` : `重跑${MODULE_OF_TAB[tab].label}`}
-        </button>
-        <input
-          className="search"
-          placeholder="筛选关键词"
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
-        />
+      )}
+
+      <div className="subbar">
+        <div className="segmented">
+          <button className={tab === "facts" ? "on" : ""} onClick={() => selectTab("facts")}>
+            事实台账 <span>{facts.length}</span>
+          </button>
+          <button className={tab === "scores" ? "on" : ""} onClick={() => selectTab("scores")}>
+            评审因素 <span>{scores.length}</span>
+          </button>
+          <button className={tab === "matrix" ? "on" : ""} onClick={() => selectTab("matrix")}>
+            响应矩阵 <span>{scoreCount}</span>
+          </button>
+          <button className={tab === "rejects" ? "on" : ""} onClick={() => selectTab("rejects")}>
+            否决清单 <span>{rejects.length}</span>
+          </button>
+          <button className={tab === "documents" ? "on" : ""} onClick={() => selectTab("documents")}>
+            澄清与更正 {conflictCount > 0 && <span>{conflictCount}</span>}
+          </button>
+        </div>
+        {activeModule && (
+          <>
+            <button
+              className="ghost"
+              disabled={busy || !!jobId}
+              onClick={() => void rerunModule()}
+              title="只重跑当前分段，合并回台账后重算检查"
+            >
+              {jobId ? `重跑${activeModule.label}中…` : `重跑${activeModule.label}`}
+            </button>
+            <input
+              className="search"
+              placeholder="筛选关键词"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+            />
+          </>
+        )}
       </div>
 
-      {job && (
+      {job && activeModule && (
         <div className="alert info job-banner">
           <div className="job-line">
-            <span>正在重跑{MODULE_OF_TAB[tab].label}</span>
+            <span>正在重跑{activeModule.label}</span>
             <span className="mono">{job.progress}%</span>
           </div>
           <div className="progress">
@@ -246,7 +275,7 @@ export default function Facts() {
         </div>
       )}
 
-      {sc && sc.findings.length > 0 && (
+      {tab !== "documents" && sc && sc.findings.length > 0 && (
         <section className="panel selfcheck">
           <div className="selfcheck-head">
             <div>
@@ -277,7 +306,14 @@ export default function Facts() {
         </section>
       )}
 
-      {loading ? (
+      {tab === "documents" ? (
+        <DocumentsContent
+          onChanged={() => {
+            void reloadData();
+            reload();
+          }}
+        />
+      ) : loading ? (
         <p className="empty">加载中…</p>
       ) : (
         <section className="panel">

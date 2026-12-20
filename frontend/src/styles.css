@@ -3897,6 +3897,96 @@ button.ghost:hover {
   line-height: 1.6;
 }
 
+.overview-meta {
+  margin-bottom: 14px;
+}
+
+.ai-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ai-summary-grid > div {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fafbfe;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ai-summary-grid small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ai-summary-grid strong {
+  font-size: 20px;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+.ai-summary-grid em {
+  font-style: normal;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.clarify-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.clarify-summary > div {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #fafbfe;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.clarify-summary small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.clarify-summary strong {
+  font-size: 19px;
+  line-height: 1.2;
+}
+
+.clarify-summary .bad strong {
+  color: var(--bad);
+}
+
+.doc-conflict-banner,
+.export-gate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.export-last {
+  margin: -2px 0 12px;
+}
+
+@media (max-width: 720px) {
+  .ai-summary-grid,
+  .clarify-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 960px) {
   .anon-stats, .matrix-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .anon-grid, .decision-grid { grid-template-columns: 1fr; }
@@ -4803,8 +4893,8 @@ button.ghost.small.danger:hover:not(:disabled) {
 .flow-nav {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-start;
+  gap: 8px;
   flex-wrap: wrap;
   margin-top: 14px;
   padding-top: 12px;
@@ -4814,18 +4904,16 @@ button.ghost.small.danger:hover:not(:disabled) {
 .flow-steps {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
-  flex: 1 1 520px;
-  min-width: 0;
 }
 
 .flow-step {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  padding: 7px 11px;
-  border-radius: 10px;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 9px;
   border: 1px solid transparent;
   color: var(--muted);
   transition: background 0.15s, border-color 0.15s, color 0.15s;
@@ -4838,9 +4926,10 @@ button.ghost.small.danger:hover:not(:disabled) {
 }
 
 .flow-step.active {
-  background: #f2f6ff;
+  background: #fff;
   border-color: #cfdcff;
   color: var(--ink);
+  box-shadow: 0 1px 3px rgba(24, 39, 75, 0.08);
 }
 
 .flow-num {

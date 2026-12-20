@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { api, type ConsistencyReport, type DocumentPageText, type OcrCapabilities, type TenderDocument } from "../api";
-import TenderHeader from "../components/TenderHeader";
 import { fmtBytes, fmtTime } from "../format";
-import { useTender } from "../useTender";
 
 function fmtPages(pages: number[], max = 8): string {
   const shown = pages.slice(0, max).join("、");
@@ -28,9 +26,8 @@ const STATE_TONE: Record<string, string> = {
   unverifiable: "warn",
 };
 
-export default function Documents() {
+export function DocumentsContent({ onChanged }: { onChanged?: () => void } = {}) {
   const { id } = useParams();
-  const { tender, reload } = useTender(id);
   const [docs, setDocs] = useState<TenderDocument[]>([]);
   const [report, setReport] = useState<ConsistencyReport | null>(null);
   const [docType, setDocType] = useState("clarification");
@@ -81,7 +78,7 @@ export default function Documents() {
           : `已加入「${doc.filename}」：${doc.page_count} 页，暂无文本（疑似扫描件），请先做 OCR`
       );
       await load();
-      reload();
+      onChanged?.();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -127,7 +124,7 @@ export default function Documents() {
         `已对「${next.filename}」做 OCR：识别 ${info?.pages.length ?? 0} 页，当前文本 ${next.text_chars.toLocaleString()} 字${tail ? `；${tail}` : ""}。`,
       );
       await load();
-      reload();
+      onChanged?.();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -143,7 +140,7 @@ export default function Documents() {
     try {
       await api.removeDocument(id, doc.id);
       await load();
-      reload();
+      onChanged?.();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -167,9 +164,7 @@ export default function Documents() {
   const main = docs.find((d) => d.doc_type === "main");
 
   return (
-    <div className="page">
-      <TenderHeader tender={tender} active="documents" />
-
+    <>
       {error && <div className="alert bad">{error}</div>}
       {note && <div className="alert info">{note}</div>}
 
@@ -231,13 +226,7 @@ export default function Documents() {
             <tbody>
               {docs.map((doc) => (
                 <tr key={doc.id}>
-                  <td className="file">
-                    {doc.doc_type === "main" ? (
-                      <Link to={`/tenders/${id}/facts`}>{doc.filename}</Link>
-                    ) : (
-                      doc.filename
-                    )}
-                  </td>
+                  <td className="file">{doc.filename}</td>
                   <td>
                     <span className={`badge ${doc.doc_type === "main" ? "info" : "muted"}`}>
                       {doc.doc_type_label}
@@ -446,6 +435,6 @@ export default function Documents() {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

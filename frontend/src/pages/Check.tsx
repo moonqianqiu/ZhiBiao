@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   api,
   type AnonymityReport,
-  type ExportRecord,
   type FillApplyItem,
   type FillResult,
   type FillSuggestion,
@@ -22,11 +21,10 @@ import ReviewPanel from "../components/ReviewPanel";
 import SourcePageLink from "../components/SourcePageLink";
 import TenderHeader from "../components/TenderHeader";
 import { STATE_TEXT } from "../format";
-import { useJob } from "../useJob";
 import { useTender } from "../useTender";
 
 type Filter = "all" | "must_fix" | "unverifiable" | "pass";
-type CheckTab = "issues" | "review" | "todo" | "quote" | "tech" | "export";
+type CheckTab = "issues" | "review" | "todo" | "quote" | "tech";
 
 const CHECK_TABS: Array<{ key: CheckTab; label: string }> = [
   { key: "issues", label: "问题清单" },
@@ -34,7 +32,6 @@ const CHECK_TABS: Array<{ key: CheckTab; label: string }> = [
   { key: "todo", label: "待填项" },
   { key: "quote", label: "报价核对" },
   { key: "tech", label: "技术参数" },
-  { key: "export", label: "导出" },
 ];
 
 function isCheckTab(value: string | null): value is CheckTab {
@@ -58,13 +55,18 @@ function ruleNumber(ruleId: string) {
 
 export default function Check() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { tender, reload } = useTender(id);
   const [query, setQuery] = useSearchParams();
   const tabParam = query.get("tab");
   const [tab, setTab] = useState<CheckTab>(isCheckTab(tabParam) ? tabParam : "issues");
   useEffect(() => {
+    if (tabParam === "export" && id) {
+      navigate(`/tenders/${id}/export`, { replace: true });
+      return;
+    }
     if (isCheckTab(tabParam)) setTab(tabParam);
-  }, [tabParam]);
+  }, [tabParam, id, navigate]);
 
   function selectTab(next: CheckTab) {
     setTab(next);
@@ -87,131 +89,12 @@ export default function Check() {
   const [fillPreview, setFillPreview] = useState<FillSuggestion[]>([]);
   const [previewReady, setPreviewReady] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [toc, setToc] = useState(false);
-  const [verify, setVerify] = useState(false);
   const [quoteTotal, setQuoteTotal] = useState("");
   const [quoteItems, setQuoteItems] = useState("");
   const [savingQuote, setSavingQuote] = useState(false);
   const [tech, setTech] = useState<TechParamItem[]>([]);
   const [savingTech, setSavingTech] = useState(false);
   const [sections, setSections] = useState<Section[]>([]);
-  const [exportJobId, setExportJobId] = useState<string | null>(null);
-  const [uploadingTemplate, setUploadingTemplate] = useState(false);
-  const [history, setHistory] = useState<ExportRecord[]>([]);
-  const [deleting, setDeleting] = useState(false);
-  const templateInput = useRef<HTMLInputElement | null>(null);
-
-  const exportJob = useJob(exportJobId, (job) => {
-    setExportJobId(null);
-    if (job.status === "cancelled") {
-      setNote("任务已停止，可以重新导出。");
-      return;
-    }
-    if (job.status === "failed") {
-      setError(`导出失败：${job.error || "未知错误"}`);
-      return;
-    }
-    setNote(
-      verify
-        ? "导出完成，可下载成品；页码核对结果已重新读取，R19 状态同步更新。"
-        : "导出完成，可下载成品。",
-    );
-    refreshAfterFill();
-  });
-  const exporting = !!exportJobId;
-  const exportRunning = exportJob?.status === "running";
-
-  async function startExport() {
-    if (!id || exporting) return;
-    setError(null);
-    setNote(null);
-    try {
-      const job = await api.exportJob(id, toc, verify);
-      setExportJobId(job.id);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
-  async function cancelExport() {
-    if (!exportJobId) return;
-    try {
-      const result = await api.cancelJob(exportJobId);
-      setNote(
-        result.cancelled
-          ? "已取消排队，可以重新导出。"
-          : "已请求停止，当前步骤结束后中止；导出已经写完的话会照常留下成品。",
-      );
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
-  async function uploadTemplate(files: FileList | null) {
-    if (!id || !files || files.length === 0) return;
-    setError(null);
-    setNote(null);
-    setUploadingTemplate(true);
-    try {
-      await api.uploadTemplate(id, files[0]);
-      setNote("模板已保存；之后每次导出都会沿用它的样式。");
-      await reload();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setUploadingTemplate(false);
-      if (templateInput.current) templateInput.current.value = "";
-    }
-  }
-
-  async function deleteHistoryItem(file: string) {
-    if (!id || deleting) return;
-    setDeleting(true);
-    setError(null);
-    setNote(null);
-    try {
-      const res = await api.deleteExportHistory(id, file);
-      setNote(res.removed ? "已删除这份成品。" : "这份成品不在历史里，可能已经被删。");
-      await refreshAfterFill();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setDeleting(false);
-    }
-  }
-
-  async function pruneHistory() {
-    if (!id || deleting) return;
-    setDeleting(true);
-    setError(null);
-    setNote(null);
-    try {
-      const res = await api.pruneExportHistory(id, 1);
-      setNote(
-        res.removed ? `已清理 ${res.removed} 份旧成品，保留最新一份。` : "没有可清理的旧成品。",
-      );
-      await refreshAfterFill();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setDeleting(false);
-    }
-  }
-
-  async function removeTemplate() {
-    if (!id) return;
-    setError(null);
-    setUploadingTemplate(true);
-    try {
-      await api.deleteTemplate(id);
-      setNote("已移除公司模板，导出回到内置版式。");
-      await reload();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setUploadingTemplate(false);
-    }
-  }
 
   useEffect(() => {
     if (!id) return;
@@ -225,10 +108,6 @@ export default function Check() {
     api
       .techParams(id)
       .then((t) => setTech(t.items || []))
-      .catch(() => undefined);
-    api
-      .exportHistory(id)
-      .then((h) => setHistory(h.items || []))
       .catch(() => undefined);
     api
       .sections(id)
@@ -263,10 +142,9 @@ export default function Check() {
 
   async function refreshAfterFill(): Promise<number> {
     if (!id) return 0;
-    const [nextReport, nextTodos, nextHistory, preview] = await Promise.all([
+    const [nextReport, nextTodos, preview] = await Promise.all([
       api.issues(id),
       api.placeholders(id),
-      api.exportHistory(id),
       api
         .autofill(id, true, false)
         .catch((): FillResult => ({ items: [], applied: 0, sections: 0 })),
@@ -274,7 +152,6 @@ export default function Check() {
     setReport(nextReport);
     setTodos(nextTodos.items);
     setTodoTotal(nextTodos.total);
-    setHistory(nextHistory.items || []);
     setFillPreview(preview.items);
     setPreviewReady(true);
     reload();
@@ -495,7 +372,7 @@ export default function Check() {
         </div>
       </div>
 
-      <nav className="subtab-bar" aria-label="检查与导出分区">
+      <nav className="subtab-bar" aria-label="检查分区">
         {CHECK_TABS.map((t) => {
           const badge =
             t.key === "issues"
@@ -850,129 +727,6 @@ export default function Check() {
                 ))}
               </tbody>
             </table>
-          )}
-        </section>
-      )}
-
-      {tab === "export" && (
-        <section className="panel export-panel">
-          <header className="panel-head">
-            <div>
-              <h2>导出成品</h2>
-              <p className="muted small">
-                {canExport ? "可导出 docx，导出完成后在此下载。" : "存在阻断问题，先修完再导出。"}
-              </p>
-            </div>
-            <div className="export-actions">
-              <label className="check-inline">
-                <input type="checkbox" checked={toc} onChange={(e) => setToc(e.target.checked)} />
-                写入目录页码（慢）
-              </label>
-              <label className="check-inline">
-                <input type="checkbox" checked={verify} onChange={(e) => setVerify(e.target.checked)} />
-                核对页码（慢）
-              </label>
-              <button
-                className={`button ${canExport ? "primary" : "disabled"}`}
-                disabled={!canExport || exporting}
-                onClick={startExport}
-                title={canExport ? "导出在后台跑，完成后再点『下载成品』" : "有 blocker，先修完再导出"}
-              >
-                {exporting ? `导出中 ${exportJob?.progress ?? 0}%` : "导出 docx"}
-              </button>
-              {exporting ? (
-                <button className="button ghost small" onClick={cancelExport}>
-                  {exportRunning ? "停止（当前步骤结束后生效）" : "取消排队"}
-                </button>
-              ) : null}
-              {tender?.last_export && !exporting ? (
-                <a
-                  className="button ghost"
-                  href={id ? api.exportDownloadUrl(id) : undefined}
-                  title={`最近一次导出：${tender.last_export.at || ""}`}
-                >
-                  下载成品
-                </a>
-              ) : null}
-              <a
-                className="button ghost"
-                href={id ? api.checkReportUrl(id) : undefined}
-                title="导出检查结论 docx：三态统计、必须修、无法核验、待填清单"
-              >
-                导出自查表
-              </a>
-            </div>
-          </header>
-
-          <div className="export-template-row">
-            <div>
-              <strong>公司模板</strong>
-              <span className="muted small">
-                {tender?.has_template ? "当前导出沿用公司模板样式" : "未上传时使用内置版式"}
-              </span>
-            </div>
-            <div className="export-actions">
-              <input
-                ref={templateInput}
-                type="file"
-                accept=".docx"
-                hidden
-                onChange={(e) => void uploadTemplate(e.target.files)}
-              />
-              <button
-                className="ghost small"
-                disabled={uploadingTemplate}
-                onClick={() => templateInput.current?.click()}
-              >
-                {uploadingTemplate ? "处理中…" : tender?.has_template ? "更换模板" : "上传公司模板"}
-              </button>
-              {tender?.has_template ? (
-                <button
-                  className="ghost small"
-                  disabled={uploadingTemplate}
-                  onClick={() => void removeTemplate()}
-                >
-                  移除
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          {history.length > 0 ? (
-            <details className="export-history" open>
-              <summary className="muted small">导出历史（最近 {history.length} 份）</summary>
-              <ul>
-                {history.map((h) => (
-                  <li key={h.file}>
-                    <span className="mono small">{h.at || "—"}</span>
-                    {h.file && h.file === tender?.last_export?.file ? (
-                      <span className="tag-new">最新</span>
-                    ) : null}
-                    <span className="muted small">
-                      {h.verify ? "已核对页码" : "未核对页码"} ·{" "}
-                      {Math.max(1, Math.round((h.size || 0) / 1024))} KB
-                    </span>
-                    <a className="small" href={id && h.file ? api.exportDownloadUrl(id, h.file) : undefined}>
-                      下载
-                    </a>
-                    <button
-                      className="link small"
-                      disabled={deleting}
-                      onClick={() => h.file && void deleteHistoryItem(h.file)}
-                    >
-                      删除
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {history.length > 1 ? (
-                <button className="link small" disabled={deleting} onClick={() => void pruneHistory()}>
-                  清理旧版（保留最新一份）
-                </button>
-              ) : null}
-            </details>
-          ) : (
-            <p className="empty">还没有导出记录。</p>
           )}
         </section>
       )}

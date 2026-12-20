@@ -758,6 +758,42 @@ export interface DecisionSheet {
   };
   risks: DecisionRisk[];
   risk_counts: { high: number; medium: number; low: number };
+  ai: {
+    sections_total: number;
+    model_sections: number;
+    template_sections: number;
+    quoted_sections: number;
+    placeholder_sections: number;
+    cited_sections: number;
+    citations: number;
+    review: {
+      present: boolean;
+      stale: boolean;
+      stale_reason: string | null;
+      at: string | null;
+      model: string | null;
+      total: number;
+      high: number;
+      medium: number;
+      low: number;
+    };
+  };
+  clarifications: {
+    attachments: number;
+    conflicts: number;
+    consistent: number;
+    unverifiable: number;
+    items: Array<{
+      label: string;
+      main_value: string;
+      doc_value: string;
+      document_name: string;
+      page: number | null;
+      main_page: number | null;
+      message: string;
+    }>;
+    error?: string | null;
+  };
 }
 
 export interface PageContent {

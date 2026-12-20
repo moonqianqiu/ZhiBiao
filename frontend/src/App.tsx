@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BrowserRouter, Link, Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useParams } from "react-router-dom";
 import type { AuthStatus } from "./api";
 import { api } from "./api";
 import {
@@ -17,7 +17,7 @@ import Bidder from "./pages/Bidder";
 import BidCheck from "./pages/BidCheck";
 import Check from "./pages/Check";
 import Decision from "./pages/Decision";
-import Documents from "./pages/Documents";
+import ExportPage from "./pages/Export";
 import Facts from "./pages/Facts";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
@@ -27,6 +27,11 @@ import Recycle from "./pages/Recycle";
 import Users from "./pages/Users";
 
 const navClass = ({ isActive }: { isActive: boolean }) => (isActive ? "nav-item active" : "nav-item");
+
+function TenderRedirect({ to }: { to: string }) {
+  const { id } = useParams();
+  return <Navigate to={`/tenders/${id}/${to}`} replace />;
+}
 
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
@@ -223,12 +228,14 @@ export default function App() {
               path="/users"
               element={user.role === "admin" ? <Users currentUser={user} /> : <Navigate to="/" replace />}
             />
-            <Route path="/tenders/:id" element={<Navigate to="facts" replace />} />
+            <Route path="/tenders/:id" element={<TenderRedirect to="overview" />} />
+            <Route path="/tenders/:id/overview" element={<Decision />} />
+            <Route path="/tenders/:id/decision" element={<TenderRedirect to="overview" />} />
             <Route path="/tenders/:id/facts" element={<Facts />} />
             <Route path="/tenders/:id/outline" element={<Outline />} />
             <Route path="/tenders/:id/check" element={<Check />} />
-            <Route path="/tenders/:id/documents" element={<Documents />} />
-            <Route path="/tenders/:id/decision" element={<Decision />} />
+            <Route path="/tenders/:id/export" element={<ExportPage />} />
+            <Route path="/tenders/:id/documents" element={<TenderRedirect to="facts?tab=documents" />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

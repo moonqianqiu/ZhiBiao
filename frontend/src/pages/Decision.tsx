@@ -8,6 +8,7 @@ import { useTender } from "../useTender";
 const RISK_TEXT: Record<string, string> = { high: "高风险", medium: "提醒", low: "关注" };
 const SOURCE_TEXT: Record<string, string> = {
   check: "24 条规则",
+  clarify: "澄清与更正",
   selfcheck: "读标自检",
   anonymity: "暗标自检",
   matrix: "评分矩阵",
@@ -46,11 +47,11 @@ export default function Decision() {
 
   return (
     <div className="page decision-page">
-      <TenderHeader tender={tender} active="decision" />
+      <TenderHeader tender={tender} active="overview" />
 
       <div className="decision-actions no-print">
         <div>
-          <strong>一页纸决策单</strong>
+          <strong>项目总览</strong>
           <span className="muted small">
             {sheet ? `实时汇总于 ${sheet.generated_at}` : "实时汇总"}
           </span>
@@ -67,12 +68,12 @@ export default function Decision() {
 
       {error && <div className="alert bad">{error}</div>}
       {loading && !sheet ? (
-        <p className="empty">正在汇总决策单，请稍候…</p>
+        <p className="empty">正在汇总项目总览，请稍候…</p>
       ) : sheet ? (
         <>
           <section className="decision-hero panel">
             <div className="dh-main">
-              <p className="eyebrow">BID DECISION BRIEF</p>
+              <p className="eyebrow">PROJECT OVERVIEW</p>
               <h1>{projectName}</h1>
               <div className="dh-meta">
                 {projectCode && <span>项目编号：{projectCode}</span>}
@@ -146,6 +147,123 @@ export default function Decision() {
               <em>提醒 {sheet.anonymity.stats.medium ?? 0} · 重复 {sheet.anonymity.duplicate_groups}</em>
             </div>
           </section>
+
+          <div className="decision-grid overview-meta">
+            <section className="panel decision-section overview-ai">
+              <header className="decision-head">
+                <div>
+                  <h2>AI 参与</h2>
+                  <span className="muted small">哪些环节用了模型，哪些是规则/模板</span>
+                </div>
+                <Link className="small no-print" to={`/tenders/${sheet.tender.id}/check?tab=review`}>
+                  查看 AI 审查 →
+                </Link>
+              </header>
+              <div className="ai-summary-grid">
+                <div>
+                  <small>读标台账</small>
+                  <strong>{sheet.facts.length} 条</strong>
+                  <em>抽取字段保留页码与原文</em>
+                </div>
+                <div>
+                  <small>模型写作</small>
+                  <strong>{sheet.ai.model_sections} 章</strong>
+                  <em>
+                    共 {sheet.ai.sections_total} 章
+                    {sheet.ai.citations > 0
+                      ? ` · 引用素材 ${sheet.ai.citations} 处（${sheet.ai.cited_sections} 章）`
+                      : " · 暂无素材引用"}
+                  </em>
+                </div>
+                <div>
+                  <small>独立审查</small>
+                  <strong>
+                    {!sheet.ai.review.present
+                      ? "未运行"
+                      : sheet.ai.review.stale
+                        ? "已过期"
+                        : `${sheet.ai.review.total} 条`}
+                  </strong>
+                  <em>
+                    {!sheet.ai.review.present
+                      ? "到检查页的 AI 审查手动触发"
+                      : sheet.ai.review.stale
+                        ? "正文已修改，建议重新审查"
+                        : `高 ${sheet.ai.review.high} · 中 ${sheet.ai.review.medium} · 低 ${sheet.ai.review.low}`}
+                  </em>
+                </div>
+                <div>
+                  <small>规则 / 模板章节</small>
+                  <strong>
+                    {sheet.ai.template_sections + sheet.ai.quoted_sections + sheet.ai.placeholder_sections} 章
+                  </strong>
+                  <em>
+                    照录 {sheet.ai.quoted_sections} · 模板 {sheet.ai.template_sections} · 占位 {sheet.ai.placeholder_sections}，不调用模型
+                  </em>
+                </div>
+              </div>
+              <p className="muted small decision-footnote">
+                24 条规则、待填项扫描与回填、盖章匹配和 docx 导出均由规则与代码完成。
+              </p>
+            </section>
+
+            <section className="panel decision-section overview-clarify">
+              <header className="decision-head">
+                <div>
+                  <h2>澄清与更正</h2>
+                  <span className="muted small">澄清 / 更正 / 答疑附件与主文件逐字段对账</span>
+                </div>
+                <Link className="small no-print" to={`/tenders/${sheet.tender.id}/facts?tab=documents`}>
+                  管理附件与对账 →
+                </Link>
+              </header>
+              {sheet.clarifications.error ? (
+                <p className="empty">对账暂不可用：{sheet.clarifications.error}</p>
+              ) : (
+                <>
+                  <div className="clarify-summary">
+                    <div>
+                      <small>已登记附件</small>
+                      <strong>{sheet.clarifications.attachments}</strong>
+                    </div>
+                    <div className={sheet.clarifications.conflicts > 0 ? "bad" : ""}>
+                      <small>冲突</small>
+                      <strong>{sheet.clarifications.conflicts}</strong>
+                    </div>
+                    <div>
+                      <small>一致</small>
+                      <strong>{sheet.clarifications.consistent}</strong>
+                    </div>
+                    <div>
+                      <small>无法核验</small>
+                      <strong>{sheet.clarifications.unverifiable}</strong>
+                    </div>
+                  </div>
+                  {sheet.clarifications.items.length > 0 ? (
+                    <ul className="mini-list">
+                      {sheet.clarifications.items.slice(0, 3).map((it, idx) => (
+                        <li key={`${it.label}-${idx}`}>
+                          <span className="badge bad">冲突</span>
+                          <span className="mini-main">
+                            <strong>{it.label}</strong>
+                            <small className="muted">
+                              主文件：{it.main_value || "未抽取"} · {it.document_name || "附件"}：{it.doc_value || "—"}
+                            </small>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="empty">
+                      {sheet.clarifications.attachments > 0
+                        ? "已上传附件，未发现字段冲突。"
+                        : "还没有澄清 / 更正 / 答疑附件。"}
+                    </p>
+                  )}
+                </>
+              )}
+            </section>
+          </div>
 
           <section className="panel decision-section">
             <header className="decision-head">

@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from app.rules.registry import get as get_rule
-from app.services import anonymity, matrix, selfcheck
+from app.services import anonymity, clarify, matrix, selfcheck
 
 TZ = ZoneInfo("Asia/Shanghai")
 
@@ -36,7 +36,7 @@ FACT_LABELS: tuple[tuple[str, str], ...] = (
 _DATE_RE = re.compile(r"(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})\s*日?")
 _TIME_RE = re.compile(r"(上午|下午|中午|晚上)?\s*(\d{1,2})\s*(?:[:：时点])\s*(\d{1,2})?")
 _LEVEL_ORDER = {"high": 0, "medium": 1, "low": 2}
-_SOURCE_ORDER = {"check": 0, "selfcheck": 1, "anonymity": 2, "matrix": 3}
+_SOURCE_ORDER = {"check": 0, "clarify": 1, "selfcheck": 2, "anonymity": 3, "matrix": 4}
 
 
 def _rule_title(rule_id: str) -> str:
@@ -154,7 +154,7 @@ def _risk(
 
 
 def build(session, tender_id: UUID) -> dict[str, Any]:
-    from app.core.models import Issue, RejectItem, Tender, TenderFact
+    from app.core.models import Issue, RejectItem, Section, Tender, TenderDocument, TenderFact
 
     tender = session.get(Tender, tender_id)
     if tender is None or tender.deleted_at is not None:
@@ -169,6 +169,17 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
     rejects = session.scalars(
         select(RejectItem).where(RejectItem.tender_id == tender_id).order_by(RejectItem.id)
     ).all()
+    sections = session.scalars(
+        select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)
+    ).all()
+    attachment_count = len(
+        session.scalars(
+            select(TenderDocument.id).where(
+                TenderDocument.tender_id == tender_id,
+                TenderDocument.doc_type != "main",
+            )
+        ).all()
+    )
 
     project_facts = []
     for key, label in FACT_LABELS:
@@ -250,6 +261,25 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
                 detail,
                 page=finding.items[0].page if finding.items else None,
                 hint=finding.note,
+            )
+        )
+
+    try:
+        consistency = clarify.build_consistency(session, tender_id)
+    except Exception as exc:  # noqa: BLE001 - 汇总页不因附件对账失败整体报错
+        consistency = {"summary": {}, "items": [], "error": f"{type(exc).__name__}: {exc}"}
+    conflict_items = [i for i in consistency.get("items", []) if i.get("state") == "conflict"]
+    for item in conflict_items:
+        source_name = item.get("document_name") or "澄清/答疑"
+        risks.append(
+            _risk(
+                "medium",
+                "clarify",
+                "澄清冲突",
+                f"澄清与主文件冲突：{item.get('label') or item.get('fact_key')}",
+                f"主文件：{item.get('main_value') or '未抽取'}；{source_name}：{item.get('doc_value') or '—'}",
+                page=item.get("page") or item.get("main_page"),
+                hint=item.get("message") or "",
             )
         )
 
@@ -347,6 +377,27 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         if i.get("status") in {"must_fix", "unverifiable", "partial"}
     ]
 
+    strategy_counts = {"llm": 0, "template": 0, "quoted": 0, "placeholder": 0, "other": 0}
+    for sec in sections:
+        key = sec.strategy if sec.strategy in strategy_counts else "other"
+        strategy_counts[key] += 1
+    meta = tender.meta or {}
+    review = meta.get("ai_review") if isinstance(meta.get("ai_review"), dict) else None
+    review_stats = review.get("stats") if review and isinstance(review.get("stats"), dict) else {}
+    review_findings = review.get("findings") if review and isinstance(review.get("findings"), list) else []
+    review_summary = {
+        "present": review is not None,
+        "stale": bool(review.get("stale")) if review else False,
+        "stale_reason": review.get("stale_reason") if review else None,
+        "at": review.get("at") if review else None,
+        "model": review.get("model") if review else None,
+        "total": int(review_stats.get("total", len(review_findings))) if review else 0,
+        "high": int(review_stats.get("high", 0)) if review else 0,
+        "medium": int(review_stats.get("medium", 0)) if review else 0,
+        "low": int(review_stats.get("low", 0)) if review else 0,
+    }
+    clarify_summary = consistency.get("summary") or {}
+
     return {
         "tender": {
             "id": str(tender_id),
@@ -398,4 +449,33 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         },
         "risks": risks,
         "risk_counts": risk_counts,
+        "ai": {
+            "sections_total": len(sections),
+            "model_sections": strategy_counts["llm"],
+            "template_sections": strategy_counts["template"],
+            "quoted_sections": strategy_counts["quoted"],
+            "placeholder_sections": strategy_counts["placeholder"],
+            "cited_sections": sum(1 for sec in sections if sec.citations),
+            "citations": sum(len(sec.citations or []) for sec in sections),
+            "review": review_summary,
+        },
+        "clarifications": {
+            "attachments": attachment_count,
+            "conflicts": int(clarify_summary.get("conflict", 0)),
+            "consistent": int(clarify_summary.get("consistent", 0)),
+            "unverifiable": int(clarify_summary.get("unverifiable", 0)),
+            "items": [
+                {
+                    "label": i.get("label") or i.get("fact_key") or "",
+                    "main_value": i.get("main_value") or "",
+                    "doc_value": i.get("doc_value") or "",
+                    "document_name": i.get("document_name") or "",
+                    "page": i.get("page"),
+                    "main_page": i.get("main_page"),
+                    "message": i.get("message") or "",
+                }
+                for i in conflict_items[:8]
+            ],
+            "error": consistency.get("error"),
+        },
     }
