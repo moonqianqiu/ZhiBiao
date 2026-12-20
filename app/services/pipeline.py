@@ -277,8 +277,18 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
 
     # ④ generate -----------------------------------------------------------
     llm.stage = "generate"
-    report(57, "逐章写作：照录 / 模板 / 占位 / 模型四条分支")
     sections = [OutlineSection.model_validate(s) for s in outline_json["sections"]]
+    llm_section_count = sum(1 for s in sections if s.strategy == "llm")
+    gen_workers = max(
+        1,
+        min(int(cfg.generation_concurrency or 1), max(llm_section_count, 1)),
+    )
+    report(
+        57,
+        f"逐章写作（{gen_workers} 路并行）：照录 / 模板 / 占位 / 模型四条分支"
+        if gen_workers > 1
+        else "逐章写作：照录 / 模板 / 占位 / 模型四条分支",
+    )
     factor_of = _factor_of(extract_json)
     factors_by_section = {
         s.seq: [factor_of[i] for i in s.score_item_ids if i in factor_of] for s in sections
@@ -430,6 +440,7 @@ def _refresh_checks(
     materials = _materials(session)
     tech_params = _tech_params(tender)
     export_check = (tender.meta or {}).get("export_check") if tender is not None else None
+    ai_review = (tender.meta or {}).get("ai_review") if tender is not None else None
     if content_changed and isinstance(export_check, dict) and export_check.get("at"):
         # 正文改过，上一次导出的页码证据就不代表现在这份稿子了；
         # 不删记录，标成 stale，R19 据此回到“需重新核对”。
@@ -437,6 +448,18 @@ def _refresh_checks(
             "stale": True,
             "previous_at": export_check.get("at"),
             "stale_reason": "正文在导出后发生了变更",
+        }
+    if (
+        content_changed
+        and isinstance(ai_review, dict)
+        and ai_review.get("at")
+        and not ai_review.get("stale")
+    ):
+        # 独立审查结果保留展示，但标注已过期，提醒重新审查
+        ai_review = {
+            **ai_review,
+            "stale": True,
+            "stale_reason": "正文在审查后发生了变更",
         }
     report = run_checks(
         build_context(
@@ -467,6 +490,8 @@ def _refresh_checks(
         }
         if content_changed and isinstance(export_check, dict) and export_check.get("stale"):
             meta["export_check"] = export_check
+        if content_changed and isinstance(ai_review, dict) and ai_review.get("stale"):
+            meta["ai_review"] = ai_review
         tender.meta = meta
     return report
 

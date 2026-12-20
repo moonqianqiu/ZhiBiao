@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, time, timedelta
+import threading
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,7 @@ class UsageRecorder:
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.ms = 0
+        self._lock = threading.Lock()
 
     def __call__(
         self,
@@ -34,10 +36,11 @@ class UsageRecorder:
         ms: int,
         error: str | None,
     ) -> None:
-        self.calls += 1
-        self.prompt_tokens += prompt_tokens
-        self.completion_tokens += completion_tokens
-        self.ms += ms
+        with self._lock:
+            self.calls += 1
+            self.prompt_tokens += prompt_tokens
+            self.completion_tokens += completion_tokens
+            self.ms += ms
         with SessionLocal() as session, session.begin():
             session.add(
                 Run(

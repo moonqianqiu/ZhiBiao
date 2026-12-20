@@ -5218,3 +5218,98 @@ button.ghost.small.danger:hover:not(:disabled) {
     padding: 14px 14px 18px;
   }
 }
+
+/* 独立审查子页签 */
+.review-head { margin-bottom: 4px; }
+.review-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #f1f4f9;
+  color: #445066;
+  font-size: 12px;
+  font-weight: 600;
+}
+.review-progress { margin-top: 12px; }
+.review-stale {
+  margin-top: 12px;
+  background: #fff8e8;
+  border-color: #f2dfb4;
+  color: #8a5a12;
+}
+.review-empty {
+  padding: 30px 16px;
+  text-align: center;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: #fafbfd;
+  margin-top: 12px;
+}
+.review-empty strong { display: block; font-size: 14px; margin-bottom: 6px; }
+.review-empty p { margin: 0; }
+.review-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.review-toolbar .segmented.small button { height: 28px; padding: 0 10px; font-size: 12px; }
+.review-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.review-item {
+  border: 1px solid var(--line);
+  border-left: 3px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #fff;
+}
+.review-item.high { border-left-color: var(--bad); }
+.review-item.medium { border-left-color: var(--warn); }
+.review-item.low { border-left-color: var(--accent); }
+.review-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.review-cat { background: #f1f4f9; color: #4b5563; font-size: 11px; }
+.review-go {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.review-go:hover { text-decoration: underline; }
+.review-quote {
+  margin: 9px 0 0;
+  padding: 7px 10px;
+  border-left: 2px solid #d7dce7;
+  background: #f8f9fc;
+  border-radius: 0 8px 8px 0;
+  color: #4b5563;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.review-issue { margin: 9px 0 0; font-size: 13px; line-height: 1.7; }
+.review-suggestion { margin: 7px 0 0; font-size: 12.5px; color: #4b5563; line-height: 1.7; }
+.review-suggestion span {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #e9f6f0;
+  color: var(--ok);
+  font-size: 11px;
+  font-weight: 600;
+}

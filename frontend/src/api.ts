@@ -337,6 +337,32 @@ export interface IssueReport {
   items: Issue[];
 }
 
+export interface ReviewFinding {
+  severity: "high" | "medium" | "low" | string;
+  category: string;
+  section_seq: number;
+  quote: string;
+  issue: string;
+  suggestion: string;
+}
+
+export interface ReviewReport {
+  at: string | null;
+  model: string | null;
+  stale: boolean;
+  stale_reason: string | null;
+  stats: {
+    total: number;
+    high: number;
+    medium: number;
+    low: number;
+    sections: number;
+    batches: number;
+    chars: number;
+  } | null;
+  findings: ReviewFinding[];
+}
+
 export interface RunSummary {
   calls: number;
   prompt_tokens: number;
@@ -894,6 +920,9 @@ export const api = {
   exportDownloadUrl: (id: string, file?: string) =>
     `${BASE}/tenders/${id}/export/download${file ? `?file=${encodeURIComponent(file)}` : ""}`,
   checkReportUrl: (id: string) => `${BASE}/tenders/${id}/check/report`,
+  review: (id: string) => fetch(`${BASE}/tenders/${id}/review`).then((r) => json<ReviewReport>(r)),
+  startReview: (id: string) =>
+    fetch(`${BASE}/tenders/${id}/review`, { method: "POST" }).then((r) => json<Job>(r)),
   exportHistory: (id: string) =>
     fetch(`${BASE}/tenders/${id}/export/history`).then((r) => json<{ items: ExportRecord[] }>(r)),
   deleteExportHistory: (id: string, file: string) =>

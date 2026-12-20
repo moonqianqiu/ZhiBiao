@@ -16,6 +16,7 @@ from uuid import UUID
 from app.config import get_settings
 from app.core.db import SessionLocal
 from app.core.models import Job, Tender, User
+from app.review import reviewer as review_service
 from app.services import audit, jobs, pipeline
 from app.services.auth import actor_from_user, reset_actor, set_actor
 
@@ -105,6 +106,10 @@ class Worker:
                     raise RuntimeError("extract 任务缺少 module")
                 pipeline.rerun_extract(tender_id, module, cfg, report)
                 report(95, "重算检查")
+            elif kind == "review":
+                report(4, "准备独立审查")
+                review_service.run_review(tender_id, cfg, report)
+                report(96, "保存审查结果")
             elif kind == "rewrite":
                 report(5, "准备改写段落")
                 result = pipeline.rewrite_block(tender_id, payload, cfg, report)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from typing import Any, Callable
 
@@ -45,12 +46,20 @@ class LLMClient:
         self.cfg = cfg
         self.on_usage = on_usage
         self.stage = "unknown"
-        self._client = OpenAI(
-            base_url=cfg.llm_base_url or None,
-            api_key=cfg.llm_api_key or "not-set",
-            timeout=cfg.llm_timeout_seconds,
-            max_retries=0,  # 重试逻辑自己控制，便于降级
-        )
+        # 章节写作可能多线程并行；每个线程持有独立的 HTTP 客户端，避免共享连接状态
+        self._local = threading.local()
+
+    def _get_client(self) -> OpenAI:
+        client = getattr(self._local, "client", None)
+        if client is None:
+            client = OpenAI(
+                base_url=self.cfg.llm_base_url or None,
+                api_key=self.cfg.llm_api_key or "not-set",
+                timeout=self.cfg.llm_timeout_seconds,
+                max_retries=0,  # 重试逻辑自己控制，便于降级
+            )
+            self._local.client = client
+        return client
 
     @property
     def available(self) -> bool:
@@ -90,7 +99,7 @@ class LLMClient:
             kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
         started = time.monotonic()
         try:
-            resp = self._client.chat.completions.create(**kwargs)
+            resp = self._get_client().chat.completions.create(**kwargs)
         except Exception as exc:
             self._record(None, started, exc)
             raise

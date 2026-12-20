@@ -18,6 +18,7 @@ import Donut from "../components/Donut";
 import FillPreviewModal from "../components/FillPreviewModal";
 import { IconAlert, IconCheck, IconHelp, IconShield } from "../components/Icons";
 import PlaceholderWorkbench from "../components/PlaceholderWorkbench";
+import ReviewPanel from "../components/ReviewPanel";
 import SourcePageLink from "../components/SourcePageLink";
 import TenderHeader from "../components/TenderHeader";
 import { STATE_TEXT } from "../format";
@@ -25,10 +26,11 @@ import { useJob } from "../useJob";
 import { useTender } from "../useTender";
 
 type Filter = "all" | "must_fix" | "unverifiable" | "pass";
-type CheckTab = "issues" | "todo" | "quote" | "tech" | "export";
+type CheckTab = "issues" | "review" | "todo" | "quote" | "tech" | "export";
 
 const CHECK_TABS: Array<{ key: CheckTab; label: string }> = [
   { key: "issues", label: "问题清单" },
+  { key: "review", label: "AI 审查" },
   { key: "todo", label: "待填项" },
   { key: "quote", label: "报价核对" },
   { key: "tech", label: "技术参数" },
@@ -36,7 +38,7 @@ const CHECK_TABS: Array<{ key: CheckTab; label: string }> = [
 ];
 
 function isCheckTab(value: string | null): value is CheckTab {
-  return value === "issues" || value === "todo" || value === "quote" || value === "tech" || value === "export";
+  return CHECK_TABS.some((t) => t.key === value);
 }
 
 const RULE_FAMILIES: Array<{ name: string; from: number; to: number }> = [
@@ -652,6 +654,8 @@ export default function Check() {
       </section>
         </>
       )}
+
+      {tab === "review" && id && <ReviewPanel tenderId={id} sections={sections} />}
 
       {tab === "todo" && (
         <section className="panel">

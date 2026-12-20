@@ -193,10 +193,18 @@ await visit(`/tenders/${demo.id}/outline`, "大纲页", async () => {
 
 await visit(`/tenders/${demo.id}/check`, "检查页", async () => {
   ok("统计卡四格", (await page.locator(".stat-row .stat").count()) === 4);
-  ok("检查子页签五个", (await page.locator(".subtab-bar .subtab").count()) === 5);
+  ok("检查子页签六个", (await page.locator(".subtab-bar .subtab").count()) === 6);
   await page.waitForSelector(".anonymity-panel .anon-stats", { timeout: 15000 });
   ok("暗标自检面板四格", (await page.locator(".anonymity-panel .anon-stat").count()) === 4);
   ok("暗标自检九项", (await page.locator(".anonymity-panel .anon-item").count()) === 9);
+
+  await page.locator(".subtab-bar .subtab", { hasText: "AI 审查" }).click();
+  await page.locator(".review-panel").waitFor({ timeout: 10000 });
+  ok("AI 审查面板在", (await page.locator(".review-panel").count()) === 1);
+  ok(
+    "AI 审查提供手动触发按钮",
+    (await page.locator(".review-panel .review-head button").count()) === 1,
+  );
 
   // R21/R24 这类聚合规则：位置清单能展开，点「去这一章」落到大纲对应章
   const locs = page.locator(".issue-locs summary").first();

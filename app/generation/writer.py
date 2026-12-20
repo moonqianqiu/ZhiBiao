@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import logging
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from app.config import Settings, get_settings
@@ -22,6 +24,8 @@ from app.generation.postprocess import postprocess
 from app.llm.client import LLMClient, LLMUnavailable
 from app.outline.dto import OutlineSection
 from app.rules.context import FactView
+
+log = logging.getLogger("zhibiao.generation")
 
 PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "section.md"
 _LABELS = {
@@ -185,6 +189,7 @@ def write_all(
     material_blocks: dict[int, str] | None = None,
     citations_by_section: dict[int, list[dict]] | None = None,
     progress=None,
+    max_workers: int | None = None,
 ) -> GenerateResult:
     cfg = cfg or get_settings()
     factors_by_section = factors_by_section or {}
@@ -192,24 +197,58 @@ def write_all(
     citations_by_section = citations_by_section or {}
     picked = [s for s in sections if only is None or s.seq in only][: limit or None]
 
+    def run_one(sec: OutlineSection) -> SectionDraft:
+        started = time.perf_counter()
+        try:
+            source_blocks = None
+            if sec.strategy == "quoted" and pages and sec.source_page:
+                source_blocks = quoted_blocks(sec.title, sec.source_page, pages, tables or {}) or None
+            return write_section(
+                sec,
+                facts,
+                llm=llm,
+                cfg=cfg,
+                source_blocks=source_blocks,
+                factors=factors_by_section.get(sec.seq, []),
+                material_block=material_blocks.get(sec.seq, ""),
+                citations=citations_by_section.get(sec.seq, []),
+            )
+        except Exception as exc:  # noqa: BLE001 - 单章异常降级，不拖垮整本
+            log.exception("第 %s 章生成异常，降级为结构草稿", sec.seq)
+            blocks = build_placeholder_blocks(sec.title)
+            body = blocks_to_text(blocks)
+            draft = base_draft(sec.id, sec.seq, sec.title, sec.strategy, body)
+            draft.word_count = len(body)
+            draft.status = "degraded"
+            draft.warnings = [f"章节生成异常，已降级为结构草稿：{type(exc).__name__}: {str(exc)[:200]}"]
+            draft.blocks = blocks
+            draft.citations = []
+            draft.elapsed_ms = int((time.perf_counter() - started) * 1000)
+            return draft
+
+    workers = cfg.generation_concurrency if max_workers is None else max_workers
+    llm_sections = sum(1 for s in picked if s.strategy == "llm")
+    workers = max(1, min(int(workers or 1), max(llm_sections, 1)))
+
     drafts: list[SectionDraft] = []
-    for sec in picked:
-        source_blocks = None
-        if sec.strategy == "quoted" and pages and sec.source_page:
-            source_blocks = quoted_blocks(sec.title, sec.source_page, pages, tables or {}) or None
-        draft = write_section(
-            sec,
-            facts,
-            llm=llm,
-            cfg=cfg,
-            source_blocks=source_blocks,
-            factors=factors_by_section.get(sec.seq, []),
-            material_block=material_blocks.get(sec.seq, ""),
-            citations=citations_by_section.get(sec.seq, []),
-        )
-        drafts.append(draft)
-        if progress:
-            progress(draft)
+    if workers > 1 and len(picked) > 1:
+        # 仅模型章节有并行价值；局部章节很快，放同一线程池不影响结果顺序
+        results: list[SectionDraft | None] = [None] * len(picked)
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="zhibiao-gen") as pool:
+            future_map = {pool.submit(run_one, sec): idx for idx, sec in enumerate(picked)}
+            for future in as_completed(future_map):
+                idx = future_map[future]
+                draft = future.result()
+                results[idx] = draft
+                if progress:
+                    progress(draft)
+        drafts = [d for d in results if d is not None]
+    else:
+        for sec in picked:
+            draft = run_one(sec)
+            drafts.append(draft)
+            if progress:
+                progress(draft)
 
     stats: dict[str, float | int] = {
         "sections": len(drafts),

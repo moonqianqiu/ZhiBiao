@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **章节写作并行子任务**：模型章节（`llm` 策略）默认 3 路并发写作，共享同一份只读台账；`GENERATION_CONCURRENCY=1` 可退回串行。`LLMClient` 按线程隔离客户端，`UsageRecorder` 加锁累计计数；结果按 `seq` 顺序落库、进度回调线程安全；单章异常降级为该章结构草稿并写 warning，不中断整本；流水线报告标注「逐章写作（N 路并行）」。
+- **独立审查子 Agent**：新增 `app/review/`（独立 prompt 与 `reviewer.run_review`），用与写作分开的上下文和独立模型调用复核成稿，只输出严格 JSON 建议（严重度 `high/medium/low`、类别、`section_seq`、引用、问题与建议），不改正文、不占 24 条规则编号、不参与导出闸门。按字符预算（`REVIEW_BATCH_CHARS`，默认 9000）分批，单批/总计条数上限可配（`REVIEW_MAX_FINDINGS_PER_BATCH=6`、`REVIEW_MAX_FINDINGS_TOTAL=18`），可用 `REVIEW_MODEL` 覆盖审查模型；结果写入 `tender.meta.ai_review` 与 `data/artifacts/<id>/review.json`。
+- **独立审查接口与后台任务**：`POST /api/tenders/{id}/review` 入队 `review` 任务（有活跃任务时返回 409，写审计 `review.request`），`GET /api/tenders/{id}/review` 返回最近一次结果；worker 新增 `review` 分支。
+- **检查页「AI 审查」子页签**：检查页子页签扩为六个，支持手动开始/重新审查、任务进度条、按严重度筛选展示、引用与建议、「去这一章」跳转大纲对应章节；正文修改后自动提示结果已过期。
+- 新增单测 7 条（并行确实发生、输出顺序保持、workers=1 串行、单章异常隔离、审查分批截断、findings 清洗/定位/去重、坏结构容错、独立上下文与落库，全本地伪造 LLM 不联网）；`tests/unit` 321 passed，`deploy/local/check.ps1` 全量自检通过；页面冒烟扩为只读 63 项、`--bidcheck` 合计 83 项。
+
+### 变更
+
+- `_refresh_checks` 在正文发生变更时把 `tender.meta.ai_review` 标记为 `stale` 并写明原因。
+
+### 数据库迁移
+
+- 无新迁移（审查结果复用 `tenders.meta`，完整明细另存 `data/artifacts/<id>/review.json`）。
+
 ## [0.5.1] - 2026-12-19
 
 ### 新增

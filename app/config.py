@@ -79,7 +79,8 @@ class Settings(BaseSettings):
     extract_window_chars: int = 3000  # 单次调用最多送多少字
 
     # 生成与检查阈值
-    generation_concurrency: int = 2
+    # 章节写作：仅 llm 分支按该并发数并行调用模型；1 表示退回逐章串行
+    generation_concurrency: int = 3
     price_tolerance: float = 1.02
     min_body_ratio: float = 0.4
     min_body_chars: int = 80
@@ -129,6 +130,11 @@ class Settings(BaseSettings):
     gen_max_tokens: int = 3000
     gen_max_chars_ratio: float = 1.8  # 超过目标字数这个倍数就截断
     gen_banned_words: tuple[str, ...] = ("废标", "无效投标", "取消投标资格", "放弃投标")
+    # 独立审查：与写作分开上下文的补充审查（不占 24 条规则编号）
+    review_model: str = ""  # 留空则沿用 LLM_MODEL；填了则用独立模型
+    review_batch_chars: int = 9000
+    review_max_findings_per_batch: int = 6
+    review_max_findings_total: int = 18
 
     libreoffice_bin: str = "soffice"
     # docx → PDF 渲染后端：auto（Windows 优先 Word COM，其次 LibreOffice）/ word / libreoffice

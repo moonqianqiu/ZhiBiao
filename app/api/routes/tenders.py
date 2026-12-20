@@ -1067,6 +1067,47 @@ def discard_rewrite_suggestion(
     return {"discarded": True}
 
 
+@router.post("/{tender_id}/review", response_model=JobOut, status_code=202)
+def start_review(tender_id: UUID, session: Session = Depends(get_session)) -> JobOut:
+    """启动独立审查子 Agent：单独上下文复核成稿，只给建议不改正文。"""
+    tender = _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再审查")
+    job = jobs.enqueue(session, tender_id, "review", {})
+    audit.record(
+        session,
+        "review.request",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"job_id": job.id, "filename": tender.filename},
+    )
+    session.commit()
+    return JobOut.model_validate(job)
+
+
+@router.get("/{tender_id}/review")
+def get_review(tender_id: UUID, session: Session = Depends(get_session)) -> dict:
+    """读取最近一次独立审查结果；没有审查过返回空结构。"""
+    tender = _get_tender(session, tender_id)
+    data = (tender.meta or {}).get("ai_review")
+    if not isinstance(data, dict):
+        return {
+            "at": None,
+            "model": None,
+            "stale": False,
+            "stale_reason": None,
+            "stats": None,
+            "findings": [],
+        }
+    return data
+
+
 @router.post("/{tender_id}/export/jobs", response_model=JobOut, status_code=202)
 def export_job(
     tender_id: UUID,
