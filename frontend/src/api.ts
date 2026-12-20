@@ -760,6 +760,7 @@ export interface DecisionSheet {
   risk_counts: { high: number; medium: number; low: number };
   ai: {
     sections_total: number;
+    heading_sections: number;
     model_sections: number;
     template_sections: number;
     quoted_sections: number;

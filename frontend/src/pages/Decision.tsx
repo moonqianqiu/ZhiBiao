@@ -169,7 +169,8 @@ export default function Decision() {
                   <small>模型写作</small>
                   <strong>{sheet.ai.model_sections} 章</strong>
                   <em>
-                    共 {sheet.ai.sections_total} 章
+                    共 {sheet.ai.sections_total} 章正文
+                    {sheet.ai.heading_sections > 0 ? ` · ${sheet.ai.heading_sections} 个分组标题` : ""}
                     {sheet.ai.citations > 0
                       ? ` · 引用素材 ${sheet.ai.citations} 处（${sheet.ai.cited_sections} 章）`
                       : " · 暂无素材引用"}

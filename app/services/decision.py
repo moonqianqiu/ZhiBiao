@@ -377,7 +377,7 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         if i.get("status") in {"must_fix", "unverifiable", "partial"}
     ]
 
-    strategy_counts = {"llm": 0, "template": 0, "quoted": 0, "placeholder": 0, "other": 0}
+    strategy_counts = {"llm": 0, "template": 0, "quoted": 0, "placeholder": 0, "heading": 0, "other": 0}
     for sec in sections:
         key = sec.strategy if sec.strategy in strategy_counts else "other"
         strategy_counts[key] += 1
@@ -450,7 +450,8 @@ def build(session, tender_id: UUID) -> dict[str, Any]:
         "risks": risks,
         "risk_counts": risk_counts,
         "ai": {
-            "sections_total": len(sections),
+            "sections_total": len(sections) - strategy_counts["heading"],
+            "heading_sections": strategy_counts["heading"],
             "model_sections": strategy_counts["llm"],
             "template_sections": strategy_counts["template"],
             "quoted_sections": strategy_counts["quoted"],
