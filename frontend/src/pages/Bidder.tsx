@@ -58,7 +58,7 @@ interface FieldGroup {
 const FIELD_GROUPS: FieldGroup[] = [
   {
     title: "企业概况",
-    desc: "营业执照与工商登记信息，用于投标函、资格声明等基础字段回填。",
+    desc: "营业执照与工商登记信息",
     fields: [
       { key: "company_name", label: "单位名称", hint: "与营业执照完全一致", span: 2 },
       { key: "credit_code", label: "统一社会信用代码", hint: "18 位信用代码" },
@@ -74,7 +74,7 @@ const FIELD_GROUPS: FieldGroup[] = [
   },
   {
     title: "资质与体系认证",
-    desc: "投标常用的企业资质与体系证书信息，用于资格证明与投标函填写。",
+    desc: "企业资质与体系认证",
     fields: [
       { key: "qualification", label: "资质类别及等级", hint: "如：环保工程专业承包三级", span: 2 },
       { key: "qualification_no", label: "资质证书编号", hint: "资质证书上的编号" },
@@ -86,7 +86,7 @@ const FIELD_GROUPS: FieldGroup[] = [
   },
   {
     title: "账户、授权与联系人",
-    desc: "开户信息、法定代表人和授权代表，用于投标函、保证金、授权委托书填写。",
+    desc: "开户、授权与联系人信息",
     fields: [
       { key: "bank_name", label: "开户银行", hint: "如：中国工商银行北京示例支行", span: 2 },
       { key: "bank_account", label: "银行账号", hint: "对公账号" },
@@ -104,9 +104,9 @@ const ALL_FIELDS = FIELD_GROUPS.flatMap((g) => g.fields);
 
 const TABS: Array<{ key: Tab; label: string; desc: string; icon: ReactNode }> = [
   { key: "profile", label: "基本信息", desc: "企业概况与资质证照", icon: <IconLayers width={16} height={16} /> },
-  { key: "performances", label: "业绩", desc: "R10 业绩核对底稿", icon: <IconFolder width={16} height={16} /> },
-  { key: "personnel", label: "人员", desc: "R11 证书核对底稿", icon: <IconUsers width={16} height={16} /> },
-  { key: "knowledge", label: "素材库", desc: "文档型知识库 · 写作引用", icon: <IconBook width={16} height={16} /> },
+  { key: "performances", label: "业绩", desc: "业绩核对底稿", icon: <IconFolder width={16} height={16} /> },
+  { key: "personnel", label: "人员", desc: "人员证书底稿", icon: <IconUsers width={16} height={16} /> },
+  { key: "knowledge", label: "素材库", desc: "写作引用素材", icon: <IconBook width={16} height={16} /> },
 ];
 
 const KEY_ROLES = ["项目经理", "技术负责人", "安全管理人员"];
@@ -263,9 +263,6 @@ export default function Bidder() {
         <div>
           <p className="eyebrow">企业资料库 · 全项目复用</p>
           <h1>投标人资料</h1>
-          <p className="lede">
-            统一管理企业概况、资质证照、开户授权、业绩和人员，以及文档型企业素材库。基础信息用于待填清单自动回填，业绩与人员用于 R10 / R11 合规核对，素材库在写作与段落扩写时按需检索引用。
-          </p>
         </div>
         <div className="bidder-save-box">
           <span className={`dirty-chip${dirty ? " on" : ""}`}>{dirty ? "有未保存修改" : "已同步"}</span>
@@ -436,9 +433,7 @@ export default function Bidder() {
               <h2>
                 <IconFolder width={18} height={18} /> 业绩底稿
               </h2>
-              <p className="muted small">
-                R10 只统计“项目名称 + 证明材料”齐全的记录；金额和完成日期用于人工复核，保存后会重算所有已有项目的检查。
-              </p>
+              <p className="muted small">只统计“项目名称 + 证明材料”齐全的记录（R10）。</p>
             </div>
             <button
               className="ghost"
@@ -454,7 +449,7 @@ export default function Bidder() {
             </button>
           </header>
           {materials.performances.length === 0 ? (
-            <p className="empty">还没有业绩记录。点右上角「添加业绩」，至少录入项目名称和证明材料。</p>
+            <p className="empty">还没有业绩记录，点右上角「添加业绩」。</p>
           ) : (
             <table className="table material-table">
               <thead>
@@ -526,9 +521,7 @@ export default function Bidder() {
               <h2>
                 <IconUsers width={18} height={18} /> 人员底稿
               </h2>
-              <p className="muted small">
-                R11 核对关键岗位是否齐全、证书编号是否填写、有效期是否已过；有效期请填 YYYY-MM-DD。
-              </p>
+              <p className="muted small">核对关键岗位、证书编号与有效期（R11）。</p>
             </div>
             <button
               className="ghost"
@@ -544,7 +537,7 @@ export default function Bidder() {
             </button>
           </header>
           {materials.personnel.length === 0 ? (
-            <p className="empty">还没有人员记录。点右上角「添加人员」，至少录入姓名、岗位和证书编号。</p>
+            <p className="empty">还没有人员记录，点右上角「添加人员」。</p>
           ) : (
             <table className="table material-table">
               <thead>
@@ -608,10 +601,6 @@ export default function Bidder() {
           )}
         </section>
       )}
-
-      <p className="muted small bidder-foot">
-        <IconStamp width={13} height={13} /> 资料只保存在本机 PostgreSQL；基础信息仅用于生成待填建议，业绩和人员仅用于 R10 / R11 规则核对，不会自动写入正文，也不能替代盖章证明材料。素材库在写作时会按检索结果截取相关内容交给模型引用；手动点击“向量化”会把切片发送到已配置的 AI 服务。
-      </p>
     </div>
   );
 }

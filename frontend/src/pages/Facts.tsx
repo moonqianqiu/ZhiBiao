@@ -246,8 +246,7 @@ export default function Facts() {
             <div>
               <strong>读标自检</strong>
               <span className="muted">
-                　招标文件自己前后对不上的地方（{sc.checked_pages} 页里核到{" "}
-                {Object.values(sc.hits).reduce((a, b) => a + b, 0)} 处取值）
+                （{sc.checked_pages} 页核到 {Object.values(sc.hits).reduce((a, b) => a + b, 0)} 处取值）
               </span>
             </div>
             <span className={sc.findings.length ? "tag warn" : "tag ok"}>
@@ -255,10 +254,7 @@ export default function Facts() {
             </span>
           </div>
           {sc.findings.length === 0 ? (
-            <p className="empty">
-              同一字段在全文只有一种说法。这里只查金额、期限、时间、名称、编号这类能复算的东西，
-              查不出的语义矛盾（比如一处说否决、一处说扣分）不在这份清单里。
-            </p>
+            <p className="empty">未发现前后矛盾。</p>
           ) : (
             <ul className="selfcheck-list">
               {sc.findings.map((f) => (
@@ -393,9 +389,9 @@ export default function Facts() {
           {tab === "matrix" && (
             <>
               {!matrixData ? (
-                <p className="empty">响应矩阵加载失败，稍后重试喵。</p>
+                <p className="empty">响应矩阵加载失败，请稍后重试。</p>
               ) : matrixItems.length === 0 ? (
-                <p className="empty">还没有 kind=score 的评分项，无法生成响应矩阵。</p>
+                <p className="empty">还没有评分项，无法生成响应矩阵。</p>
               ) : (
                 <>
                   <div className="matrix-stats">
@@ -450,9 +446,6 @@ export default function Facts() {
                         </button>
                       ))}
                     </div>
-                    <span className="muted small">
-                      关键词覆盖只提示正文是否答到评分点上，不等同于评委打分；关联规则取 R03 / R10–R12。
-                    </span>
                   </div>
                   {matrixShown.length === 0 ? (
                     <p className="empty">当前筛选下没有评分项。</p>

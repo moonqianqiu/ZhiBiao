@@ -110,8 +110,8 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
       });
       setNote(
         doc.chunk_count === 0
-          ? `已入库《${doc.title}》：这是扫描件 PDF，暂无可用文本；点列表里的「OCR 识别」补文本后才会生成切片`
-          : `已入库《${doc.title}》：${doc.chunk_count} 个切片，${doc.char_count} 字，可立即用于写作引用。`,
+          ? `已入库《${doc.title}》：扫描件 PDF，暂无文本，请先做 OCR`
+          : `已入库《${doc.title}》：${doc.chunk_count} 个切片，${doc.char_count} 字。`,
       );
       setFile(null);
       setTitle("");
@@ -133,7 +133,7 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
     try {
       const next = await api.updateKnowledge(doc.id, { enabled: !doc.enabled });
       setDocs((list) => list.map((d) => (d.id === doc.id ? { ...d, ...next } : d)));
-      setNote(`《${doc.title}》已${next.enabled ? "启用" : "停用"}${next.enabled ? "" : "，不再参与检索和引用"}。`);
+      setNote(`《${doc.title}》已${next.enabled ? "启用" : "停用"}。`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -147,7 +147,7 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
     setNote(null);
     try {
       const res = await api.embedKnowledge(doc.id);
-      setNote(`已为《${doc.title}》生成 ${res.embedded} 个切片的向量索引，可尝试语义检索。`);
+      setNote(`已为《${doc.title}》生成 ${res.embedded} 个切片的向量。`);
       await load();
     } catch (e) {
       setError((e as Error).message);
@@ -166,15 +166,13 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
     const host = ocrCap?.egress_host || "第三方 OCR 服务";
     const ok = window.confirm(
       [
-        `把《${doc.title}》的 ${dose.length} 页扫描件（${fmtPages(dose)}）渲染成图片，发送到第三方 ${host} 做 OCR 识别。`,
+        `对《${doc.title}》的 ${dose.length} 页扫描件（${fmtPages(dose)}）做 OCR：页面图片将发送到第三方 ${host}。`,
         "",
-        "· 只送没有文本层的页，已有文本的页不会发送",
-        `· 单次最多 ${limit} 页${rest > 0 ? "，超出部分本轮不发，之后可再点一次继续" : ""}`,
-        "· 识别完会按 OCR 文本 + 原文重建该素材的全部切片；已有向量索引会清空，需重新点「向量化」",
-        "· 多页并发识别，约 1~1.5 分钟/页，提交后请等页面返回",
-        "· 复杂表格与印章不保证准确",
+        "· 仅发送无文本层的扫描页",
+        `· 单次最多 ${limit} 页${rest > 0 ? "，其余下次继续" : ""}`,
+        "· 完成后重建切片，已有向量将清空",
         "",
-        "确认发送？",
+        "确认继续？",
       ].join("\n"),
     );
     if (!ok) return;
@@ -194,7 +192,7 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
         .filter(Boolean)
         .join("；");
       setNote(
-        `已对《${doc.title}》做 OCR：当前 ${next.chunk_count} 个切片、${next.char_count.toLocaleString()} 字${tail ? `；${tail}` : ""}。已有向量已清空，请按需重新点「向量化」。`,
+        `已对《${doc.title}》做 OCR：${next.chunk_count} 个切片、${next.char_count.toLocaleString()} 字${tail ? `；${tail}` : ""}。已有向量已清空。`,
       );
       await load();
       if (detail?.id === doc.id) {
@@ -317,7 +315,7 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
           <div>
             <span className="ov-label">引用方式</span>
             <strong>写作自动带素材</strong>
-            <small className="muted">生成与段落扩写自动检索启用文档</small>
+            <small className="muted">生成与改写时自动检索</small>
           </div>
         </div>
       </div>
@@ -326,9 +324,6 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
         <header className="panel-head">
           <div>
             <h2>上传企业素材</h2>
-            <p className="muted small">
-              把历史标书、技术方案、产品手册、售后承诺、资质与案例整理进来，系统会自动切块并保留标题与页码；扫描件 PDF 也可先入库，再手动点「OCR 识别」（只把无文本层的页发到已配置的第三方 OCR 服务）。
-            </p>
           </div>
         </header>
         <div className="know-upload-grid">
@@ -383,7 +378,7 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
               placeholder="2027-12-31"
               onChange={(e) => setExpiryDate(e.target.value)}
             />
-            <small>资质证照等有期限素材建议填写</small>
+            <small>有期限的资质证照建议填写</small>
           </label>
           <div className="know-upload-action">
             <button className="primary" disabled={busy === "upload" || !file} onClick={() => void upload()}>
@@ -397,14 +392,11 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
         <header className="panel-head">
           <div>
             <h2>素材列表</h2>
-            <p className="muted small">
-              停用后不会参与检索和写作引用，但文档与切片仍保留；删除会连同文件与向量一起清理。
-            </p>
           </div>
           <span className="muted small">{loading ? "加载中…" : `共 ${docs.length} 份`}</span>
         </header>
         {!loading && docs.length === 0 ? (
-          <p className="empty">素材库还是空的。先上传一份技术方案或历史标书，写作时会自动检索引用。</p>
+          <p className="empty">素材库为空，先上传一份素材。</p>
         ) : (
           <div className="table-wrap">
             <table className="table know-table">
@@ -497,7 +489,7 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
                               disabled={isBusy || !ocrCap?.available}
                               title={
                                 ocrCap?.available
-                                  ? "只把无文本层的扫描页发到第三方做 OCR，并重建切片"
+                                  ? "识别扫描页并重建切片"
                                   : ocrCap?.reason || "OCR 不可用"
                               }
                               onClick={() => void ocrMaterial(doc)}
@@ -513,7 +505,7 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
                             title={
                               doc.chunk_count === 0
                                 ? "还没有切片：扫描件先做 OCR 补文本"
-                                : "调用 bge-m3 生成向量索引（会把切片文本发送到已配置的 AI 服务）"
+                                : "生成向量索引（发送切片文本到 AI 服务）"
                             }
                             onClick={() => void embed(doc)}
                           >
@@ -570,9 +562,6 @@ export default function KnowledgeTab({ onCountChange }: { onCountChange?: (count
         <header className="panel-head">
           <div>
             <h2>检索测试</h2>
-            <p className="muted small">
-              模拟写作时的素材召回：默认本地关键词匹配，不会把内容发到第三方；勾选语义检索才会调用 bge-m3（需要已配置并允许数据出境）。
-            </p>
           </div>
         </header>
         <div className="know-search-bar">

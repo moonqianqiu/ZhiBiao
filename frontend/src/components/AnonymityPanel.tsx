@@ -55,7 +55,7 @@ export default function AnonymityPanel({
         <header className="panel-head">
           <div>
             <h2>{title}</h2>
-            <p className="muted small">本地解析 docx，检查作者/修订/隐藏文字/页眉 Logo 与内部重复段落。</p>
+            <p className="muted small">作者 / 修订 / 隐藏文字 / 页眉 Logo / 内部重复</p>
           </div>
           {onRescan && (
             <button className="ghost small" disabled={loading} onClick={onRescan}>
@@ -91,8 +91,7 @@ export default function AnonymityPanel({
         <div>
           <h2>{title}</h2>
           <p className="muted small">
-            独立检查包，不占 24 条规则编号；只读本地 docx，不上传正文。
-            {stats.paragraphs ? ` 已扫描 ${stats.paragraphs} 个段落。` : ""}
+            {stats.paragraphs ? `已扫描 ${stats.paragraphs} 个段落` : ""}
           </p>
         </div>
         {onRescan && (
@@ -158,9 +157,6 @@ export default function AnonymityPanel({
         </div>
       )}
 
-      {stats.truncated && (
-        <p className="muted small">段落数量较多，本次只比对了前 700 个候选段落；结果仅作提示。</p>
-      )}
-    </section>
+      </section>
   );
 }

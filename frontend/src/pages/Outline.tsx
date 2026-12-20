@@ -321,9 +321,6 @@ export default function Outline() {
         <header className="panel-head">
           <div>
             <h2>写作策略与篇幅</h2>
-            <p className="muted small">
-              大纲由否决条款与评分项确定性拼装；每章按策略决定是照录、套模板、留占位还是模型撰写。
-            </p>
           </div>
           <span className="muted small">
             目标 {target.toLocaleString()} 字 · 已成稿 {actual.toLocaleString()} 字
@@ -394,7 +391,7 @@ export default function Outline() {
                           >
                             取消
                           </button>
-                          <small>直接改段落和表格单元格，保存后整份检查会重算</small>
+                          <small>保存后自动重算检查</small>
                         </>
                       ) : (
                         <>
@@ -411,7 +408,6 @@ export default function Outline() {
                           <button className="ghost" onClick={() => void openHistory(s)}>
                             {historyFor === s.id ? "收起历史" : "历史"}
                           </button>
-                          <small>人工补齐占位，或让模型只重写这一章</small>
                         </>
                       )}
                     </div>
@@ -423,7 +419,7 @@ export default function Outline() {
                           <small>{revLoading ? "加载中…" : `最近 ${revisions.length} 版`}</small>
                         </div>
                         {!revLoading && revisions.length === 0 && (
-                          <p className="muted">还没有历史版本，第一次保存后会留档。</p>
+                          <p className="muted">还没有历史版本。</p>
                         )}
                         <ul className="revision-list">
                           {revisions.map((rev) => (
@@ -494,8 +490,8 @@ export default function Outline() {
                                     disabled={unsavedDraft}
                                     title={
                                       unsavedDraft
-                                        ? "当前有未保存的修改，请先保存后再使用 AI 改写"
-                                        : "对这一段落进行扩写 / 润色 / 缩写 / 重写，先预览再应用"
+                                        ? "当前有未保存的修改，请先保存"
+                                        : "AI 改写此段"
                                     }
                                     onClick={() => setRewriteTarget({ section: s, blockIndex: index })}
                                   >

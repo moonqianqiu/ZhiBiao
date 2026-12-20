@@ -129,7 +129,7 @@ export default function Home() {
           />
           <span className="drop-icon">PDF</span>
           <strong>{uploading ? "正在上传…" : "拖入招标文件，或点击选择"}</strong>
-          <small>单个 PDF，120MB 以内；纯扫描件上传后可在项目页手动 OCR</small>
+          <small>单个 PDF，120MB 以内</small>
         </div>
       </section>
 
@@ -146,7 +146,7 @@ export default function Home() {
           </div>
           <small>
             {job.status === "pending" && "已入队，等待 worker 领取…"}
-            {job.status === "running" && "解析、抽取、写作、检查依次进行，进度每章刷新。"}
+            {job.status === "running" && "正在处理，进度按阶段更新…"}
             {job.status === "failed" && `失败：${job.error ?? "未知原因"}`}
           </small>
           {(job.status === "pending" || job.status === "running") && (

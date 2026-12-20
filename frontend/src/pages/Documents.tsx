@@ -78,7 +78,7 @@ export default function Documents() {
       setNote(
         doc.text_chars > 0
           ? `已加入「${doc.filename}」：${doc.page_count} 页，${doc.text_chars} 字文本`
-          : `已加入「${doc.filename}」：${doc.page_count} 页，但没有提取到文本（疑似扫描件）；可点右侧「OCR 识别」补文本后再参与对账`,
+          : `已加入「${doc.filename}」：${doc.page_count} 页，暂无文本（疑似扫描件），请先做 OCR`
       );
       await load();
       reload();
@@ -100,15 +100,13 @@ export default function Documents() {
     const host = ocrCap?.egress_host || "第三方 OCR 服务";
     const ok = window.confirm(
       [
-        `把《${doc.filename}》的 ${dose.length} 页扫描件（${fmtPages(dose)}）渲染成图片，发送到第三方 ${host} 做 OCR 识别。`,
+        `对《${doc.filename}》的 ${dose.length} 页扫描件（${fmtPages(dose)}）做 OCR：页面图片将发送到第三方 ${host}。`,
         "",
-        "· 只送没有文本层的页，已有文本的页不会发送",
-        `· 单次最多 ${limit} 页${rest > 0 ? "，超出部分本轮不发，之后可再点一次继续" : ""}`,
-        "· 识别文本写回该附件并标注“来自 OCR”，随后按新文本重算跨文件对账",
-        "· 多页并发识别，约 1~1.5 分钟/页，提交后请等页面返回",
-        "· 复杂表格与印章不保证准确",
+        "· 仅发送无文本层的扫描页",
+        `· 单次最多 ${limit} 页${rest > 0 ? "，其余下次继续" : ""}`,
+        "· 完成后写回文本并重算跨文件对账",
         "",
-        "确认发送？",
+        "确认继续？",
       ].join("\n"),
     );
     if (!ok) return;
@@ -126,7 +124,7 @@ export default function Documents() {
         .filter(Boolean)
         .join("；");
       setNote(
-        `已对「${next.filename}」做 OCR：识别 ${info?.pages.length ?? 0} 页，当前文本 ${next.text_chars.toLocaleString()} 字${tail ? `；${tail}` : ""}。对账已按新文本重算。`,
+        `已对「${next.filename}」做 OCR：识别 ${info?.pages.length ?? 0} 页，当前文本 ${next.text_chars.toLocaleString()} 字${tail ? `；${tail}` : ""}。`,
       );
       await load();
       reload();
@@ -179,9 +177,6 @@ export default function Documents() {
         <header className="panel-head">
           <div>
             <h2>项目附件</h2>
-            <small className="muted">
-              澄清、更正、答疑文件单独入库并保留页码，用于和主招标文件逐字段对账；默认只做本地解析，只有手动点「OCR 识别」才会把扫描页图片发到第三方。
-            </small>
           </div>
           <div className="actions">
             <button className="ghost" onClick={() => void load()} disabled={busy}>
@@ -215,11 +210,11 @@ export default function Documents() {
           >
             {busy ? "解析中…" : "选择 PDF 附件"}
           </button>
-          <span className="muted small">单个 PDF，60MB 以内；同文件不会重复入库；纯扫描件可入库后手动 OCR</span>
+          <span className="muted small">单个 PDF，60MB 以内</span>
         </div>
 
         {docs.length === 0 ? (
-          <p className="empty">还没有附件。补发澄清或答疑时，把 PDF 传上来即可。</p>
+          <p className="empty">还没有附件。</p>
         ) : (
           <table className="table">
             <thead>
@@ -261,7 +256,7 @@ export default function Documents() {
                     {(doc.scanned_pages?.length ?? 0) > 0 && (
                       <span
                         className="scan-flag"
-                        title="这些页没有文本层，无法直接抽取或对账；可手动 OCR 补文本"
+                        title="无文本层，可手动 OCR 补文本"
                       >
                         扫描件 {doc.scanned_pages.length} 页
                       </span>
@@ -290,7 +285,7 @@ export default function Documents() {
                         disabled={Boolean(ocrBusyId) || !ocrCap?.available}
                         title={
                           ocrCap?.available
-                            ? "只把无文本层的扫描页发到第三方做 OCR"
+                            ? "对扫描页做 OCR"
                             : ocrCap?.reason || "OCR 不可用"
                         }
                       >
@@ -316,9 +311,6 @@ export default function Documents() {
         <header className="panel-head">
           <div>
             <h2>跨文件一致性</h2>
-            <small className="muted">
-              用澄清 / 答疑里的字段值对照主文件台账；认不出具体值就标「无法核验」，不算冲突。
-            </small>
           </div>
         </header>
 
@@ -346,9 +338,7 @@ export default function Documents() {
         </div>
 
         {!report || report.items.length === 0 ? (
-          <p className="empty">
-            还没有可对账的条目。上传澄清或答疑后，这里会按截止时间、预算 / 最高限价、保证金、工期、项目编号等字段逐条比对。
-          </p>
+          <p className="empty">还没有可对账的条目。</p>
         ) : (
           <table className="table">
             <thead>
@@ -404,7 +394,7 @@ export default function Documents() {
 
         {conflicts.length > 0 && (
           <div className="alert warn doc-conflict-tip">
-            有 {conflicts.length} 个字段与主文件不一致：投标前请以最新澄清 / 答疑为准，核对截止时间、报价上限与工期。
+            有 {conflicts.length} 个字段与主文件不一致，请以最新澄清 / 答疑为准。
           </div>
         )}
       </section>

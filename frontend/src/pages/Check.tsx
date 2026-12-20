@@ -479,7 +479,6 @@ export default function Check() {
           />
           <div className="co-legend">
             <h3>检查总览</h3>
-            <p className="muted small">每条规则只给三种结论：通过 / 必须修 / 无法核验，拿不准就写明原因。</p>
             <div className="legend-list">
               <span><i className="dot ok" /> 通过 <b>{passN}</b></span>
               <span><i className="dot bad" /> 必须修 <b>{mustN}</b></span>
@@ -519,9 +518,7 @@ export default function Check() {
         <header className="panel-head">
           <div>
             <h2>报价核对</h2>
-            <p className="muted small">
-              录入投标总价与分项报价后，R15（超最高限价）和 R16（分项合计）才能给出确定结论。
-            </p>
+            <p className="muted small">用于判定 R15 / R16。</p>
           </div>
           <button className="primary" disabled={savingQuote} onClick={() => void saveQuote()}>
             {savingQuote ? "保存中…" : "保存并重算"}
@@ -552,9 +549,7 @@ export default function Check() {
         <header className="panel-head">
           <div>
             <h2>技术参数对照</h2>
-            <p className="muted small">
-              逐项填招标要求与投标响应；有“负偏离”时 R12 直接报必须修。
-            </p>
+            <p className="muted small">有负偏离时 R12 报必须修。</p>
           </div>
           <div className="export-actions">
             <button
@@ -574,7 +569,7 @@ export default function Check() {
           </div>
         </header>
         {tech.length === 0 ? (
-          <p className="empty">还没有技术参数对照。点「添加参数」录入，至少填参数项和偏离结论。</p>
+          <p className="empty">还没有技术参数对照，点「添加参数」录入。</p>
         ) : (
           <table className="table tech-table">
             <thead>
@@ -641,9 +636,7 @@ export default function Check() {
           <div>
             <h2>待填清单</h2>
             <p className="muted small">
-              {todos.length
-                ? `正文和表格里还有 ${todos.length} 个空位：左侧按章节选择，右侧看完整上下文并直接填写。`
-                : "没有扫描到占位符；导出前仍建议通读一遍。"}
+              {todos.length ? `还有 ${todos.length} 个空位待填。` : "没有扫描到占位符。"}
             </p>
           </div>
           {id && todos.length > 0 && (
@@ -659,9 +652,7 @@ export default function Check() {
             <div className="fc-head">
               <div>
                 <strong>自动回填覆盖率</strong>
-                <span className="muted small">
-                  按投标人资料与招标文件台账匹配；签字盖章类只填文字，仍需人工补签
-                </span>
+                <span className="muted small">按投标人资料与台账自动匹配</span>
               </div>
               <div className="fc-score">
                 {previewReady ? (
@@ -771,11 +762,6 @@ export default function Check() {
         </header>
 
         <div className="export-actions" style={{ justifyContent: "flex-start" }}>
-          <span className="muted small">
-            {tender?.has_template
-              ? "当前按公司模板导出：沿用它的字体字号、纸张与页边距，正文仍由智标生成。"
-              : "默认使用内置版式；可上传公司模板，只继承样式，不复刻模板里的图文排版。"}
-          </span>
           <input
             ref={templateInput}
             type="file"
@@ -799,7 +785,7 @@ export default function Check() {
 
         {history.length > 0 ? (
           <details className="export-history">
-            <summary className="muted small">导出历史（最近 {history.length} 份，每次导出各留一份）</summary>
+            <summary className="muted small">导出历史（最近 {history.length} 份）</summary>
             <ul>
               {history.map((h) => (
                 <li key={h.file}>

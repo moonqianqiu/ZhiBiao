@@ -291,7 +291,6 @@ export default function App() {
                   />
                 </label>
                 {pwdError && <div className="auth-error" role="alert">{pwdError}</div>}
-                <p className="users-edit-hint">修改后其他设备上的旧会话会立即失效，当前浏览器保持登录。</p>
                 <div className="modal-actions">
                   <button type="button" className="ghost" onClick={() => setPwdOpen(false)}>
                     取消

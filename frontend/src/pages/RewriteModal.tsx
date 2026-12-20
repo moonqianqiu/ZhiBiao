@@ -6,10 +6,10 @@ import { useJob } from "../useJob";
 type Mode = "expand" | "polish" | "shorten" | "rewrite";
 
 const MODES: Array<{ key: Mode; label: string; desc: string }> = [
-  { key: "expand", label: "扩写", desc: "补充实施步骤、控制要点与响应说明，保持事实不变" },
-  { key: "polish", label: "润色", desc: "修正语病与重复，表达更专业清晰，篇幅基本不变" },
-  { key: "shorten", label: "缩写", desc: "保留关键事实，压缩空话与重复" },
-  { key: "rewrite", label: "重写", desc: "换一种结构重新组织，响应点与事实不变" },
+  { key: "expand", label: "扩写", desc: "补充步骤与响应说明" },
+  { key: "polish", label: "润色", desc: "修正语病与重复" },
+  { key: "shorten", label: "缩写", desc: "保留关键事实，压缩篇幅" },
+  { key: "rewrite", label: "重写", desc: "换结构重新组织" },
 ];
 
 const MODE_LABEL: Record<string, string> = {
@@ -227,7 +227,6 @@ export default function RewriteModal({ tenderId, section, blockIndex, onClose, o
                   placeholder="如：突出实施步骤与质量保障，语气正式一些"
                   onChange={(e) => setInstruction(e.target.value)}
                 />
-                <small>会作为偏好传给模型，不得编造未提供的事实</small>
               </label>
               <label className="rewrite-check">
                 <input
@@ -237,15 +236,13 @@ export default function RewriteModal({ tenderId, section, blockIndex, onClose, o
                 />
                 <span>
                   <strong>引用企业素材库</strong>
-                  <small>按本章标题、评分要求与原文检索启用文档，引用来源会列在预览中</small>
+                  <small>自动检索启用素材，引用来源会列在预览中</small>
                 </span>
               </label>
             </div>
 
             <footer className="rewrite-foot">
-              <small className="muted">
-                生成结果先展示对比，不会直接改正文；应用后进入版本历史并重算检查。
-              </small>
+              <span />
               <div>
                 <button className="ghost" onClick={() => void abandon()}>
                   取消
@@ -262,7 +259,7 @@ export default function RewriteModal({ tenderId, section, blockIndex, onClose, o
           <div className="rewrite-running">
             <IconSpark width={28} height={28} />
             <strong>正在生成改写建议…</strong>
-            <p className="muted">检索企业素材并调用模型改写，通常需要十几秒，完成后会展示原文与新文对比。</p>
+            <p className="muted">正在生成，请稍候…</p>
             <div className="progress">
               <div className="bar" style={{ width: `${job?.progress ?? 5}%` }} />
             </div>
@@ -324,9 +321,7 @@ export default function RewriteModal({ tenderId, section, blockIndex, onClose, o
             </div>
 
             <footer className="rewrite-foot">
-              <small className="muted">
-                应用后会替换保存版本中的第 {suggestion.block_index + 1} 段，并自动保存旧版快照。
-              </small>
+              <span />
               <div>
                 <button className="ghost" disabled={applying} onClick={() => void abandon()}>
                   放弃

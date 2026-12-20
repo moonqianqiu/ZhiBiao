@@ -33,7 +33,7 @@ export default function Recycle() {
   }
 
   async function purge(id: string, filename: string) {
-    if (!window.confirm(`彻底删除「${filename}」？\n库里的章节、检查结果与磁盘上的 PDF、成品、模板会一起删掉，不可恢复。`)) {
+    if (!window.confirm(`彻底删除「${filename}」？\n项目数据与相关文件将全部删除，不可恢复。`)) {
       return;
     }
     setError(null);
@@ -73,9 +73,6 @@ export default function Recycle() {
         <header className="panel-head">
           <div>
             <h2>回收站</h2>
-            <small className="muted">
-              这里的项目还占着磁盘：恢复后章节、台帐、成品都还在；彻底删除才会清掉文件。
-            </small>
           </div>
           <div className="actions">
             <span className="muted">
@@ -97,7 +94,7 @@ export default function Recycle() {
         {error && <div className="alert bad">{error}</div>}
 
         {bin.items.length === 0 ? (
-          <p className="empty">回收站是空的。在首页对项目点「删除」会先放到这里。</p>
+          <p className="empty">回收站为空。</p>
         ) : (
           <table className="table">
             <thead>

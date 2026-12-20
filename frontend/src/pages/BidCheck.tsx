@@ -87,10 +87,6 @@ export default function BidCheck() {
       <section className="page-intro">
         <p className="eyebrow">合规体检 · 24 条规则 · 页码与红章定位</p>
         <h1>标书体检</h1>
-        <p className="lede">
-          把已经做好的标书（.docx）传上来，用同一套 24 条规则查一遍。不关联招标文件时只查标书自己能查的项；
-          关联之后才查必备章节、评分项覆盖、资质业绩、超限价这些要对着招标文件才能判的项。
-        </p>
       </section>
 
       <section className="panel">
@@ -116,7 +112,6 @@ export default function BidCheck() {
             onChange={(e) => void upload(e.target.files?.[0])}
           />
           <strong>{busy ? "正在体检：解析 + 渲染页码，约 20 秒…" : "拖一份 .docx 到这里，或点击选择"}</strong>
-          <span className="muted">只在本地解析与渲染，原文不写入数据库</span>
         </div>
         <div className="inline-row">
           <label>
@@ -141,7 +136,6 @@ export default function BidCheck() {
                 disabled={busy}
               />
               把评分项与章节正文发到第三方做语义匹配（api.siliconflow.cn）
-              <span className="muted"> · 不勾就只按字面匹配；这只是“疑似覆盖”，不判通过</span>
             </label>
           </div>
         )}
@@ -270,8 +264,7 @@ export default function BidCheck() {
                     <span className="warn-text">
                       其中 {emptyTitles(current).length} 章只有标题（
                       {emptyTitles(current).slice(0, 3).join("、")}
-                      {emptyTitles(current).length > 3 ? " 等" : ""}
-                      ）——分组标题和漏写从文本上分不出来，需人工看一眼
+                      {emptyTitles(current).length > 3 ? " 等" : ""}）
                     </span>
                   </>
                 )}
@@ -352,15 +345,15 @@ function pageLine(doc: BidDoc): string {
 
 function semanticLine(doc: BidDoc): string {
   const v = doc.stats.r03_semantic;
-  if (v === "on") return " · 评分项映射：字面 + 语义（本次已同意把正文发出去）";
-  if (typeof v === "string" && v.startsWith("error")) return " · 语义兜底这次没跑通，评分项仅按字面匹配";
+  if (v === "on") return " · 评分项映射：字面 + 语义";
+  if (typeof v === "string" && v.startsWith("error")) return " · 语义匹配未完成，仅按字面匹配";
   return "";
 }
 
 function sealLine(doc: BidDoc): string {
   const sections = doc.stats.sealed_sections;
   if (Array.isArray(sections) && sections.length > 0) {
-    return ` · ${sections.length} 个章节的页面检出红色印章（本地识别，不判真伪）`;
+    return ` · ${sections.length} 个章节检出红色印章`;
   }
   const note = doc.stats.seal_note;
   if (typeof note === "string" && note) return " · 印章识别没跑通";

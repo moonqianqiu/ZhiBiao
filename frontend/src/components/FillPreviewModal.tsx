@@ -121,9 +121,6 @@ export default function FillPreviewModal({
           <div>
             <p className="eyebrow">待填清单 · 智能回填</p>
             <h2>自动填写预览</h2>
-            <p className="muted small">
-              从投标人资料与招标文件台账生成建议值；默认勾选高置信项，中低置信项请核对后再勾选。
-            </p>
           </div>
           <button className="ghost small" disabled={busy} onClick={onClose}>
             关闭
@@ -216,9 +213,7 @@ export default function FillPreviewModal({
               </span>
               <div>
                 <strong>暂时没有可以自动匹配的空位</strong>
-                <p className="muted small">
-                  可以到「投标人资料」补全单位名称、法定代表人、授权代表、资质证书等字段，再回来看覆盖率。
-                </p>
+                <p className="muted small">可到「投标人资料」补全信息后再试。</p>
               </div>
             </div>
           ) : (
@@ -287,8 +282,8 @@ export default function FillPreviewModal({
         <footer className="fp-foot">
           <span className="muted small">
             {signCount > 0
-              ? `已选中有 ${signCount} 处签字/盖章类空位，只填入印刷体文字，纸质版仍需补签或盖章。`
-              : "少量空位需要人工填写；回填后检查会自动重算。"}
+              ? `已选中 ${signCount} 处签字/盖章类空位，仅填入文字，纸质版仍需补签或盖章。`
+              : "回填后自动重算检查。"}
           </span>
           <div className="fp-foot-actions">
             <button className="ghost" disabled={busy} onClick={onClose}>

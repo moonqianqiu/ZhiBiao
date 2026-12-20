@@ -181,7 +181,7 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
         </span>
         <div>
           <strong>待填清单已清空</strong>
-          <p className="muted small">正文和表格里没有扫描到占位符；导出前仍建议通读一遍。</p>
+          <p className="muted small">没有扫描到占位符。</p>
         </div>
       </div>
     );
@@ -355,8 +355,8 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
                       />
                       <small className="muted">
                         {selectedKind === "sign"
-                          ? "这里只填入印刷体文字，纸质版仍需本人签字或加盖红章。"
-                          : "支持长文本与多行；Ctrl + Enter 快速保存。"}
+                          ? "仅填入印刷体文字，仍需手签或盖章。"
+                          : "支持多行；Ctrl + Enter 保存。"}
                       </small>
                     </>
                   )}

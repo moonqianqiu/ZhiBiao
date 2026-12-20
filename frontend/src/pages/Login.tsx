@@ -75,11 +75,6 @@ export default function Login({
           </div>
           <p className="eyebrow">{isSetup ? "首次启动 · 本地初始化" : "本地账号登录"}</p>
           <h1>{isSetup ? "创建管理员账号" : "欢迎回来"}</h1>
-          <p className="auth-lede">
-            {isSetup
-              ? "第一次使用先初始化一个管理员账号。账号只保存在本机数据库，不开放自助注册。"
-              : "登录后按角色展示可操作的项目与功能，所有关键动作都会记入审计日志。"}
-          </p>
           <form className="auth-form" onSubmit={submit}>
             <label>
               <span>用户名</span>
@@ -143,18 +138,12 @@ export default function Login({
               {busy ? "请稍候…" : isSetup ? "创建管理员并进入" : "登录"}
             </button>
           </form>
-          <p className="auth-hint">
-            {isSetup
-              ? "初始化完成后，管理员可以在「用户管理」里添加编辑者与只读访客。"
-              : "账号由管理员在系统内创建；忘记密码可由管理员重置，或用命令行 user reset-password。"}
-          </p>
         </section>
 
         <aside className="auth-side">
           <div className="auth-side-head">
             <span className="auth-badge">本地账号 · 三档角色</span>
             <h2>登录后，你能做什么</h2>
-            <p>不做多人协作编辑；账号只负责身份、项目归属与操作留痕。</p>
           </div>
           <div className="auth-side-steps" aria-label="平台能力">
             <span>读标自检</span>
@@ -172,15 +161,6 @@ export default function Login({
                 </div>
               </div>
             ))}
-          </div>
-          <div className="auth-side-note">
-            <span className="auth-note-mark" aria-hidden="true">
-              本地
-            </span>
-            <div>
-              <strong>账号与数据只保存在本机</strong>
-              <p>密码使用 PBKDF2-SHA256 加盐哈希，会话保存在 httpOnly Cookie 中，不开放自助注册。</p>
-            </div>
           </div>
           <div className="auth-side-foot">
             <span>本地账号</span>

@@ -64,7 +64,6 @@ export default function SourcePageLink({
             <header className="source-modal-head">
               <div>
                 <strong>招标原文 · 第 {page} 页</strong>
-                <span className="muted small"> 高亮为规则 / 台账引用的原文片段</span>
               </div>
               <button className="ghost small" onClick={() => setOpen(false)}>
                 关闭
@@ -84,7 +83,6 @@ export default function SourcePageLink({
               >
                 打开原文 PDF 第 {page} 页
               </a>
-              <span className="muted small">新标签打开原件，并自动跳到页码</span>
             </footer>
           </div>
         </div>

@@ -142,9 +142,6 @@ export default function Users({ currentUser }: { currentUser: User }) {
         <div>
           <p className="eyebrow">系统管理 · 本地账号</p>
           <h1>用户管理</h1>
-          <p className="lede">
-            管理员可以创建本地账号并分配角色。账号只用于身份识别、项目归属和操作留痕，不包含多人协作编辑。
-          </p>
         </div>
         <div className="users-stats">
           <div className="users-stat">
@@ -169,7 +166,6 @@ export default function Users({ currentUser }: { currentUser: User }) {
         <div className="panel-head">
           <div>
             <h2>新建账号</h2>
-            <small className="muted">不开放自助注册；初始管理员由首次启动引导或命令行创建</small>
           </div>
         </div>
         <form className="users-create-form" onSubmit={create}>
@@ -357,7 +353,7 @@ export default function Users({ currentUser }: { currentUser: User }) {
                   disabled={editing.id === currentUser.id}
                   onChange={(e) => setEditActive(e.target.checked)}
                 />
-                <span>启用账号（停用后无法登录，已有会话立即失效）</span>
+                <span>启用账号</span>
               </label>
               <label>
                 <span>重置密码（留空则不修改）</span>
@@ -371,9 +367,6 @@ export default function Users({ currentUser }: { currentUser: User }) {
                   onChange={(e) => setEditPassword(e.target.value)}
                 />
               </label>
-              <p className="users-edit-hint">
-                <IconUser width={14} height={14} /> 编辑者可以看到并创建自己的项目，历史未归属项目对其可见。
-              </p>
               <div className="modal-actions">
                 <button type="button" className="ghost" onClick={() => setEditing(null)}>
                   取消

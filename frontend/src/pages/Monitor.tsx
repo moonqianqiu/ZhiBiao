@@ -110,7 +110,7 @@ function TrendChart({ data }: { data: UsageDashboard["daily"] }) {
       <div className="monitor-trend-head">
         <div>
           <strong>每日 Token 消耗</strong>
-          <small>输入 + 输出，悬停查看调用次数与耗时</small>
+          <small>输入 + 输出 token</small>
         </div>
         <span className="monitor-trend-total">合计 {fmtNum(total)} tokens</span>
       </div>
@@ -236,9 +236,6 @@ export default function Monitor() {
         <div>
           <p className="eyebrow">运行观测 · 可追溯</p>
           <h1>用量与审计</h1>
-          <p className="lede">
-            汇总模型调用的次数、token 与耗时，并记录上传、生成、回填、导出等关键动作，方便复盘成本与定位操作来源。
-          </p>
         </div>
         <div className="monitor-head-actions">
           <div className="monitor-range" role="group" aria-label="统计时间范围">
@@ -359,7 +356,7 @@ export default function Monitor() {
         <div className="panel monitor-project-panel">
           <div className="panel-head">
             <h2>按用户用量</h2>
-            <small className="muted">按项目归属统计 token 消耗，未归属项目记为「未归属」</small>
+            <small className="muted">按项目归属统计</small>
           </div>
           {!usage || usage.by_user.length === 0 ? (
             <div className="monitor-empty">还没有用户用量记录。</div>

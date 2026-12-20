@@ -62,7 +62,7 @@ export default function TenderHeader({ tender, active }: { tender: Tender | null
     }
     setOcrNote(
       done.status === "cancelled"
-        ? { tone: "info", text: "已停止 OCR，扫描页尚未补文本，项目内容未改动。" }
+        ? { tone: "info", text: "已停止 OCR。" }
         : { tone: "bad", text: `OCR 失败：${done.error ?? "未知错误"}` },
     );
     loadOcr();
@@ -78,15 +78,13 @@ export default function TenderHeader({ tender, active }: { tender: Tender | null
     const host = ocrStatus.egress_host || "第三方 OCR 服务";
     const ok = window.confirm(
       [
-        `把 ${dose.length} 页扫描件（${fmtPages(dose)}）渲染成图片，发送到第三方 ${host} 做 OCR 识别。`,
+        `对 ${dose.length} 页扫描件（${fmtPages(dose)}）做 OCR：页面图片将发送到第三方 ${host}。`,
         "",
-        "· 只送没有文本层的扫描页，已有文本的页不会发送",
-        `· 单次最多 ${limit} 页${rest > 0 ? "，超出部分本轮不发，之后可再点一次继续" : ""}`,
-        "· 识别完会自动重新解析并重跑整本（抽取 → 大纲 → 生成 → 自查）；手工改写过的章节会被覆盖",
-        "· 多页并发识别，实测约 1~1.5 分钟/页；任务在后台跑，期间可以离开页面",
-        "· 复杂表格与印章不保证准确，识别文本在页面上标注“来自 OCR”",
+        "· 仅发送无文本层的扫描页",
+        `· 单次最多 ${limit} 页${rest > 0 ? "，其余下次继续" : ""}`,
+        "· 完成后自动重跑整本，手工改写过的章节会被覆盖",
         "",
-        "确认发送？",
+        "确认继续？",
       ].join("\n"),
     );
     if (!ok) return;
@@ -166,23 +164,19 @@ export default function TenderHeader({ tender, active }: { tender: Tender | null
                   <>
                     <strong>检测到 {scanned.length} 页扫描件（无文本层）</strong>
                     <small>
-                      {fmtPages(scanned)} 目前没有可抽取的文字。
-                      {ocrInfo && ocrInfo.pages.length > 0
-                        ? `已有 ${ocrInfo.pages.length} 页经 OCR 补文本。`
-                        : ""}
-                      {ocrStatus.available
-                        ? `点右侧按钮只把这些页图片发到第三方 ${ocrStatus.egress_host || "OCR 服务"}，单次最多 ${ocrStatus.max_pages} 页，多页并发（约 1~1.5 分钟/页）；表格与印章不保证准确。`
-                        : `OCR 不可用：${ocrStatus.reason || "未配置"}，这些页需人工核对。`}
+                      {fmtPages(scanned)} 暂无文本
+                      {ocrInfo && ocrInfo.pages.length > 0 ? `；已有 ${ocrInfo.pages.length} 页经 OCR 补文本` : ""}
+                      {ocrStatus.available ? "" : `；OCR 不可用：${ocrStatus.reason || "未配置"}`}
                     </small>
                   </>
                 ) : (
                   <>
                     <strong>OCR 文本：{ocrInfo?.pages.length ?? 0} 页来自 OCR 识别</strong>
                     <small>
-                      模型 {ocrInfo?.model || "OCR"}
-                      {ocrInfo?.dpi ? ` · ${ocrInfo.dpi} dpi` : ""}；有文本层的页仍以原文为准。
+                      {ocrInfo?.model || "OCR"}
+                      {ocrInfo?.dpi ? ` · ${ocrInfo.dpi} dpi` : ""}
                       {ocrInfo?.empty?.length
-                        ? ` 另有 ${ocrInfo.empty.length} 页未识别出文字（${fmtPages(ocrInfo.empty)}）。`
+                        ? ` · ${ocrInfo.empty.length} 页未识别出文字（${fmtPages(ocrInfo.empty)}）`
                         : ""}
                     </small>
                   </>

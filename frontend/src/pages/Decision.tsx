@@ -52,7 +52,7 @@ export default function Decision() {
         <div>
           <strong>一页纸决策单</strong>
           <span className="muted small">
-            {sheet ? ` · 实时汇总于 ${sheet.generated_at}` : ""} · 数据来自台账、规则、自检、评分矩阵与暗标扫描
+            {sheet ? `实时汇总于 ${sheet.generated_at}` : "实时汇总"}
           </span>
         </div>
         <div className="export-actions">
@@ -67,7 +67,7 @@ export default function Decision() {
 
       {error && <div className="alert bad">{error}</div>}
       {loading && !sheet ? (
-        <p className="empty">正在汇总决策单（含暗标自检），稍等喵…</p>
+        <p className="empty">正在汇总决策单，请稍候…</p>
       ) : sheet ? (
         <>
           <section className="decision-hero panel">
@@ -160,7 +160,7 @@ export default function Decision() {
               </Link>
             </header>
             {sheet.risks.length === 0 ? (
-              <p className="empty">当前没有需要列出的风险项，保持人工复核。</p>
+              <p className="empty">当前没有风险项。</p>
             ) : (
               <ol className="risk-list">
                 {sheet.risks.map((r, i) => (
@@ -203,7 +203,6 @@ export default function Decision() {
               <header className="decision-head">
                 <div>
                   <h2>评分总分与响应</h2>
-                  <span className="muted small">口径同 R03 / R10–R12；关键词覆盖仅作提示</span>
                 </div>
                 <Link className="small no-print" to={`/tenders/${sheet.tender.id}/facts?tab=matrix`}>
                   查看响应矩阵 →
@@ -310,7 +309,6 @@ export default function Decision() {
               <header className="decision-head">
                 <div>
                   <h2>暗标与重复自检</h2>
-                  <span className="muted small">独立检查包，不占 24 条规则编号；只本地解析</span>
                 </div>
                 <Link className="small no-print" to={`/tenders/${sheet.tender.id}/check`}>
                   查看完整扫描 →
@@ -336,7 +334,7 @@ export default function Decision() {
                 </ul>
               )}
               <p className="muted small decision-footnote">
-                读标自检：排查 {sheet.selfcheck.checked_pages} 页，发现 {sheet.selfcheck.findings} 处前后矛盾；检查结果只辅助自查，不替代人工复核。
+                读标自检：排查 {sheet.selfcheck.checked_pages} 页，发现 {sheet.selfcheck.findings} 处前后矛盾。
               </p>
             </section>
           </div>
