@@ -83,3 +83,70 @@ def test_clean_document_has_no_findings() -> None:
 
 def test_checked_pages_counts_input() -> None:
     assert scan_pages([(1, "无关内容"), (2, "无关内容")]).checked_pages == 2
+
+
+def test_budget_and_price_cap_are_separate_fields() -> None:
+    # 预算 1744 万、最高限价 1709 万是常见合法组合，不能当成"最高投标限价出现 2 个不同数额"
+    pages = [(13, "预算金额：17442944.88元最高限价：17094085.98元。")]
+    result = scan_pages(pages)
+    assert "price_cap" not in _keys(result)
+    assert "budget" not in _keys(result)
+    assert result.hits["price_cap"] == 1
+    assert result.hits["budget"] == 1
+
+
+def test_budget_conflict_with_itself_is_still_reported() -> None:
+    pages = [(2, "预算金额：100 万元。"), (20, "预算金额：120 万元。")]
+    result = scan_pages(pages)
+    assert "budget" in _keys(result)
+    assert "price_cap" not in _keys(result)
+
+
+def test_project_name_stops_at_clause_number_and_table_headers() -> None:
+    pages = [
+        (5, "项目名称：偃师区智慧城管建设项目信息化服务"),
+        (17, "1.1.4项目名称：偃师区智慧城管建设项目信息化服务1.1.5落实政府采购政策要求1、本项目支持中小企业"),
+        (96, "附件5:开标一览表分包编号：项目名称：标题内容投标总报价服务地点质保期质量要求是否响应"),
+        (116, "参与评审打分的合同业绩一览表序号项目名称采购单位（甲方）名称合同金额（元）签订时间"),
+    ]
+    assert "project_name" not in _keys(scan_pages(pages))
+
+
+def test_project_name_unrelated_clause_is_not_a_name() -> None:
+    pages = [
+        (12, "项目名称：2026省级防汛抗旱物资采购项目"),
+        (92, "出现与本标段无关的其他项目名称、地点、设备类别或采购人信息"),
+    ]
+    assert "project_name" not in _keys(scan_pages(pages))
+
+
+def test_multi_lot_limits_and_deposits_are_not_conflicts() -> None:
+    # 多标段项目：总最高限价 1900 万、各标段分别设限价与保证金，是正常口径而不是"前后矛盾"
+    pages = [
+        (7, "4.预算金额：1900万元。5.最高限价：1900万元；其中：一标段：427.70万元；二标段：536.80万元；三标段：577.50万元；四标段：358.00万元。"),
+        (12, "1.2.2最高限价一标段：427.70万元。"),
+        (115, "1.2.2最高限价二标段：536.80万元。"),
+        (220, "1.2.2最高限价三标段：577.50万元。"),
+        (322, "1.2.2最高限价四标段：358.00万元。"),
+        (15, "3.4.1投标保证金一标段：投标保证金金额：¥40000.00元。"),
+        (118, "3.4.1投标保证金二标段：投标保证金金额：¥50000.00元。"),
+        (325, "3.4.1投标保证金四标段：投标保证金金额：¥30000.00元。"),
+    ]
+    result = scan_pages(pages)
+    assert "price_cap" not in _keys(result)
+    assert "deposit" not in _keys(result)
+
+
+def test_same_lot_limit_conflict_is_still_reported() -> None:
+    pages = [(12, "1.2.2最高限价一标段：427.70万元。"), (14, "最高限价一标段：430万元。")]
+    assert "price_cap" in _keys(scan_pages(pages))
+
+
+def test_threshold_sentence_like_budget_over_10m_is_ignored() -> None:
+    pages = [
+        (96, "（一）采购预算金额在1000万元以上；"),
+        (7, "预算金额：1900万元。"),
+    ]
+    result = scan_pages(pages)
+    assert "price_cap" not in _keys(result)
+    assert "budget" not in _keys(result)

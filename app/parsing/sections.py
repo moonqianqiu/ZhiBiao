@@ -131,16 +131,30 @@ def _from_bookmarks(doc: pymupdf.Document, cfg: Settings) -> tuple[list[ParsedSe
         )
 
     sections = _finalize(sections, doc.page_count)
-    # 丢掉只占一页、后面紧跟更深层章节的"卷"容器（它们只是分隔页）
+    # 丢掉只占一页、后面紧跟更深层章节的"卷"容器（它们只是分隔页）。
+    # 只认"第X部分/卷/篇/册/编"这种容器标题：单页的"第八章 投标文件格式"下接二级书签「封面」时
+    # 是真实章节（它承载整章格式清单），不能按页数裁掉。
     pruned: list[ParsedSection] = []
     for i, s in enumerate(sections):
         nxt = sections[i + 1] if i + 1 < len(sections) else None
         is_container = (
-            s.level == 1 and s.end_page == s.start_page and nxt is not None and nxt.level > 1
+            s.level == 1
+            and s.end_page == s.start_page
+            and nxt is not None
+            and nxt.level > 1
+            and _is_volume_heading(s.title)
         )
         if not is_container:
             pruned.append(s)
     return _finalize(pruned, doc.page_count), []
+
+
+_VOLUME_HEADING = re.compile(r"^第\s*[一二三四五六七八九十百零〇\d]+\s*(?:部分|卷|篇|册|编)")
+
+
+def _is_volume_heading(title: str) -> bool:
+    compact = re.sub(r"\s+", "", title or "")
+    return bool(_VOLUME_HEADING.match(compact)) or compact.endswith(("卷", "篇"))
 
 
 def _from_regex(pages: list[str], toc_pages: set[int], cfg: Settings) -> tuple[list[ParsedSection], list[str]]:

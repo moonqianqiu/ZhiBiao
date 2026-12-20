@@ -13,16 +13,34 @@ from pydantic import BaseModel
 
 _SERIAL_ITEM = re.compile(r"^\d+[-－]\d+")
 _SERIAL_PREFIX = re.compile(r"^[\(（]?\s*(?:[一二三四五六七八九十百]+|\d+(?:[-－.]\d+)*)\s*[)）.、:：]?\s*")
-_FORM_SUFFIXES = ("格式", "封面", "声明函", "声明书", "证明文件", "投标函", "授权委托书", "报价表", "一览表", "承诺函")
+_TRAILING_NOTE = re.compile(r"[（(][^（()）]*[)）]\s*$")
+_FORM_SUFFIXES = (
+    "格式", "封面", "声明函", "声明书", "证明文件", "投标函", "授权委托书", "授权书", "报价表", "一览表", "承诺函",
+)
+# 标题结尾（去掉"（如有）"这类括号备注后）是这些词的才算"表单形状"：
+# 「服务要求响应与偏差表」「项目负责人（项目经理）简历表」「报价明细表」都靠它收进来
+_FORM_TAIL_SUFFIXES = (
+    "表", "格式", "封面", "声明函", "声明书", "证明文件", "证明", "投标函", "授权委托书", "授权书", "承诺函", "函",
+)
 _NOT_A_SECTION = ("要求", "份数", "装订", "密封", "递交", "语言", "计量单位", "说明", "合同条款", "合同格式")
 
 # 这些表单必须逐字照录招标文件原文（改一个字都可能被认定为不响应）。
-QUOTED_KEYWORDS = ("投标函", "声明函", "声明书", "承诺函", "授权委托书", "法定代表人身份证明")
+QUOTED_KEYWORDS = ("投标函", "声明函", "声明书", "承诺函", "授权委托书", "授权书", "法定代表人身份证明")
 
 
 def _dedupe_key(title: str) -> str:
     """去掉编号前缀再比：'2-1 中小企业证明文件' 与 '中小企业证明文件' 视为同一条。"""
     return _SERIAL_PREFIX.sub("", title).replace(" ", "").replace("　", "")
+
+
+def _has_form_tail(title: str) -> bool:
+    core = title.strip()
+    while True:
+        trimmed = _TRAILING_NOTE.sub("", core).strip()
+        if trimmed == core:
+            break
+        core = trimmed
+    return any(core.endswith(k) for k in _FORM_TAIL_SUFFIXES)
 
 
 class FormItem(BaseModel):
@@ -35,10 +53,20 @@ def derive_required_forms(entries: list[FormItem]) -> list[FormItem]:
     seen: set[str] = set()
     for item in entries:
         title = item.title.strip()
-        if not title or any(k in title for k in _NOT_A_SECTION):
+        if not title:
             continue
-        if not (_SERIAL_ITEM.match(title) or any(k in title for k in _FORM_SUFFIXES)):
+        has_form_word = any(k in title for k in _FORM_SUFFIXES)
+        form_tail = _has_form_tail(title)
+        if not (_SERIAL_ITEM.match(title) or has_form_word or form_tail):
             continue
+        if any(k in title for k in _NOT_A_SECTION):
+            # 规定性条目里唯一要放行的是「X要求响应与偏差表」这种以表单词结尾的标题：
+            # 只命中"要求"、且尾巴确实是表单才收，其它（如"实质性格式要求"）照旧排除
+            only_requirement = "要求" in title and all(
+                k == "要求" or k not in title for k in _NOT_A_SECTION
+            )
+            if not (only_requirement and form_tail):
+                continue
         key = _dedupe_key(title)
         if key in seen:
             continue

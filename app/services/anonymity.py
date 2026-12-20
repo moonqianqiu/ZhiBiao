@@ -580,7 +580,7 @@ def _company_name_item(names: list[str], hits: list[dict[str, Any]], bid_mode: s
 
 
 def _header_footer_item(
-    hf_company: list[dict[str, Any]], hf_images: list[str]
+    hf_company: list[dict[str, Any]], hf_images: list[str], bid_mode: str = "dark"
 ) -> dict[str, Any]:
     if not (hf_company or hf_images):
         return _item(
@@ -591,15 +591,26 @@ def _header_footer_item(
             "页眉页脚未发现公司名或图片",
             suggestion="保持页眉页脚只含项目信息",
         )
+    locs = list(hf_company) + [
+        {"where": "页眉 / 页脚", "snippet": f"含图片：{part}"} for part in hf_images
+    ]
+    if bid_mode != "dark":
+        # 明标与「正文 / 封面公司名」口径保持一致：页眉页脚带公司名 / Logo 是正常版式，不计为问题
+        return _item(
+            "header_footer_identity",
+            "页眉页脚公司名 / Logo",
+            "pass",
+            0,
+            "页眉页脚命中公司名 / 图片；当前为明标项目，页眉页脚可保留公司名与 Logo，不计为问题",
+            suggestion="明标无需处理；如果招标文件要求暗标或匿名，请切换为「暗标」后重新扫描",
+            locations=locs,
+        )
     count = len(hf_company) + len(hf_images)
     bits = []
     if hf_company:
         bits.append(f"公司名 {len(hf_company)} 处")
     if hf_images:
         bits.append(f"图片 {len(hf_images)} 处（可能是 Logo）")
-    locs = list(hf_company) + [
-        {"where": "页眉 / 页脚", "snippet": f"含图片：{part}"} for part in hf_images
-    ]
     return _item(
         "header_footer_identity",
         "页眉页脚公司名 / Logo",
@@ -744,7 +755,7 @@ def scan_docx(
         _core_author_item(core),
         _doc_company_item(app),
         _company_name_item(names, body["company_hits"], mode),
-        _header_footer_item(header_footer["company_hits"], header_footer["images"]),
+        _header_footer_item(header_footer["company_hits"], header_footer["images"], mode),
         _suspicious_text_item(
             "hidden_text",
             "隐藏文字",
@@ -806,25 +817,37 @@ def company_names(session) -> list[str]:
     return [row.company_name.strip()] if (row.company_name or "").strip() else []
 
 
+# 样品 / 包装 / 演示等实物要求里也会出现“不得出现投标人名称”，那是实物标识要求，不是标书暗标
+_NON_ANONYMITY_CONTEXT = ("样品", "外包装", "包装", "展板", "演示", "铭牌")
+
+
 def detect_bid_mode(texts: list[tuple[int, str]]) -> tuple[str, list[dict[str, Any]]]:
     """从招标文件页面文本判断是否出现暗标/匿名要求，返回 (mode, 证据)。"""
     evidence: list[dict[str, Any]] = []
     for page_no, text in texts:
         body = text or ""
         for pattern in _DARK_PATTERNS:
-            match = pattern.search(body)
-            if not match:
-                continue
-            start = max(0, match.start() - 24)
-            end = min(len(body), match.end() + 24)
-            snippet = re.sub(r"\s+", " ", body[start:end]).strip()
-            evidence.append(
-                {
-                    "page": page_no,
-                    "keyword": match.group(0),
-                    "snippet": ("…" if start > 0 else "") + snippet + ("…" if end < len(body) else ""),
-                }
-            )
+            for match in pattern.finditer(body):
+                keyword = match.group(0)
+                start = max(0, match.start() - 24)
+                end = min(len(body), match.end() + 24)
+                window = body[start:end]
+                if (
+                    "暗标" not in keyword
+                    and "匿名" not in keyword
+                    and "暗标" not in window
+                    and any(w in window for w in _NON_ANONYMITY_CONTEXT)
+                ):
+                    continue
+                snippet = re.sub(r"\s+", " ", window).strip()
+                evidence.append(
+                    {
+                        "page": page_no,
+                        "keyword": keyword,
+                        "snippet": ("…" if start > 0 else "") + snippet + ("…" if end < len(body) else ""),
+                    }
+                )
+                break
             if len(evidence) >= 3:
                 return "dark", evidence
     return ("dark" if evidence else "open"), evidence
@@ -1046,9 +1069,29 @@ def _enrich_report_sections(report: dict[str, Any], sections) -> None:
         enrich_locations(group.get("locations"))
 
 
+def _empty_report(mode_info: dict[str, Any], *, not_ready: bool = False) -> dict[str, Any]:
+    """没有正文可扫时的空报告：结构同正常报告，页面按空态 / 未就绪展示。"""
+    return {
+        "items": [],
+        "duplicates": [],
+        "stats": {
+            "high": 0,
+            "medium": 0,
+            "low": 0,
+            "pass": 0,
+            "duplicate_groups": 0,
+            "paragraphs": 0,
+            "truncated": False,
+        },
+        "meta": {"bid_mode": mode_info["effective"], "mode": mode_info},
+        "mode": mode_info,
+        "not_ready": not_ready,
+    }
+
+
 def scan_tender(session, tender_id) -> dict[str, Any]:
     """按当前库里的正文与模板即时生成 docx，再跑暗标 + 内部重复扫描。"""
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
     from app.core.models import Section
     from app.export.template_store import resolve_project_template
@@ -1056,6 +1099,12 @@ def scan_tender(session, tender_id) -> dict[str, Any]:
 
     tender = _get_tender(session, tender_id)
     mode_info = resolve_mode(session, tender)
+    section_count = session.scalar(
+        select(func.count()).select_from(Section).where(Section.tender_id == tender_id)
+    )
+    if not section_count:
+        # 大纲还没生成章节：返回未就绪的空报告，而不是让导出层的 RuntimeError 把接口打成 500
+        return _empty_report(mode_info, not_ready=True)
     gen, meta = pipeline.build_export_payload(tender_id)
     tpl = resolve_project_template(
         session, tender, effective_mode=mode_info["effective"]

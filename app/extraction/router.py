@@ -10,8 +10,8 @@ from app.parsing.dto import ParsedTender
 KEYWORDS: dict[str, tuple[str, ...]] = {
     "basic": ("前附表", "招标公告", "投标邀请", "招标条件", "项目概况"),
     "qualification": ("资格",),
-    "scoring": ("评标", "评审因素", "评分"),
-    "submission": ("投标人须知", "投标文件的组成", "投标文件编制"),
+    "scoring": ("评标", "评审因素", "评审", "评分"),
+    "submission": ("投标人须知", "供应商须知", "投标供应商须知", "投标文件的组成", "投标文件编制"),
     "reject": ("否决", "废标", "无效", "评标", "须知"),
     "format": ("投标文件格式", "格式"),
 }

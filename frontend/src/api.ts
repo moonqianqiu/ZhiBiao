@@ -719,6 +719,8 @@ export interface AnonymityReport {
     [key: string]: unknown;
   };
   error?: string;
+  /** 还没有生成章节：后端返回空报告而不是报错，页面按未就绪空态提示 */
+  not_ready?: boolean;
 }
 
 export interface MatrixRelatedRule {

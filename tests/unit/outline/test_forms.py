@@ -64,3 +64,29 @@ def test_quoted_vs_template_strategy() -> None:
     assert strategy_for_form("授权委托书") == "quoted"
     assert strategy_for_form("开标一览表") == "template"
     assert strategy_for_form("投标文件（资格证明文件）封面") == "template"
+
+
+def test_keeps_form_tables_endings_and_drops_requirement_clauses() -> None:
+    entries = [
+        FormItem(title="服务要求响应与偏差表", page=105),
+        FormItem(title="商务要求响应与偏差表", page=106),
+        FormItem(title="项目负责人（项目经理）简历表", page=107),
+        FormItem(title="拟投入本项目人员表", page=108),
+        FormItem(title="报价明细表", page=109),
+        FormItem(title="法定代表人授权书", page=110),
+        FormItem(title="报名资料要求", page=111),
+        FormItem(title="实质性格式要求", page=112),
+        FormItem(title="2-2 其它落实政府采购政策的资格要求（如有）", page=113),
+    ]
+    picked = [f.title for f in derive_required_forms(entries)]
+    assert picked == [
+        "服务要求响应与偏差表",
+        "商务要求响应与偏差表",
+        "项目负责人（项目经理）简历表",
+        "拟投入本项目人员表",
+        "报价明细表",
+        "法定代表人授权书",
+    ]
+    assert strategy_for_form("法定代表人授权书") == "quoted"
+    assert strategy_for_form("法定代表人授权委托书") == "quoted"
+    assert strategy_for_form("服务要求响应与偏差表") == "template"

@@ -247,6 +247,19 @@ export default function AnonymityPanel({
     );
   }
 
+  if (report.not_ready) {
+    return (
+      <section className="panel anonymity-panel">
+        <header className="panel-head">
+          <h2>{title}</h2>
+        </header>
+        <p className="empty">
+          还没有生成章节，暂时无法进行暗标与内部重复自检。请先在「大纲」页确认大纲并生成章节，再回来检查。
+        </p>
+      </section>
+    );
+  }
+
   if (report.error) {
     return (
       <section className="panel anonymity-panel">

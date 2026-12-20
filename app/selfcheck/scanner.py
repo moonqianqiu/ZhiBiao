@@ -39,11 +39,10 @@ _DATE_VALUE = (
 _DATE_VALUE_ISO = r"[^\d]{0,10}(\d{4})-(\d{1,2})-(\d{1,2})[T\s]?(\d{1,2})[:：](\d{1,2})"
 
 # 金额类：key → (标签, 展示名)
+# 采购预算 / 最高限价 是两个字段（预算 ≥ 限价是常态），不能混在一组里比对，否则正常文件会被误报
 _MONEY_LABELS: dict[str, tuple[tuple[str, ...], str]] = {
-    "price_cap": (
-        ("最高投标限价", "最高限价", "招标控制价", "采购预算", "预算金额", "项目预算"),
-        "最高投标限价",
-    ),
+    "price_cap": (("最高投标限价", "最高限价", "招标控制价"), "最高投标限价"),
+    "budget": (("采购预算", "预算金额", "项目预算"), "采购预算"),
     "deposit": (("投标保证金", "保证金金额"), "投标保证金"),
 }
 
@@ -94,6 +93,7 @@ _NAME_NOISE = (
     "盖章",
     "签字",
     "日期",
+    "无关",
     "电话",
     "职称",
     "身份证",
@@ -111,24 +111,41 @@ _NAME_CUT = (
     "项目编号",
     "招标编号",
     "采购项目编号",
+    "分包编号",
+    "标段编号",
     "采购人",
     "招标人",
+    "采购单位",
     "采购代理",
     "代理机构",
+    "采购方式",
     "项目预算",
     "预算金额",
     "最高限价",
     "最高投标限价",
     "采购需求",
+    "服务地点",
     "建设地点",
     "项目地址",
     "地址",
     "联系人",
     "联系电话",
     "标段名称",
+    "标题内容",
+    "投标总报价",
+    "质保期",
+    "质量要求",
+    "是否响应",
+    "合同金额",
+    "签订时间",
+    "地点",
+    "设备类别",
     "（",
     "(",
 )
+
+# 名称后面紧跟的条款号（“...信息化服务1.1.5落实政府采购政策要求”）：到了编号就是下一个字段了
+_CLAUSE_NUMBER = re.compile(r"(?<=[\u4e00-\u9fff）)])\d+(?:\.\d+)+")
 
 _SENT_SPLIT = re.compile(r"[。；;！？\n]")
 
@@ -193,45 +210,74 @@ def _similar(a: str, b: str) -> bool:
 
 def _collect(
     pages: list[tuple[int, str]], pattern: re.Pattern[str]
-) -> list[tuple[str, Evidence]]:
-    """按“标签 + 紧贴的数值”收集命中，返回 (归一值, 证据)。"""
-    out: list[tuple[str, Evidence]] = []
+) -> list[tuple[str, Evidence, str, int, int]]:
+    """按“标签 + 紧贴的数值”收集命中，返回 (归一值, 证据, 所在句, 命中起点, 命中终点)。"""
+    out: list[tuple[str, Evidence, str, int, int]] = []
     for page_no, text in pages:
         for sent in _sentences(text):
             for m in pattern.finditer(sent):
-                out.append((m.group(0), Evidence(page=page_no, quote=_clip(sent), value=m.group(0).strip())))
+                out.append(
+                    (
+                        m.group(0),
+                        Evidence(page=page_no, quote=_clip(sent), value=m.group(0).strip()),
+                        sent,
+                        m.start(),
+                        m.end(),
+                    )
+                )
     return out
+
+
+# 命中处附近的标段 / 分包编号：多标段项目每个标段各有自己的限价和保证金，不能跨标段比大小
+_LOT_RE = re.compile(
+    r"(?:第\s*)?([一二三四五六七八九十\d]+)\s*(?:标段|标包|分包|包组|包)"
+    r"|(?:标段|标包|分包|包号|包)\s*[:：]?\s*([一二三四五六七八九十\d]+)"
+)
+
+
+def _lot_tag(sent: str, start: int, raw: str) -> str:
+    window = sent[max(0, start - 16) : start] + raw
+    m = _LOT_RE.search(window)
+    if not m:
+        return ""
+    return next((g for g in m.groups() if g), "")
 
 
 def _money_finding(
     pages: list[tuple[int, str]], key: str, labels: tuple[str, ...], title_label: str
 ) -> tuple[Finding | None, int]:
     pattern = re.compile(_label_re(labels) + _MONEY_VALUE)
-    groups: list[tuple[Decimal, Evidence]] = []
-    for raw, ev in _collect(pages, pattern):
+    by_lot: dict[str, list[tuple[Decimal, Evidence]]] = {}
+    for raw, ev, sent, start, end in _collect(pages, pattern):
+        if sent[end : end + 3].startswith(("以上", "以下", "以内")):
+            continue  # “采购预算金额在 1000 万元以上”是门槛条件，不是本项目金额
         amount = parse_money(raw)
         if amount is None or amount <= 0:
             continue
         m = re.search(r"(\d[\d,，]*(?:\.\d+)?)\s*(亿元|万元|亿|万|元)", raw)
         if m:
             ev = ev.model_copy(update={"value": f"{m.group(1)}{m.group(2)}"})
-        for base, _ in groups:
+        entries = by_lot.setdefault(_lot_tag(sent, start, raw), [])
+        for base, _ in entries:
             denom = base if base else Decimal(1)
             if abs(amount - base) / denom <= AMOUNT_TOLERANCE:
                 break
         else:
-            groups.append((amount, ev))
-    if len(groups) < 2:
-        return None, len(groups)
+            entries.append((amount, ev))
+    total = sum(len(v) for v in by_lot.values())
+    conflicts = [v for v in by_lot.values() if len(v) >= 2]
+    if not conflicts:
+        return None, total
+    flat = [ev for entries in conflicts for _, ev in entries]
     return (
         Finding(
             key=key,
-            title=f"{title_label}出现 {len(groups)} 个不同数额",
+            title=f"{title_label}出现 {len(flat)} 个不同数额",
             kind="money",
-            items=[ev for _, ev in groups],
+            items=flat,
             note="常见原因是前附表改了、正文没跟着改。投标前先书面澄清，别自己按大数或小数猜。",
         ),
-        len(groups),
+        total,
     )
 
 
@@ -240,7 +286,7 @@ def _term_finding(
 ) -> tuple[Finding | None, int]:
     pattern = re.compile(_label_re(labels) + _TERM_VALUE)
     seen: dict[int, Evidence] = {}
-    for raw, ev in _collect(pages, pattern):
+    for raw, ev, _sent, _start, _end in _collect(pages, pattern):
         m = re.search(r"(\d+)\s*(日历天|工作日|天|个月|月|年)", raw)
         if not m:
             continue
@@ -273,7 +319,7 @@ def _date_finding(
     iso_pattern = re.compile(_label_re(labels) + _DATE_VALUE_ISO)
     seen: dict[str, Evidence] = {}
     for pat, inner in ((pattern, _DATE_VALUE), (iso_pattern, _DATE_VALUE_ISO)):
-        for raw, ev in _collect(pages, pat):
+        for raw, ev, _sent, _start, _end in _collect(pages, pat):
             m = re.search(inner, raw)
             if not m:
                 continue
@@ -299,6 +345,9 @@ def _date_finding(
 def _clean_name(raw: str) -> str:
     """取标签后面的名字：到下一个字段标签或标点就停（PDF 常把整行表格压成一句话）。"""
     value = re.sub(r"^[\s:：为是（(、，,和及]*", "", raw)
+    clause = _CLAUSE_NUMBER.search(value)
+    if clause and clause.start() > 0:
+        value = value[: clause.start()]
     for cut in _NAME_CUT:
         idx = value.find(cut)
         if idx >= 0:

@@ -136,6 +136,41 @@ def test_open_bid_marks_company_name_as_passed() -> None:
     assert report["meta"]["bid_mode"] == "open"
 
 
+def test_open_bid_marks_header_footer_as_passed() -> None:
+    report = scan_docx(_make_docx(), company_names=["某某科技有限公司"], bid_mode="open")
+    hf = _by_key(report)["header_footer_identity"]
+    assert hf["risk"] == "pass"
+    assert hf["count"] == 0
+    assert "明标" in hf["message"]
+    assert hf["locations"], "明标下仍保留命中位置供人工查看"
+
+
+def test_scan_tender_without_sections_returns_not_ready_report() -> None:
+    from uuid import uuid4
+
+    from app.core.db import SessionLocal
+    from app.core.models import Tender
+    from app.services.anonymity import scan_tender
+
+    with SessionLocal() as session, session.begin():
+        row = Tender(filename=f"无章节暗标扫描_{uuid4().hex[:8]}.pdf", status="parsed", meta={})
+        session.add(row)
+        session.flush()
+        tender_id = row.id
+    try:
+        with SessionLocal() as session:
+            report = scan_tender(session, tender_id)
+    finally:
+        with SessionLocal() as session, session.begin():
+            row = session.get(Tender, tender_id)
+            if row is not None:
+                session.delete(row)
+    assert report["not_ready"] is True
+    assert report["items"] == [] and report["duplicates"] == []
+    assert report["stats"]["high"] == 0
+    assert report["mode"]["effective"] == "open"
+
+
 def test_detect_bid_mode_marks_dark_only_with_evidence() -> None:
     mode, evidence = detect_bid_mode([(1, "本项目采用暗标评审，正文不得出现投标人名称。")])
     assert mode == "dark"
@@ -145,6 +180,21 @@ def test_detect_bid_mode_marks_dark_only_with_evidence() -> None:
     mode, evidence = detect_bid_mode([(1, "本项目为明标，投标文件需加盖公章。")])
     assert mode == "open"
     assert evidence == []
+
+
+def test_detect_bid_mode_ignores_sample_packaging_rules() -> None:
+    # 货物采购里"样品外包装上不得出现投标人全称/标识"是样品标识要求，不是暗标要求
+    mode, evidence = detect_bid_mode(
+        [(125, "5、样品标识要求：样品外包装上不得出现投标人的全称、标志或标识等字样和品牌标志、标识及特殊标记。")]
+    )
+    assert mode == "open"
+    assert evidence == []
+
+
+def test_detect_bid_mode_still_accepts_body_anonymity_rule() -> None:
+    mode, evidence = detect_bid_mode([(8, "暗标规则：技术方案正文不得出现投标人名称、人员姓名等任何标识。")])
+    assert mode == "dark"
+    assert evidence
 
 
 def test_duplicates_are_classified_and_have_stable_ids() -> None:
