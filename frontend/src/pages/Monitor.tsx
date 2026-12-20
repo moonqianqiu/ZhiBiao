@@ -41,6 +41,8 @@ const ACTION_LABELS: Record<string, string> = {
   "user.update": "修改用户",
   "user.delete": "删除用户",
   "user.reset_password": "重置用户密码",
+  "audit.clear": "清空审计日志",
+  "usage.clear": "清空用量记录",
 };
 
 const DETAIL_LABELS: Record<string, string> = {
@@ -188,7 +190,61 @@ export default function Monitor() {
   const [result, setResult] = useState("");
   const [page, setPage] = useState(0);
   const [tick, setTick] = useState(0);
+  const [clearingUsage, setClearingUsage] = useState(false);
+  const [clearingAudit, setClearingAudit] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const pageSize = 20;
+
+  async function clearUsage() {
+    if (
+      !window.confirm(
+        "确定清空全部用量记录？包含模型调用次数、token 与耗时统计，清理后不可恢复。",
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setClearingUsage(true);
+    try {
+      const { deleted } = await api.clearUsage();
+      setNotice(`已清空 ${deleted} 条用量记录。`);
+      setTick((x) => x + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setClearingUsage(false);
+    }
+  }
+
+  async function clearAudit() {
+    const scoped = Boolean(action || result);
+    const count = audit?.total ?? 0;
+    const target = scoped ? "当前筛选下的" : "全部";
+    if (
+      !window.confirm(
+        `确定清空${target} ${count} 条审计日志？清理后不可恢复，本次清理动作会留一条审计记录。`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setClearingAudit(true);
+    try {
+      const { deleted } = await api.clearAudit({
+        action: action || undefined,
+        result: result || undefined,
+      });
+      setNotice(`已清理 ${deleted} 条审计日志，清理动作已记入审计。`);
+      setPage(0);
+      setTick((x) => x + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setClearingAudit(false);
+    }
+  }
 
   useEffect(() => {
     let alive = true;
@@ -257,11 +313,22 @@ export default function Monitor() {
       </header>
 
       {error && <div className="alert bad">{error}</div>}
+      {notice && <div className="alert info">{notice}</div>}
 
       <section className="monitor-section">
         <div className="monitor-section-title">
           <h2>用量看板</h2>
-          <small>{usageLoading ? "加载中…" : `最近 ${usage?.days ?? days} 天 · 模型调用与 token 消耗`}</small>
+          <div className="monitor-title-side">
+            <small>{usageLoading ? "加载中…" : `最近 ${usage?.days ?? days} 天 · 模型调用与 token 消耗`}</small>
+            <button
+              type="button"
+              className="ghost small danger"
+              disabled={clearingUsage || usageLoading || !usage || (usage.totals.calls === 0 && usage.by_tender.length === 0)}
+              onClick={() => void clearUsage()}
+            >
+              {clearingUsage ? "清理中…" : "清空用量"}
+            </button>
+          </div>
         </div>
 
         <div className="monitor-cards">
@@ -400,7 +467,17 @@ export default function Monitor() {
       <section className="monitor-section">
         <div className="monitor-section-title">
           <h2>审计日志</h2>
-          <small>记录关键操作，按时间倒序展示</small>
+          <div className="monitor-title-side">
+            <small>记录关键操作，按时间倒序展示</small>
+            <button
+              type="button"
+              className="ghost small danger"
+              disabled={clearingAudit || auditLoading || !audit || audit.total === 0}
+              onClick={() => void clearAudit()}
+            >
+              {clearingAudit ? "清理中…" : action || result ? "清理当前筛选" : "清空审计日志"}
+            </button>
+          </div>
         </div>
         <div className="panel monitor-audit-panel">
           <div className="monitor-filters">

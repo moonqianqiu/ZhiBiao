@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
@@ -103,17 +103,14 @@ def log_action(
         log.exception("写审计日志失败：%s", action)
 
 
-def list_logs(
-    session: Session,
+def _filters(
     *,
     action: str | None = None,
     tender_id: UUID | None = None,
     result: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
-    limit: int = 50,
-    offset: int = 0,
-) -> dict[str, Any]:
+) -> list:
     where = []
     if action:
         where.append(AuditLog.action == action)
@@ -125,6 +122,48 @@ def list_logs(
         where.append(func.date(AuditLog.created_at) >= date_from)
     if date_to is not None:
         where.append(func.date(AuditLog.created_at) <= date_to)
+    return where
+
+
+def clear_logs(
+    session: Session,
+    *,
+    action: str | None = None,
+    tender_id: UUID | None = None,
+    result: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> int:
+    """按与列表相同的筛选条件删除审计日志，返回删除条数；调用方负责提交。"""
+    where = _filters(
+        action=action,
+        tender_id=tender_id,
+        result=result,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    result_obj = session.execute(delete(AuditLog).where(*where))
+    return int(result_obj.rowcount or 0)
+
+
+def list_logs(
+    session: Session,
+    *,
+    action: str | None = None,
+    tender_id: UUID | None = None,
+    result: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
+    where = _filters(
+        action=action,
+        tender_id=tender_id,
+        result=result,
+        date_from=date_from,
+        date_to=date_to,
+    )
 
     total = int(session.scalar(select(func.count(AuditLog.id)).where(*where)) or 0)
     rows = session.execute(

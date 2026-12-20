@@ -318,3 +318,126 @@ def test_api_login_roles_and_project_ownership() -> None:
         assert c_viewer.get("/api/tenders").status_code == 401
     finally:
         _cleanup([u.id for u in users] + extra_user_ids, tender_ids)
+
+
+def test_clear_usage_and_audit_api() -> None:
+    suffix = uuid4().hex[:8]
+    action_name = f"test.cleanup.{suffix}"
+    users: list = []
+    tender_ids: list = []
+    try:
+        try:
+            with SessionLocal() as session, session.begin():
+                editor = auth_service.create_user(
+                    session,
+                    username=f"clean_editor_{suffix}",
+                    password="Password123",
+                    role="editor",
+                    display_name="清理编辑",
+                )
+                viewer = auth_service.create_user(
+                    session,
+                    username=f"clean_viewer_{suffix}",
+                    password="Password123",
+                    role="viewer",
+                    display_name="清理访客",
+                )
+                users = [editor, viewer]
+                tender = Tender(
+                    filename=f"clean_{suffix}.pdf", status="ready", meta={}, owner_id=editor.id
+                )
+                session.add(tender)
+                session.flush()
+                tender_ids = [tender.id]
+                session.add_all(
+                    [
+                        Run(
+                            tender_id=tender.id,
+                            stage="outline",
+                            model="test-model",
+                            prompt_tokens=10,
+                            completion_tokens=5,
+                            ms=100,
+                        ),
+                        Run(
+                            tender_id=tender.id,
+                            stage="write",
+                            model="test-model",
+                            prompt_tokens=20,
+                            completion_tokens=10,
+                            ms=200,
+                        ),
+                    ]
+                )
+                audit.record(
+                    session,
+                    action_name,
+                    tender_id=tender.id,
+                    detail={"seq": 1},
+                    actor_id=editor.id,
+                    actor_name="清理编辑",
+                )
+                audit.record(
+                    session,
+                    action_name,
+                    tender_id=tender.id,
+                    detail={"seq": 2},
+                    actor_id=editor.id,
+                    actor_name="清理编辑",
+                )
+        except Exception as exc:  # noqa: BLE001
+            pytest.skip(f"PostgreSQL 不可用：{exc}")
+
+        app = create_app()
+
+        def logged_in(username: str) -> TestClient:
+            client = TestClient(app)
+            resp = client.post(
+                "/api/auth/login", json={"username": username, "password": "Password123"}
+            )
+            assert resp.status_code == 200, resp.text
+            return client
+
+        c_editor = logged_in(f"clean_editor_{suffix}")
+        c_viewer = logged_in(f"clean_viewer_{suffix}")
+
+        # 只读角色不能清理
+        assert c_viewer.delete("/api/usage", params={"tender_id": str(tender_ids[0])}).status_code == 403
+        assert c_viewer.delete("/api/audit", params={"action": action_name}).status_code == 403
+
+        # 按动作筛选清理审计日志：只删目标动作，并追加一条 audit.clear 留痕
+        before = c_editor.get("/api/audit", params={"action": action_name}).json()
+        assert before["total"] == 2
+        resp = c_editor.delete("/api/audit", params={"action": action_name})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["deleted"] == 2
+        assert c_editor.get("/api/audit", params={"action": action_name}).json()["total"] == 0
+        clear_rows = c_editor.get("/api/audit", params={"action": "audit.clear", "limit": 50}).json()["items"]
+        matched = next(
+            row
+            for row in clear_rows
+            if row["detail"].get("deleted") == 2
+            and row["detail"].get("filters", {}).get("action") == action_name
+        )
+        assert matched["actor_id"] == str(users[0].id)
+        assert matched["actor_name"] == "清理编辑"
+
+        # 按项目清理用量记录：只删目标项目的 Run，并追加 usage.clear 留痕
+        resp = c_editor.delete("/api/usage", params={"tender_id": str(tender_ids[0])})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["deleted"] == 2
+        with SessionLocal() as session:
+            assert session.query(Run).filter(Run.tender_id == tender_ids[0]).count() == 0
+        usage_rows = c_editor.get("/api/audit", params={"action": "usage.clear", "limit": 50}).json()["items"]
+        assert any(
+            row["tender_id"] == str(tender_ids[0]) and row["detail"].get("deleted") == 2
+            for row in usage_rows
+        )
+    finally:
+        with SessionLocal() as session, session.begin():
+            session.query(AuditLog).filter(AuditLog.action == action_name).delete()
+            if tender_ids:
+                session.query(AuditLog).filter(AuditLog.tender_id.in_(tender_ids)).delete()
+            if users:
+                session.query(AuditLog).filter(AuditLog.actor_id.in_([u.id for u in users])).delete()
+        _cleanup([u.id for u in users], tender_ids)

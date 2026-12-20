@@ -8,7 +8,7 @@ type Filter = "all" | "must_fix" | "unverifiable";
 
 const TONE: Record<string, string> = { pass: "ok", must_fix: "bad", unverifiable: "warn" };
 
-export default function BidCheck() {
+export default function BidCheck({ embedded = false }: { embedded?: boolean } = {}) {
   const [docs, setDocs] = useState<BidDoc[]>([]);
   const [tenders, setTenders] = useState<Tender[]>([]);
   const [tenderId, setTenderId] = useState("");
@@ -83,11 +83,17 @@ export default function BidCheck() {
   const issues = current ? filterIssues(current.issues, filter) : [];
 
   return (
-    <div className="page">
-      <section className="page-intro">
-        <p className="eyebrow">合规体检 · 24 条规则 · 页码与红章定位</p>
-        <h1>标书体检</h1>
-      </section>
+    <div className={embedded ? "generate-embedded" : "page"}>
+      {embedded ? (
+        <p className="generate-note">
+          上传一份已有的 .docx 标书（如他方草稿或历史版本），按同一套 24 条规则检查，并可选择一个招标项目对照台账；检查结果会定位到页码与红章。
+        </p>
+      ) : (
+        <section className="page-intro">
+          <p className="eyebrow">合规体检 · 24 条规则 · 页码与红章定位</p>
+          <h1>标书体检</h1>
+        </section>
+      )}
 
       <section className="panel">
         <div

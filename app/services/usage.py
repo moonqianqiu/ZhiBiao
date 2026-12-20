@@ -7,7 +7,7 @@ import threading
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import case, func, literal_column, select
+from sqlalchemy import case, delete, func, literal_column, select
 from sqlalchemy.orm import Session
 
 from app.core.db import SessionLocal
@@ -53,6 +53,15 @@ class UsageRecorder:
                     error=error[:500] if error else None,
                 )
             )
+
+
+def clear_runs(session: Session, tender_id: UUID | None = None) -> int:
+    """清理模型调用用量记录（可按项目过滤），返回删除条数；调用方负责提交。"""
+    stmt = delete(Run)
+    if tender_id is not None:
+        stmt = stmt.where(Run.tender_id == tender_id)
+    result = session.execute(stmt)
+    return int(result.rowcount or 0)
 
 
 def summary(session: Session, tender_id: UUID) -> dict[str, int]:

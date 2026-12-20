@@ -5,20 +5,20 @@ import { api } from "./api";
 import {
   IconChart,
   IconCode,
+  IconDoc,
   IconExternal,
   IconHome,
   IconLayers,
-  IconShield,
   IconTrash,
   IconUser,
   IconUsers,
 } from "./components/Icons";
 import Bidder from "./pages/Bidder";
-import BidCheck from "./pages/BidCheck";
 import Check from "./pages/Check";
 import Decision from "./pages/Decision";
 import ExportPage from "./pages/Export";
 import Facts from "./pages/Facts";
+import Generate from "./pages/Generate";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import Monitor from "./pages/Monitor";
@@ -161,9 +161,9 @@ export default function App() {
                 <IconHome width={16} height={16} />
                 <span>首页</span>
               </NavLink>
-              <NavLink to="/bidcheck" className={navClass}>
-                <IconShield width={16} height={16} />
-                <span>标书体检</span>
+              <NavLink to="/generate" className={navClass}>
+                <IconDoc width={16} height={16} />
+                <span>标书生成</span>
               </NavLink>
               <NavLink to="/bidder" className={navClass}>
                 <IconUsers width={16} height={16} />
@@ -220,8 +220,9 @@ export default function App() {
         <main>
           <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/generate" element={<Generate />} />
             <Route path="/bidder" element={<Bidder />} />
-            <Route path="/bidcheck" element={<BidCheck />} />
+            <Route path="/bidcheck" element={<Navigate to="/generate?tab=bidcheck" replace />} />
             <Route path="/materials" element={<Navigate to="/bidder?tab=performances" replace />} />
             <Route path="/monitor" element={<Monitor />} />
             <Route path="/recycle" element={<Recycle />} />

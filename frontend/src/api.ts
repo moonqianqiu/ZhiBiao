@@ -1293,6 +1293,14 @@ export const api = {
     fetch(`${BASE}/tenders/${id}/purge`, { method: "POST" }).then((r) => json<{ purged: boolean }>(r)),
   usage: (days = 30) =>
     fetch(`${BASE}/usage/summary?days=${days}`).then((r) => json<UsageDashboard>(r)),
+  clearUsage: (tenderId?: string) => {
+    const sp = new URLSearchParams();
+    if (tenderId) sp.set("tender_id", tenderId);
+    const qs = sp.toString();
+    return fetch(`${BASE}/usage${qs ? `?${qs}` : ""}`, { method: "DELETE" }).then((r) =>
+      json<{ deleted: number }>(r),
+    );
+  },
   audit: (params: {
     action?: string;
     result?: string;
@@ -1305,6 +1313,15 @@ export const api = {
     if (params.limit !== undefined) sp.set("limit", String(params.limit));
     if (params.offset !== undefined) sp.set("offset", String(params.offset));
     return fetch(`${BASE}/audit?${sp.toString()}`).then((r) => json<AuditResult>(r));
+  },
+  clearAudit: (params: { action?: string; result?: string } = {}) => {
+    const sp = new URLSearchParams();
+    if (params.action) sp.set("action", params.action);
+    if (params.result) sp.set("result", params.result);
+    const qs = sp.toString();
+    return fetch(`${BASE}/audit${qs ? `?${qs}` : ""}`, { method: "DELETE" }).then((r) =>
+      json<{ deleted: number }>(r),
+    );
   },
   knowledgeDocs: () => fetch(`${BASE}/knowledge`).then((r) => json<KnowledgeDoc[]>(r)),
   knowledgeTypes: () =>
