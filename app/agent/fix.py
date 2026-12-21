@@ -217,7 +217,9 @@ def _run_fix_llm(
     trace: list[dict[str, Any]] = []
     try:
         for step in range(steps + 1):
-            data = client.call_json(system, user)
+            data = client.call_json(
+                system, user, max_tokens=getattr(cfg, "agent_fix_max_tokens", None)
+            )
             calls = tools.extract_tool_calls(data) if tender_id is not None and steps else []
             if not calls:
                 if trace:

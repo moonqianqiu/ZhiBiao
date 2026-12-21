@@ -13,7 +13,8 @@ from app.rules._text import snippet
 from app.rules.base import RuleResult, fix
 from app.rules.context import CheckContext
 
-DURATION = re.compile(r"工\s*期[^\d\n]{0,12}(\d{1,4})\s*(日历天|天|个月|月)")
+# 「施工期」不是招标总工期，避免把“主体施工期计划用时 165 日历天”误判为总工期矛盾
+DURATION = re.compile(r"(?<!施)工\s*期[^\d\n]{0,12}(\d{1,4})\s*(日历天|天|个月|月)")
 VALIDITY = re.compile(r"投标有效期[^\d\n]{0,18}(\d{1,4})\s*(日历天|天|个月|月)")
 
 

@@ -61,8 +61,16 @@ def _llm_call(
 ) -> tuple[str, list[str], str]:
     system = PROMPT_PATH.read_text(encoding="utf-8")
     prompt = f"{user}\n\n{extra}" if extra else user
+    retries = max(0, int(getattr(cfg, "gen_section_retries", 1) or 0))
     try:
-        body = llm.call_text(system, prompt, max_tokens=cfg.gen_max_tokens)
+        for attempt in range(retries + 1):
+            try:
+                body = llm.call_text(system, prompt, max_tokens=cfg.gen_max_tokens)
+                return body, [], "ok"
+            except LLMUnavailable:
+                if attempt >= retries:
+                    raise
+                time.sleep(2)
     except LLMUnavailable as exc:
         draft_line = f"（{title}：模型暂不可用，已降级为结构草稿，需人工补写或重跑。原因：{exc}）"
         body = "\n".join(
@@ -74,7 +82,6 @@ def _llm_call(
             ]
         )
         return body, ["模型不可用，已降级为结构草稿"], "degraded"
-    return body, [], "ok"
 
 
 def write_section(

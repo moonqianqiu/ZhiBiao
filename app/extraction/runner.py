@@ -94,7 +94,11 @@ def _call_window(
 ) -> int:
     """输出被截断时把窗口二分重试；单页仍截断则记警告跳过。"""
     try:
-        data = llm.call_json(system, _render(win, texts))
+        data = llm.call_json(
+            system,
+            _render(win, texts),
+            max_tokens=getattr(getattr(llm, "cfg", None), "extract_max_tokens", None),
+        )
     except LLMTruncated:
         if len(win) <= 1:
             out.warnings.append(f"{name}: 第 {win[0]} 页输出仍被截断，已跳过")

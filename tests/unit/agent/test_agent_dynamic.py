@@ -107,6 +107,36 @@ def test_orchestrator_ask_user_and_finalize() -> None:
     assert d.action == "finalize" and d.phase == "finalizing"
 
 
+def test_full_auto_defers_residual_and_finalizes() -> None:
+    manual = _finding("needs_user", auto=False, source="rule")
+    run = _run(iteration=3, max_iterations=5)
+    run.mode = "full"
+    d = orchestrator.decide_next_action(
+        _FakeSession([manual]), run, _cfg(agent_full_auto_defer_residual=True)
+    )
+    assert d.action == "finalize" and d.phase == "finalizing"
+    assert d.payload["auto_defer"] is True
+
+    stuck = _finding("open")
+    stuck_run = _run(iteration=2, max_iterations=2, state={"round_changed": False})
+    stuck_run.mode = "full"
+    d2 = orchestrator.decide_next_action(
+        _FakeSession([stuck]), stuck_run, _cfg(agent_full_auto_defer_residual=True)
+    )
+    assert d2.action == "finalize" and d2.payload["auto_defer"] is True
+
+
+def test_clear_artifacts_removes_stale_stage_files() -> None:
+    from app.services import pipeline
+
+    tid = uuid4()
+    d = pipeline.artifacts_dir(tid)
+    (d / "outline.json").write_text("{}", encoding="utf-8")
+    assert (d / "outline.json").exists()
+    pipeline.clear_artifacts(tid)
+    assert not d.exists()
+
+
 def test_extract_tool_calls_supports_protocol_variants() -> None:
     calls = tools.extract_tool_calls(
         {"tool_calls": [{"name": "search_facts", "args": {"query": "服务期"}}]}
@@ -125,7 +155,7 @@ def test_fix_subagent_bounded_tool_loop(monkeypatch) -> None:
             self.calls = 0
             self.stage = ""
 
-        def call_json(self, _system: str, _user: str) -> dict:
+        def call_json(self, _system: str, _user: str, **_kwargs) -> dict:
             self.calls += 1
             if self.calls == 1:
                 return {"tool_calls": [{"name": "search_facts", "args": {"query": "服务期"}}]}

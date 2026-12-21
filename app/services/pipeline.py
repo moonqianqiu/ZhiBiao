@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import shutil
 import tempfile
 import time
 from datetime import date, datetime
@@ -85,6 +86,11 @@ def read_artifact(tender_id: UUID, name: str) -> dict | None:
     if not path.exists():
         return None
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def clear_artifacts(tender_id: UUID) -> None:
+    """删除某项目磁盘上的全部阶段产物，确保同名重跑不会复用旧的 parse/extract/outline/gen。"""
+    shutil.rmtree(PROJECT_ROOT / "data" / "artifacts" / str(tender_id), ignore_errors=True)
 
 
 def _materials(session) -> dict:

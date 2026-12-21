@@ -323,7 +323,7 @@ def review_sections(
             batch_user = user
             raw: dict[str, Any] = {}
             for step in range(tool_steps + 1):
-                raw = llm.call_json(system, batch_user)
+                raw = llm.call_json(system, batch_user, max_tokens=cfg.review_max_tokens)
                 calls = tools.extract_tool_calls(raw) if tool_steps else []
                 if not calls:
                     break

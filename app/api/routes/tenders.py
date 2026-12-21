@@ -201,6 +201,8 @@ async def upload_tender(
         path = cfg.upload_dir / f"{tender.id}.pdf"
         path.write_bytes(data)
         repo.reset_pipeline(session, tender.id)
+        # 同名重跑必须清掉旧阶段产物，否则会复用旧 parse/extract/outline，大纲漏章且抽取值陈旧
+        pipeline.clear_artifacts(tender.id)
         # 新文件重新来：旧的扫描页 OCR 结果作废，避免张冠李戴
         ocr.clear_cache(ocr.tender_cache_path(tender.id, cfg))
         tender.page_count = 0

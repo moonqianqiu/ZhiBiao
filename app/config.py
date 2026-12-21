@@ -79,6 +79,7 @@ class Settings(BaseSettings):
 
     # 抽取
     extract_window_chars: int = 3000  # 单次调用最多送多少字
+    extract_max_tokens: int = 4096  # 抽取输出条目较多，1600 容易截断并触发窗口二分
 
     # 生成与检查阈值
     # 章节写作：仅 llm 分支按该并发数并行调用模型；1 表示退回逐章串行
@@ -132,10 +133,13 @@ class Settings(BaseSettings):
 
     # 生成
     gen_max_tokens: int = 3000
+    gen_section_retries: int = 1  # 单章写作超时/失败后重试次数，仍失败才降级为结构草稿
     gen_max_chars_ratio: float = 1.8  # 超过目标字数这个倍数就截断
     gen_banned_words: tuple[str, ...] = ("废标", "无效投标", "取消投标资格", "放弃投标")
     # 独立审查：与写作分开上下文的补充审查（不占 24 条规则编号）
     review_model: str = ""  # 留空则沿用 LLM_MODEL；填了则用独立模型
+    review_max_tokens: int = 4096  # 审查输出 6 条 findings 的 JSON，1600 容易被截断
+    agent_fix_max_tokens: int = 4096  # 修复子 Agent 输出补丁 JSON，1600 容易被截断
     review_batch_chars: int = 9000
     review_max_findings_per_batch: int = 6
     review_max_findings_total: int = 18
@@ -151,6 +155,7 @@ class Settings(BaseSettings):
     agent_max_wall_seconds: int = 1800
     agent_max_llm_calls_per_run: int = 120
     agent_max_no_progress_rounds: int = 2
+    agent_full_auto_defer_residual: bool = True  # 全 AI 自动写标：残留项自动记录为待人工复核，不中断定稿
     agent_context_budget_tokens: int = 24000
     agent_compact_trigger_ratio: float = 0.65
     agent_working_memory_max_tokens: int = 1200

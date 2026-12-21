@@ -28,7 +28,7 @@ class FakeLLM:
         self.payload = payload
         self.calls = 0
 
-    def call_json(self, system: str, user: str) -> dict:
+    def call_json(self, system: str, user: str, **_kwargs) -> dict:
         self.calls += 1
         return self.payload
 

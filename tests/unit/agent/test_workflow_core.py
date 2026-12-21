@@ -402,7 +402,7 @@ class _FakeLLM:
         self.stage = ""
         self.available = True
 
-    def call_json(self, system: str, user: str) -> dict:
+    def call_json(self, system: str, user: str, **_kwargs) -> dict:
         if self.stage == "workflow:review":
             _FakeLLM.review_calls += 1
             if _FakeLLM.fix_calls == 0:

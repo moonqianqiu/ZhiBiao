@@ -107,7 +107,7 @@ class LLMClient:
         choice = resp.choices[0]
         return choice.message.content or "", choice.finish_reason or ""
 
-    def call_json(self, system: str, user: str) -> dict[str, Any]:
+    def call_json(self, system: str, user: str, max_tokens: int | None = None) -> dict[str, Any]:
         if not self.available:
             raise LLMUnavailable("LLM 未配置：请填 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL")
 
@@ -119,7 +119,7 @@ class LLMClient:
         for attempt in range(self.cfg.llm_max_retries + 1):
             json_mode, no_think = capabilities[min(cap_index, len(capabilities) - 1)]
             try:
-                content, finish = self._chat(system, user, json_mode, no_think)
+                content, finish = self._chat(system, user, json_mode, no_think, max_tokens)
                 if finish == "length":
                     raise LLMTruncated("输出被 max_tokens 截断")
                 return _parse_json(content)

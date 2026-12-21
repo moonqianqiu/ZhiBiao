@@ -53,9 +53,25 @@ def decide_next_action(session: Session, run: WorkflowRun, cfg: Any) -> Decision
     iteration = int(run.iteration or 0)
     limit = int(run.max_iterations or cfg.agent_max_iterations)
     hard_limit = max(limit, int(getattr(cfg, "agent_hard_max_iterations", 12) or 12))
+    full_auto = str(getattr(run, "mode", "") or "") == "full" and bool(
+        getattr(cfg, "agent_full_auto_defer_residual", True)
+    )
+
+    def _defer(reason: str, **extra: Any) -> Decision:
+        return Decision(
+            action="finalize",
+            phase="finalizing",
+            reason=reason,
+            payload={"auto_defer": True, "iteration": iteration, **counts, **extra},
+        )
+
     if open_fixable:
         no_progress = int(state.get("no_progress_rounds") or 0)
         if no_progress >= int(cfg.agent_max_no_progress_rounds):
+            if full_auto:
+                return _defer(
+                    f"全自动模式：连续 {no_progress} 轮无进展，保留 {len(open_fixable)} 条未修项为待人工复核并自动收束定稿"
+                )
             return Decision(
                 action="pause_no_progress",
                 reason=f"连续 {no_progress} 轮没有消除同一批问题",
@@ -71,6 +87,12 @@ def decide_next_action(session: Session, run: WorkflowRun, cfg: Any) -> Decision
                     phase="fixing",
                     reason=f"第 {iteration} 轮已实际修复章节，自动把轮次上限从 {limit} 提高到 {new_limit} 继续收敛",
                     payload={"iteration": iteration, "old_limit": limit, "new_limit": new_limit, **counts},
+                )
+            if full_auto:
+                return _defer(
+                    f"全自动模式：已达到修复轮次上限 {limit}，保留 {len(open_fixable)} 条未修项为待人工复核并自动收束定稿",
+                    limit=limit,
+                    hard_limit=hard_limit,
                 )
             return Decision(
                 action="pause_max_iterations",
@@ -97,6 +119,10 @@ def decide_next_action(session: Session, run: WorkflowRun, cfg: Any) -> Decision
             payload={"iteration": iteration, **counts},
         )
     if counts["needs_user"] > 0:
+        if full_auto:
+            return _defer(
+                f"全自动模式：{counts['needs_user']} 条中/高风险问题无自动修复方案，记录为待人工复核并自动继续定稿"
+            )
         return Decision(
             action="ask_user",
             reason=f"有 {counts['needs_user']} 条中/高风险问题不适合自动修改，交由用户确认或人工处理",

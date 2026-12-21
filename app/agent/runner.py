@@ -1120,6 +1120,48 @@ class WorkflowRunner:
                 store.sync_meta(session, run)
                 return
             if decision.action == "finalize" and decision.phase:
+                if run.mode == "full" and decision.payload.get("auto_defer"):
+                    residual = list(
+                        session.scalars(
+                            select(AgentFinding).where(
+                                AgentFinding.run_id == run.id,
+                                AgentFinding.status.in_(("open", "fixing", "needs_user")),
+                            )
+                        )
+                    )
+                    for f in residual:
+                        f.status = "accepted"
+                        f.requires_user_input = False
+                        store.add_memory(
+                            session,
+                            run.id,
+                            "decision_note",
+                            f"全自动模式暂保留待人工复核：第 {f.section_seq} 章 [{f.severity}] {f.issue[:120]}",
+                            section_id=f.section_id,
+                            finding_id=f.id,
+                            iteration=run.iteration,
+                        )
+                    if residual:
+                        state["auto_deferred_count"] = len(residual)
+                        store.add_event(
+                            session,
+                            run.id,
+                            "auto_deferred",
+                            f"全自动模式：{len(residual)} 条未自动修复的问题已记录为待人工复核，不阻塞定稿",
+                            {
+                                "count": len(residual),
+                                "items": [
+                                    {
+                                        "section_seq": f.section_seq,
+                                        "severity": f.severity,
+                                        "issue": f.issue[:160],
+                                    }
+                                    for f in residual[:15]
+                                ],
+                            },
+                            level="warn",
+                        )
+                    review.sync_ai_review(session, run.id, run.tender_id)
                 run.phase = decision.phase
                 state["current_phase"] = decision.phase
                 run.state = state
@@ -1644,6 +1686,7 @@ class WorkflowRunner:
             state = dict(run.state or {})
             allow_rule = bool(state.get("allow_rule_blockers"))
             allow_placeholder = bool(state.get("allow_placeholders"))
+            full_auto = run.mode == "full" and bool(getattr(self.cfg, "agent_full_auto_defer_residual", True))
         missing_fields: list[str] = []
         with SessionLocal() as session:
             bidder = session.scalar(select(BidderProfile).limit(1))
@@ -1657,7 +1700,7 @@ class WorkflowRunner:
                 if not str(getattr(bidder, attr, "") or "").strip():
                     missing_fields.append(label)
         needs_user = [f for f in findings if f.status == "needs_user" and f.severity in ("high", "medium")]
-        if needs_user:
+        if needs_user and not full_auto:
             self._interrupt(
                 run_id,
                 kind="finding_needs_user",
@@ -1675,7 +1718,7 @@ class WorkflowRunner:
                 ],
             )
             return
-        if missing_fields and not allow_placeholder:
+        if missing_fields and not allow_placeholder and not full_auto:
             self._interrupt(
                 run_id,
                 kind="missing_bidder_info",
@@ -1712,7 +1755,7 @@ class WorkflowRunner:
             placeholder_rows = find_placeholders(rows, patterns=self.cfg.placeholder_patterns, limit=200)
             placeholder_count = len(placeholder_rows)
 
-            if must_fix > 0 and not allow_rule:
+            if must_fix > 0 and not allow_rule and not full_auto:
                 must_issues = []
                 for result in getattr(report, "results", []) or []:
                     state_value = getattr(getattr(result, "state", None), "value", str(getattr(result, "state", "")))
@@ -1755,7 +1798,7 @@ class WorkflowRunner:
                     store.sync_meta(session, run)
                     return
 
-            if placeholder_count > 0 and not allow_placeholder:
+            if placeholder_count > 0 and not allow_placeholder and not full_auto:
                 store.raise_interrupt(
                     session,
                     run,
@@ -1790,12 +1833,14 @@ class WorkflowRunner:
             run.phase = "finalizing"
             state = dict(run.state or {})
             state["current_phase"] = "finalizing"
+            deferred_count = int(state.get("auto_deferred_count") or 0)
             state["final_stats"] = {
                 "must_fix": must_fix,
                 "unverifiable": unverifiable,
                 "placeholders": placeholder_count,
                 "open_findings": counts["open"],
                 "needs_user": counts["needs_user"],
+                "auto_deferred": deferred_count,
                 "verified": counts["verified"],
                 "wont_fix": counts["wont_fix"],
             }
@@ -1805,7 +1850,8 @@ class WorkflowRunner:
             run.finished_at = store.utcnow()
             run.summary = (
                 f"AI 流程完成：规则必须修 {must_fix} 项、无法核验 {unverifiable} 项；"
-                f"审查验证通过 {counts['verified']} 条、保留不改 {counts['wont_fix']} 条、待人工 {counts['needs_user']} 条；"
+                f"审查验证通过 {counts['verified']} 条、保留不改 {counts['wont_fix']} 条、待人工 {counts['needs_user']} 条"
+                f"{f'（全自动模式已暂存待人工复核 {deferred_count} 条）' if deferred_count else ''}；"
                 f"待填写 {placeholder_count} 处。导出仍需你手动确认。"
             )
             store.add_event(

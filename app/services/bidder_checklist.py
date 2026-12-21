@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
 
@@ -140,6 +141,21 @@ def build_checklist(session: Session, tender_id: UUID) -> dict[str, Any]:
     if qual_required or val("qualification"):
         for key, label in (("qualification_no", "资质证书编号"), ("qualification_expiry", "资质有效期")):
             add_field(key, label, "资质与认证", "must" if qual_required else "suggest", "资质证书核验")
+    # 资质匹配性：招标文件明确要求的资质名称是否体现在企业资质中
+    qual_source = " ".join(
+        str(f.get("value") or "") for f in facts if "qualification" in str(f.get("fact_key") or "").lower()
+    ) or fact_text
+    for m in re.finditer(r"具备([^；。；]+?资质)", qual_source):
+        raw_need = m.group(1).strip()
+        need = re.sub(r"资质$", "", raw_need).strip()
+        base = re.sub(r"(?:及以上|或以上|以上)$", "", need).strip()
+        base = re.sub(r"(?:三级|二级|一级|甲级|乙级|丙级)$", "", base).strip()
+        if len(base) >= 4 and val("qualification") and base not in val("qualification"):
+            items.append(_item(
+                "qualification.match", f"资质匹配：{base}", "资质与认证", "must", "risk",
+                f"招标文件要求「{raw_need}」，企业资料库资质为「{val('qualification')}」，请补充对应资质或确认是否满足",
+                "招标文件资质要求", "profile",
+            ))
     if _has_any(all_text, ("安全生产许可", "安许")):
         for key, label in (("safety_cert_no", "安全生产许可证编号"), ("safety_cert_expiry", "安全生产许可证有效期")):
             add_field(key, label, "资质与认证", "must", "招标文件要求安全生产许可证")
@@ -198,6 +214,30 @@ def build_checklist(session: Session, tender_id: UUID) -> dict[str, Any]:
     else:
         items.append(_item("personnel", "项目人员配备", "业绩与人员", "must" if people_required else "suggest", "missing",
                            "人员底稿为空，建议补充项目经理、技术负责人等及证书信息", "招标文件人员要求" if people_required else "投标文件常用材料", "personnel"))
+    # 关键岗位与安全考核证书匹配
+    for role_label in ("企业主要负责人", "安全管理人员"):
+        if role_label in all_text:
+            if not any(role_label in _text(p.get("role")) for p in valid_people):
+                items.append(_item(f"personnel.{role_label}", role_label, "业绩与人员", "must", "missing",
+                                   f"招标文件提及「{role_label}」，人员底稿中未配置对应岗位", "招标文件人员要求", "personnel"))
+    cert_all = " ".join(
+        _text(p.get("role")) + " " + _text(p.get("cert_name")) + " " + _text(p.get("cert_no")) + " " + _text(p.get("major"))
+        for p in valid_people
+    )
+    if _has_any(all_text, ("建造师",)):
+        if "建造师" not in cert_all:
+            items.append(_item("personnel.constructor", "建造师注册证书", "业绩与人员", "must", "missing",
+                               "招标文件要求建造师注册证书，人员底稿证书中未体现", "招标文件人员要求", "personnel"))
+        elif "水利水电" in fact_text and "建造师" in fact_text and not (
+            "水利水电" in cert_all and "建造师" in cert_all
+        ):
+            items.append(_item("personnel.constructor.major", "建造师专业匹配", "业绩与人员", "must", "risk",
+                               "招标文件要求水利水电工程专业建造师，人员底稿中建造师专业未体现水利水电", "招标文件人员要求", "personnel"))
+    for level in ("A", "B", "C"):
+        if re.search(rf"{level}\s*类安全生产考核|{level}\s*证", fact_text) and "安全生产考核" in fact_text:
+            if not re.search(rf"(?:水安|建安)?\s*{level}\s*(?:类)?|{level}\s*类安全生产考核", cert_all):
+                items.append(_item(f"personnel.safety_{level}", f"{level} 类安全生产考核合格证书", "业绩与人员", "must", "missing",
+                                   f"招标文件要求 {level} 类安全生产考核合格证书，人员底稿中未体现", "招标文件人员要求", "personnel"))
 
     # 5) 报价
     if _has_any(all_text, ("报价", "开标一览表", "最高限价", "预算金额", "投标总价")):

@@ -92,3 +92,59 @@ def test_matching_performance_clears_subject_risk():
 
 def test_ready_checklist_does_not_need_ack():
     assert bidder_checklist.needs_ack({"ready": True}, {}) is False
+
+
+def test_required_qualification_mismatch_is_flagged():
+    bidder = _bidder(qualification="环保工程专业承包三级")
+    tender = SimpleNamespace(id=uuid4(), filename="供水工程施工.pdf", meta={"quote": {"total": "100"}})
+    session = SimpleNamespace(get=lambda model, _id: bidder if model is BidderProfile else tender)
+    extract = {
+        "facts": [
+            {
+                "fact_key": "qualification_summary",
+                "value": "具备水利水电工程施工总承包三级及以上资质；具有有效的安全生产许可证",
+                "label": "资格要求",
+            }
+        ]
+    }
+    with patch.object(bidder_checklist.pipeline, "read_artifact", return_value=extract):
+        out = bidder_checklist.build_checklist(session, tender.id)
+    keys = {i["key"] for i in out["blocking"]}
+    assert "qualification.match" in keys
+    assert out["ready"] is False
+
+
+def test_context_bidder_block_exposes_extended_material_fields():
+    from app.agent import context
+
+    bidder = _bidder(
+        extra={
+            "performances": [
+                {
+                    "name": "某供水项目",
+                    "proof": "验收证明",
+                    "amount": "100 万元",
+                    "completed_at": "2025-01-01",
+                    "purchaser": "某采购人",
+                    "contract_no": "HT-001",
+                    "subject": "供水施工",
+                    "is_similar": "是",
+                }
+            ],
+            "personnel": [
+                {
+                    "name": "张建国",
+                    "role": "项目经理",
+                    "cert_no": "CERT-1",
+                    "cert_expiry": "2028-01-01",
+                    "cert_name": "二级建造师",
+                    "major": "水利水电工程",
+                    "title": "高级工程师",
+                    "work_years": "15",
+                }
+            ],
+        }
+    )
+    text = context.bidder_block(bidder)
+    assert "采购人：某采购人" in text and "合同编号：HT-001" in text
+    assert "证书名称：二级建造师" in text and "专业：水利水电工程" in text

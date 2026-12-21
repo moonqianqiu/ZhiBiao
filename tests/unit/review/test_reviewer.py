@@ -98,7 +98,7 @@ class FakeReviewLLM:
         self.calls: list[tuple[str, str]] = []
         FakeReviewLLM.instances.append(self)
 
-    def call_json(self, system: str, user: str) -> dict:
+    def call_json(self, system: str, user: str, **_kwargs) -> dict:
         self.calls.append((system, user))
         return {
             "findings": [

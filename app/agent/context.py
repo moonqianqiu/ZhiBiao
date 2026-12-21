@@ -249,9 +249,16 @@ def bidder_block(bidder: BidderProfile | None) -> str:
                 x
                 for x in (
                     f"项目名称：{name}" if name else "",
+                    f"采购人：{item.get('purchaser') or ''}".strip("：") if str(item.get("purchaser") or "").strip() else "",
+                    f"合同编号：{item.get('contract_no') or ''}".strip("：") if str(item.get("contract_no") or "").strip() else "",
                     f"合同金额：{amount}" if amount else "",
+                    f"签订时间：{item.get('signed_at') or ''}".strip("：") if str(item.get("signed_at") or "").strip() else "",
                     f"完成时间：{completed_at}" if completed_at else "",
+                    f"验收时间：{item.get('acceptance_at') or ''}".strip("：") if str(item.get("acceptance_at") or "").strip() else "",
+                    f"标的/服务内容：{item.get('subject') or ''}".strip("：") if str(item.get("subject") or "").strip() else "",
+                    f"是否类似业绩：{item.get('is_similar') or ''}".strip("：") if str(item.get("is_similar") or "").strip() else "",
                     f"证明材料：{proof}" if proof else "",
+                    f"联系人及电话：{item.get('contact') or ''}".strip("：") if str(item.get("contact") or "").strip() else "",
                 )
                 if x
             )
@@ -271,8 +278,15 @@ def bidder_block(bidder: BidderProfile | None) -> str:
                 for x in (
                     f"姓名：{name}" if name else "",
                     f"拟任岗位：{role}" if role else "",
+                    f"证书名称：{item.get('cert_name') or ''}".strip("：") if str(item.get("cert_name") or "").strip() else "",
                     f"证书编号：{cert_no}" if cert_no else "",
                     f"证书有效期：{cert_expiry}" if cert_expiry else "",
+                    f"专业：{item.get('major') or ''}".strip("：") if str(item.get("major") or "").strip() else "",
+                    f"职称：{item.get('title') or ''}".strip("：") if str(item.get("title") or "").strip() else "",
+                    f"学历：{item.get('education') or ''}".strip("：") if str(item.get("education") or "").strip() else "",
+                    f"工作年限：{item.get('work_years') or ''}".strip("：") if str(item.get("work_years") or "").strip() else "",
+                    f"社保缴纳月数：{item.get('social_security_months') or ''}".strip("：") if str(item.get("social_security_months") or "").strip() else "",
+                    f"联系电话：{item.get('phone') or ''}".strip("：") if str(item.get("phone") or "").strip() else "",
                 )
                 if x
             )

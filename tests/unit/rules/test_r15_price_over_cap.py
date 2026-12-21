@@ -42,3 +42,12 @@ def test_unverifiable_when_total_missing() -> None:
     results = rule.evaluate(ctx("300万元", None))
     assert results[0].state is State.UNVERIFIABLE
     assert "总价" in (results[0].reason or "")
+
+
+def test_corrects_obvious_unit_typo_using_budget_fact() -> None:
+    facts = {
+        "budget": FactView(key="budget", value="333.370929", unit="万元", page=9),
+        "price_cap": FactView(key="price_cap", value="333.370929", unit="元", page=9),
+    }
+    c = CheckContext(facts=facts, price=PriceView(total="3200000.00"))
+    assert rule.evaluate(c) == []

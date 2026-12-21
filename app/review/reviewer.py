@@ -268,7 +268,7 @@ def run_review(tender_id: UUID, cfg: Settings, report: Report = _noop) -> dict[s
             f"这一批最多输出 {per_batch} 条 findings，按严重度从高到低。"
         )
         try:
-            raw = llm.call_json(system, user)
+            raw = llm.call_json(system, user, max_tokens=cfg.review_max_tokens)
         except LLMUnavailable as exc:
             raise RuntimeError(f"独立审查调用失败：{exc}") from exc
         cleaned = normalize_findings(raw, bodies, max_findings=per_batch)
