@@ -110,6 +110,7 @@ export default function Generate() {
   }
 
   const readyCount = tenders.filter((t) => t.status === "ready").length;
+  const selectableProfiles = isAdmin ? profiles : profiles.filter((p) => p.can_edit);
 
   return (
     <div className="page">
@@ -194,33 +195,54 @@ export default function Generate() {
                   id="generate-bidder-profile"
                   value={profileId ?? ""}
                   onChange={(e) => setProfileId(e.target.value ? Number(e.target.value) : null)}
+                  disabled={selectableProfiles.length === 0}
                 >
-                  {(isAdmin ? profiles : profiles.filter((p) => p.can_edit)).map((p) => (
+                  {(selectableProfiles.length > 0 ? selectableProfiles : []).map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}（{p.company_name || "未填公司名"}{p.owner_name ? ` · ${p.owner_name}` : ""}）
                     </option>
                   ))}
-                  {profiles.filter((p) => isAdmin || p.can_edit).length === 0 && (
+                  {selectableProfiles.length === 0 && (
                     <option value="">你名下还没有资料</option>
                   )}
                 </select>
-                <small className="muted">
-                  项目会绑定这份资料；编辑者只能选自己名下的资料，要用他人的请先到「投标人资料」复制一份。
-                </small>
+                {selectableProfiles.length === 0 ? (
+                  <div className="upload-profile-empty">
+                    <span>先新建或复制一份自己的投标人资料，上传时才能绑定到项目。</span>
+                    <Link className="button ghost small" to="/bidder">
+                      去投标人资料准备
+                    </Link>
+                  </div>
+                ) : (
+                  <small className="muted">
+                    项目会绑定这份资料；编辑者只能选自己名下的资料，要用他人的请先到「投标人资料」复制一份。
+                  </small>
+                )}
               </div>
               <div
-                className={`dropzone ${dragging ? "dragging" : ""}`}
+                className={`dropzone ${dragging ? "dragging" : ""}${profileId === null ? " locked" : ""}`}
+                aria-disabled={profileId === null}
                 onDragOver={(e) => {
                   e.preventDefault();
-                  setDragging(true);
+                  if (profileId !== null) setDragging(true);
                 }}
                 onDragLeave={() => setDragging(false)}
                 onDrop={(e) => {
                   e.preventDefault();
                   setDragging(false);
+                  if (profileId === null) {
+                    setError("请先到「投标人资料」新建或复制一份自己的资料，再上传招标文件");
+                    return;
+                  }
                   void upload(e.dataTransfer.files?.[0]);
                 }}
-                onClick={() => inputRef.current?.click()}
+                onClick={() => {
+                  if (profileId === null) {
+                    setError("请先到「投标人资料」新建或复制一份自己的资料，再上传招标文件");
+                    return;
+                  }
+                  inputRef.current?.click();
+                }}
               >
                 <input
                   ref={inputRef}
@@ -233,8 +255,18 @@ export default function Generate() {
                   }}
                 />
                 <span className="drop-icon">PDF</span>
-                <strong>{uploading ? "正在上传…" : "拖入招标文件，或点击选择"}</strong>
-                <small>单个 PDF，120MB 以内{mode === "auto" ? " · 自动流程随后在后台启动" : ""}</small>
+                <strong>
+                  {profileId === null
+                    ? "请先准备投标人资料"
+                    : uploading
+                      ? "正在上传…"
+                      : "拖入招标文件，或点击选择"}
+                </strong>
+                <small>
+                  {profileId === null
+                    ? "准备好资料后即可上传 PDF 招标文件"
+                    : `单个 PDF，120MB 以内${mode === "auto" ? " · 自动流程随后在后台启动" : ""}`}
+                </small>
               </div>
             </div>
           </section>
@@ -339,15 +371,12 @@ export default function Generate() {
                         <td className="actions">
                           {isViewer ? (
                             <>
-                              {t.counts.sections > 0 && (
-                                <Link to={`/tenders/${t.id}/overview`}>只读查看</Link>
-                              )}
+                              <Link to={`/tenders/${t.id}/overview`}>只读查看</Link>
                               {t.last_export?.file && (
                                 <a href={api.exportDownloadUrl(t.id, t.last_export.file)} target="_blank" rel="noreferrer">
                                   下载成品
                                 </a>
                               )}
-                              {t.counts.sections === 0 && !t.last_export?.file && <span className="muted">—</span>}
                             </>
                           ) : (
                             <>

@@ -90,7 +90,9 @@ class AuthMiddleware:
         if actor.is_viewer and any(_match(path, p) for p in VIEWER_FORBIDDEN_API):
             await self._deny(scope, receive, send, 403, "forbidden", "只读账号不能访问该功能")
             return
-        if actor.is_viewer and method not in READ_METHODS and path != "/api/auth/password":
+        if actor.is_viewer and method not in READ_METHODS and path != "/api/auth/password" and not (
+            path == "/api/bidcheck" and method == "POST"
+        ):
             await self._deny(scope, receive, send, 403, "read_only", "只读账号不能执行写入操作")
             return
 

@@ -82,8 +82,11 @@ def test_role_gates_docs_and_forbidden_modules() -> None:
             "/api/tenders/recycle-bin",
         ):
             assert c_viewer.get(path).status_code == 403, path
-        # viewer 任何写操作都拒绝（包括体检上传、项目写操作）
-        assert c_viewer.post("/api/bidcheck").status_code == 403
+        # viewer 可上传标书做体检（仅放行 POST /api/bidcheck，缺文件时应到表单校验而不是 403）
+        assert c_viewer.post("/api/bidcheck").status_code == 422
+        # 但其他写操作与删除体检记录仍拒绝
+        assert c_viewer.post("/api/tenders").status_code == 403
+        assert c_viewer.delete("/api/bidcheck/00000000-0000-0000-0000-000000000000").status_code == 403
     finally:
         _cleanup(user_ids, [], [])
 

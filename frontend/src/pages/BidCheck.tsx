@@ -104,7 +104,6 @@ export default function BidCheck({ embedded = false }: { embedded?: boolean } = 
         </section>
       )}
 
-      {!isViewer && (
       <section className="panel">
         <div
           className={`dropzone ${dragging ? "dragging" : ""}`}
@@ -159,15 +158,15 @@ export default function BidCheck({ embedded = false }: { embedded?: boolean } = 
           <p className="muted">语义匹配不可用：{semanticReason}</p>
         )}
       </section>
-      )}
+
       {isViewer && (
-        <div className="alert info">只读访客：可查看已有标书体检记录与问题清单，不能上传、删除或修改。</div>
+        <div className="alert info">只读访客：可上传标书做体检并查看已有记录与问题清单，不能删除记录或修改问题状态。</div>
       )}
 
       {error && <div className="alert bad">{error}</div>}
 
       {docs.length === 0 ? (
-        <p className="empty">还没有体检记录。</p>
+        <p className="empty">{isViewer ? "还没有体检记录。拖一份 .docx 到上方开始体检，或等管理员/编辑者上传后再查看。" : "还没有体检记录。"}</p>
       ) : (
         <>
           <section className="panel">
