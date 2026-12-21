@@ -33,6 +33,7 @@ logs/
 out/
 dist/
 build/
+samples/exports/
 *.docx
 !app/docx/template.docx
 !demo/samples/*.docx

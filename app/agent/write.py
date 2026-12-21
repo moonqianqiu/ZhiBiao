@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from app.agent.context import write_user_prompt
+from app.agent.context import section_score_block, write_user_prompt
 from app.config import Settings
 from app.generation.blocks import (
     blocks_to_text,
@@ -20,6 +20,12 @@ from app.generation.branches import (
     build_placeholder_blocks,
     build_quoted_fallback,
     build_template_blocks,
+)
+from app.generation.commitments import (
+    FALLBACK_WARNING,
+    ensure_commitment_clauses,
+    extract_fact_values,
+    is_commitment_carrier,
 )
 from app.generation.dto import SectionDraft
 from app.generation.postprocess import postprocess
@@ -174,6 +180,12 @@ def write_section(
                 body, warnings, status = body3, warnings + more2 + ["重写后仍命中禁用词"], "failed"
         elif status != "degraded" or processed == "failed":
             status = processed
+        if status not in ("degraded", "failed") and is_commitment_carrier(
+            title, [section_score_block(extract, outline, seq)]
+        ):
+            body, patched = ensure_commitment_clauses(body, extract_fact_values(extract))
+            if patched:
+                warnings.append(FALLBACK_WARNING)
         blocks = split_paragraphs(body)
 
     body = blocks_to_text(blocks) if blocks else ""

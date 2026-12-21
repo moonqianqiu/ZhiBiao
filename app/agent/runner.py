@@ -26,6 +26,13 @@ from app.core.models import (
     TenderFact,
 )
 from app.extraction import extract_all
+from app.generation.blocks import split_paragraphs
+from app.generation.commitments import (
+    FALLBACK_WARNING,
+    ensure_commitment_clauses,
+    extract_fact_values,
+    is_commitment_carrier,
+)
 from app.llm.client import LLMClient
 from app.outline import build_outline
 from app.outline.builder import ScoreItemBrief
@@ -747,6 +754,29 @@ class WorkflowRunner:
                 log.warning("section %s degraded fallback failed: %s", seq, exc)
                 # 最后兜底：最小占位草稿
                 drafts[seq] = write.make_degraded_draft(sec, f"写作失败：{errors.get(seq) or exc}")
+
+        # 大纲里没有任何“承诺/响应类”章节时，把兜底承诺补到本轮写出的第一章模型正文
+        llm_outline = [s for s in sections if (s.get("strategy") or "llm") == "llm"]
+        has_carrier = any(
+            is_commitment_carrier(
+                str(s.get("title") or ""),
+                [context.section_score_block(extract, outline, int(s["seq"]))],
+            )
+            for s in llm_outline
+        )
+        if llm_outline and not has_carrier:
+            facts = extract_fact_values(extract)
+            for sec in llm_outline:
+                d = drafts.get(int(sec["seq"]))
+                if d is None or getattr(d, "status", "") in ("degraded", "failed"):
+                    continue
+                body, patched = ensure_commitment_clauses(d.body, facts)
+                if patched:
+                    d.body = body
+                    d.blocks = split_paragraphs(body)
+                    d.word_count = len(body)
+                    d.warnings.append(FALLBACK_WARNING)
+                break
 
         # 落库
         preserved_blocks: dict[int, Any] = {}

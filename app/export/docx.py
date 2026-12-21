@@ -804,7 +804,19 @@ def _scrub_properties(doc: Document, meta: dict[str, object]) -> None:
 
 def _section_kind(title: str) -> str:
     text = re.sub(r"\s+", "", title)
-    if any(k in text for k in ("开标一览表", "分项报价表", "报价明细", "投标报价表")):
+    if any(
+        k in text
+        for k in (
+            "开标一览表",
+            "唱标一览表",
+            "报价一览表",
+            "分项报价表",
+            "报价明细",
+            "投标报价表",
+            "投标价格明细表",
+            "报价组成一览表",
+        )
+    ) or ("一览表" in text and any(k in text for k in ("开标", "唱标", "报价"))):
         return "quote"
     if any(k in text for k in ("业绩", "类似项目")):
         return "performance"
@@ -862,20 +874,25 @@ def _split_quote_item(item: str) -> tuple[str, str]:
 
 def _special_rows(kind: str, meta: dict[str, object]) -> list[list[str]]:
     if kind == "quote":
+        from app.rules._text import parse_money
+
         quote = meta.get("quote")
         quote = quote if isinstance(quote, dict) else {}
         total = str(quote.get("total") or "").strip()
         items = [str(x).strip() for x in (quote.get("items") or []) if str(x).strip()]
         if not total and not items:
             return []
+        total_money = parse_money(total)
+        total_cell = f"{total_money:,.2f}" if total_money is not None else total
         if not items:
-            return [["项目", "金额"], ["投标总报价", total]]
+            return [["项目", "金额"], ["投标总报价", total_cell]]
         rows = [["序号", "报价项", "金额"]]
         for i, item in enumerate(items, start=1):
             name, amount = _split_quote_item(item)
-            rows.append([str(i), name, amount])
+            money = parse_money(amount) if amount else None
+            rows.append([str(i), name, f"{money:,.2f}" if money is not None else amount])
         if total:
-            rows.append(["合计", "", total])
+            rows.append(["合计", "", total_cell])
         return rows
 
     materials = meta.get("materials")

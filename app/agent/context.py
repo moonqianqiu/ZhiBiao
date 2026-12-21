@@ -10,6 +10,11 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.core.models import AgentMemoryEntry, BidderProfile, WorkflowRun
+from app.generation.commitments import (
+    commitment_checklist,
+    extract_fact_values,
+    is_commitment_carrier,
+)
 
 FACT_LABELS = {
     "project_name": "项目名称",
@@ -301,15 +306,22 @@ def write_user_prompt(
 ) -> str:
     """写作子 Agent 的 ContextPack：把读标依据尽量完整带入每一章。"""
     budget_chars = int(cfg.agent_context_budget_tokens / 0.8)
+    score_text = section_score_block(extract, outline, seq)
+    checklist = (
+        f"\n\n{commitment_checklist(extract_fact_values(extract))}"
+        if strategy == "llm" and is_commitment_carrier(title, [score_text])
+        else ""
+    )
     core = (
         f"【项目台账（权威）】\n{facts_block(extract)}\n\n"
         f"【投标人已维护资料（唯一企业事实来源，只能引用，不得编造）】\n{bidder_text}\n\n"
         f"【本章标题】{title}\n"
         f"【章节策略】{strategy}\n"
         f"【目标字数】约 {target_words} 字\n\n"
-        f"【本章对应评分项与评分标准（必须逐条实质响应）】\n{section_score_block(extract, outline, seq)}\n\n"
+        f"【本章对应评分项与评分标准（必须逐条实质响应）】\n{score_text}\n\n"
         f"【否决条款与红线（严禁触碰）】\n{veto_block(extract)}\n\n"
-        f"【澄清与口径】\n{decision_text}\n"
+        f"【澄清与口径】\n{decision_text}"
+        f"{checklist}\n"
     )
     rest_budget = max(600, int((budget_chars - len(core)) / 0.7))
     material_budget = int(rest_budget * 0.65)

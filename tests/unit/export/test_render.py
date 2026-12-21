@@ -13,14 +13,50 @@ from app.export import render
 def test_auto_prefers_word(monkeypatch) -> None:
     monkeypatch.setattr(render, "_preference", lambda: "auto")
     monkeypatch.setattr(render, "word_available", lambda: True)
+    monkeypatch.setattr(render, "wps_available", lambda: False)
     monkeypatch.setattr(render, "libreoffice_available", lambda: True)
     assert render.resolve_backends() == ["word", "libreoffice"]
     assert render.backend_tag() == "word"
 
 
+def test_auto_uses_wps_between_word_and_libreoffice(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(render, "_preference", lambda: "auto")
+    monkeypatch.setattr(render, "word_available", lambda: True)
+    monkeypatch.setattr(render, "wps_available", lambda: True)
+    monkeypatch.setattr(render, "libreoffice_available", lambda: True)
+    assert render.resolve_backends() == ["word", "wps", "libreoffice"]
+    calls: list[str] = []
+
+    def fail_word(docx_path, pdf_path):
+        calls.append("word")
+        raise RuntimeError("Word COM 不可用")
+
+    def ok_wps(docx_path, pdf_path):
+        calls.append("wps")
+        Path(pdf_path).write_bytes(b"%PDF-1.4")
+
+    monkeypatch.setattr(render, "_convert_with_word", fail_word)
+    monkeypatch.setattr(render, "_convert_with_wps", ok_wps)
+    out = render.convert_to_pdf(tmp_path / "dummy.docx", tmp_path)
+    assert calls == ["word", "wps"]
+    assert out.name == "dummy.pdf" and out.exists()
+
+
+def test_explicit_wps_backend(monkeypatch) -> None:
+    monkeypatch.setattr(render, "_preference", lambda: "wps")
+    monkeypatch.setattr(render, "wps_available", lambda: True)
+    monkeypatch.setattr(render, "word_available", lambda: True)
+    monkeypatch.setattr(render, "libreoffice_available", lambda: True)
+    assert render.resolve_backends() == ["wps"]
+    assert render.backend_tag() == "wps"
+    monkeypatch.setattr(render, "wps_available", lambda: False)
+    assert render.resolve_backends() == []
+
+
 def test_auto_falls_back_to_libreoffice(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(render, "_preference", lambda: "auto")
     monkeypatch.setattr(render, "word_available", lambda: True)
+    monkeypatch.setattr(render, "wps_available", lambda: False)
     monkeypatch.setattr(render, "libreoffice_available", lambda: True)
     calls: list[str] = []
 
@@ -51,6 +87,7 @@ def test_explicit_backend_only(monkeypatch) -> None:
 def test_no_backend_raises_clear_error(monkeypatch) -> None:
     monkeypatch.setattr(render, "_preference", lambda: "auto")
     monkeypatch.setattr(render, "word_available", lambda: False)
+    monkeypatch.setattr(render, "wps_available", lambda: False)
     monkeypatch.setattr(render, "libreoffice_available", lambda: False)
     assert render.backend_tag() == "none"
     with pytest.raises(RuntimeError, match="没有可用的 docx 转 PDF 后端"):

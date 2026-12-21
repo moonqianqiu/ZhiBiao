@@ -24,6 +24,12 @@ from app.generation.branches import (
     build_quoted_fallback,
     build_template_blocks,
 )
+from app.generation.commitments import (
+    FALLBACK_WARNING,
+    commitment_checklist,
+    ensure_commitment_clauses,
+    is_commitment_carrier,
+)
 from app.generation.dto import GenerateResult, SectionDraft
 from app.generation.postprocess import postprocess
 from app.llm.client import LLMClient, LLMUnavailable
@@ -65,11 +71,17 @@ def _user_prompt(
 ) -> str:
     wants = "\n".join(f"- {x}" for x in factors) if factors else "- （本章不对应具体评分项，按招标文件常规要求写）"
     material = f"\n\n{material_block}" if material_block.strip() else ""
+    checklist = (
+        f"\n\n{commitment_checklist(facts)}"
+        if sec.strategy == "llm" and is_commitment_carrier(sec.title, factors)
+        else ""
+    )
     return (
         f"【项目信息】\n{_facts_block(facts)}\n\n"
         f"【本章标题】{sec.title}\n\n"
         f"【本章要应答的评审因素】\n{wants}\n\n"
         f"【目标字数】约 {sec.target_words} 字"
+        f"{checklist}"
         f"{material}\n\n"
         "请开始写正文。"
     )
@@ -167,6 +179,10 @@ def write_section(
                 body, warnings, status = body3, warnings + more2 + ["重写后仍命中禁用词"], "failed"
         elif status != "degraded" or processed == "failed":
             status = processed
+        if is_commitment_carrier(sec.title, factors) and status not in ("degraded", "failed"):
+            body, patched = ensure_commitment_clauses(body, facts)
+            if patched:
+                warnings.append(FALLBACK_WARNING)
         blocks = split_paragraphs(body)
 
     body = blocks_to_text(blocks) if blocks else ""
@@ -256,6 +272,25 @@ def write_all(
             drafts.append(draft)
             if progress:
                 progress(draft)
+
+    # 整本生成且大纲里没有任何“承诺/响应类”章节时，把兜底承诺补到第一章模型正文，
+    # 避免全 AI 写标漏掉 R14 要求的基本承诺事项。
+    if only is None:
+        llm_secs = [s for s in picked if s.strategy == "llm"]
+        has_carrier = any(
+            is_commitment_carrier(s.title, factors_by_section.get(s.seq, [])) for s in llm_secs
+        )
+        if llm_secs and not has_carrier:
+            for draft in drafts:
+                if draft.strategy != "llm" or draft.status in ("degraded", "failed"):
+                    continue
+                body, patched = ensure_commitment_clauses(draft.body, facts)
+                if patched:
+                    draft.body = body
+                    draft.blocks = split_paragraphs(body)
+                    draft.word_count = len(body)
+                    draft.warnings.append(FALLBACK_WARNING)
+                break
 
     stats: dict[str, float | int] = {
         "sections": len(drafts),

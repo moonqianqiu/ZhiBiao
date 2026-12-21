@@ -247,7 +247,7 @@ export default function ExportPage() {
               disabled={templateBusy || !tender}
               onChange={(e) => void changeTemplate(e.target.value)}
             >
-              <option value="auto">自动推荐（默认模板）</option>
+              <option value="auto">自动推荐（按项目模式匹配模板）</option>
               <option value="builtin">内置版式</option>
               {tender?.template_selected &&
               tender.template_selected !== "auto" &&

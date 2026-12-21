@@ -515,6 +515,30 @@ def resolve_project_template(
                 "effective_bid_mode": effective,
             }
         if not _compatible(default, effective):
+            # 默认模板不适用于当前模式（如暗标遇到明标默认模板）：优先从模板库挑兼容模板，
+            # 暗标模板优先于通用模板，都没有文件可用时才回退内置版式。
+            candidates: list[dict[str, Any]] = []
+            for entry in entries:
+                if entry is default or not _compatible(entry, effective):
+                    continue
+                if not library_template_path(str(entry.get("id"))).is_file():
+                    continue
+                candidates.append(entry)
+            if effective == "dark":
+                candidates.sort(key=lambda e: 0 if e.get("bid_mode") == "dark" else 1)
+            if candidates:
+                picked = candidates[0]
+                mode_label = "暗标模板" if picked.get("bid_mode") == "dark" else "通用模板"
+                return {
+                    "path": library_template_path(str(picked.get("id"))),
+                    "id": str(picked.get("id")),
+                    "name": str(picked.get("name") or mode_label),
+                    "bid_mode": str(picked.get("bid_mode") or "both"),
+                    "source": "recommended",
+                    "selected": "auto",
+                    "reason": f"默认模板不适用于当前模式，已自动推荐兼容的{mode_label}",
+                    "effective_bid_mode": effective,
+                }
             return {
                 "path": None,
                 "id": "",

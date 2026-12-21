@@ -327,3 +327,35 @@ def test_export_keeps_real_quote_tables_and_avoids_duplicate_generic_table(tmp_p
     text = "\n".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
     assert "人民币贰佰捌拾陆万元整" in text
     assert text.count("¥2,860,000.00") == 1
+
+
+def test_quote_title_variants_inject_quote_table(tmp_path) -> None:
+    from app.export.docx import _section_kind
+
+    for title in ("开标（唱标）一览表", "投标总报价组成一览表", "投标价格明细表"):
+        assert _section_kind(title) == "quote"
+    gen = {
+        "sections": [
+            {
+                "seq": 1,
+                "title": "格式一：开标（唱标）一览表",
+                "strategy": "template",
+                "blocks": [
+                    {"type": "text", "text": "（按招标文件格式填写：开标（唱标）一览表）"},
+                    {"type": "text", "text": "投标人（盖章）：示例环境科技有限公司"},
+                ],
+            }
+        ]
+    }
+    meta = {
+        "project_name": "测试项目",
+        "quote": {"items": ["物资采购费 2400000"], "total": "2860000"},
+    }
+    path = export_docx(gen, meta, tmp_path / "quote_variant.docx")
+    doc = Document(str(path))
+    headers = [[c.text.strip() for c in t.rows[0].cells] for t in doc.tables]
+    assert ["序号", "报价项", "金额"] in headers
+    cells = "\n".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
+    assert "物资采购费" in cells
+    assert "2,400,000.00" in cells
+    assert "2,860,000.00" in cells

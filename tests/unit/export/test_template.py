@@ -259,11 +259,24 @@ def test_resolve_project_template_recommends_and_protects_dark(template_library,
 
     info_open = resolve_project_template(None, tender, effective_mode="open")
     assert info_open["path"] is not None
-    # 自动推荐遇到暗标：明标默认模板必须被拦住，回退内置
+    # 自动推荐遇到暗标：明标默认模板必须被拦住，模板库无兼容模板时回退内置
     info_dark = resolve_project_template(None, tender, effective_mode="dark")
     assert info_dark["path"] is None
     assert info_dark["source"] == "builtin"
     assert "暗标" in info_dark["reason"]
+
+    # 模板库存在通用模板时优先推荐通用模板（暗标专属模板排在其后）
+    both_tpl = create_library_template(
+        "通用.docx",
+        _template_bytes(tmp_path, "both.docx", header="项目名称"),
+        name="通用模板",
+        bid_mode="both",
+    )
+    info_both = resolve_project_template(None, tender, effective_mode="dark")
+    assert info_both["source"] == "recommended"
+    assert info_both["id"] == both_tpl["id"]
+    assert info_both["path"] is not None and info_both["path"].is_file()
+    assert "通用模板" in info_both["reason"]
 
     dark_tpl = create_library_template(
         "暗标.docx",
@@ -271,6 +284,13 @@ def test_resolve_project_template_recommends_and_protects_dark(template_library,
         name="暗标模板",
         bid_mode="dark",
     )
+    # 暗标专属模板优先级高于通用模板
+    info_dark_auto = resolve_project_template(None, tender, effective_mode="dark")
+    assert info_dark_auto["source"] == "recommended"
+    assert info_dark_auto["id"] == dark_tpl["id"]
+    assert "暗标模板" in info_dark_auto["reason"]
+    # 明标项目仍走默认模板
+    assert resolve_project_template(None, tender, effective_mode="open")["source"] == "default"
     tender.meta = {"template_id": dark_tpl["id"]}
     info_selected = resolve_project_template(None, tender, effective_mode="dark")
     assert info_selected["source"] == "selected"
