@@ -83,6 +83,7 @@ def extract_all(
 
     _merge(result)
     _repair_deadline(result, texts)
+    _repair_project_code(result, texts)
     return result
 
 
@@ -193,6 +194,23 @@ def _absorb(data: dict, texts: dict[int, str], page_count: int, out: FactSet) ->
     return added
 
 
+def _normalize_price_cap_unit(facts: list[FactItem]) -> None:
+    """招标公告偶发单位笔误：投资额写“333.370929 万元”，合同估算价写“333.370929 元”。
+
+    数值完全相同、单位一个是万元一个是元时，把限价的单位跟随预算/投资额，
+    避免开标一览表等导出内容显示成“333.370929 元”。
+    """
+    by_key = {f.fact_key: f for f in facts}
+    budget = by_key.get("budget")
+    cap = by_key.get("price_cap")
+    if budget is None or cap is None:
+        return
+    budget_unit = (budget.unit or "").strip()
+    cap_unit = (cap.unit or "").strip()
+    if "万" in budget_unit and cap_unit == "元" and budget.value.strip() == cap.value.strip():
+        cap.unit = budget_unit
+
+
 def _merge(result: FactSet) -> None:
     best: dict[str, FactItem] = {}
     for f in result.facts:
@@ -200,6 +218,7 @@ def _merge(result: FactSet) -> None:
         if cur is None or _fact_rank(f) > _fact_rank(cur):
             best[f.fact_key] = f
     result.facts = [best[k] for k in FACT_KEYS if k in best]
+    _normalize_price_cap_unit(result.facts)
 
     seen: set[tuple[str, int | None]] = set()
     merged_scores: list[ScoreItemDTO] = []
@@ -331,6 +350,66 @@ def _repair_deadline(result: FactSet, texts: dict[int, str]) -> None:
         if suspicious or len(existing.value) > 60:
             # 条件句不是截止时间；宁可不展示，也不是把一整句废标条件当成日期。
             result.facts = [f for f in result.facts if f.fact_key != "deadline"]
+
+
+_PROJECT_CODE_RE = re.compile(
+    r"(?:招标项目编号|项目编号|招标编号|采购项目编号|采购计划编号|计划编号|采购编号|项目代码)"
+    r"\s*[：:]\s*([^\n，,；;。]{2,40})"
+)
+# 字段名后面紧跟的下一行可能是别的条目（“3.项目编号：\n4.采购方式：公开招标”），
+# 模型偶尔会把“采购方式：公开招标”这类相邻行错当成项目编号。
+_CODE_REJECT_TOKENS = ("采购方式", "公开招标", "邀请招标", "竞争性磋商", "项目名称", "预算金额", "招标人", "采购人")
+
+
+def _valid_project_code(value: str) -> bool:
+    v = (value or "").strip()
+    if len(v) < 2 or len(v) > 40 or _is_placeholder(v):
+        return False
+    if any(tok in v for tok in _CODE_REJECT_TOKENS):
+        return False
+    if re.match(r"^\d+\s*[.．、]", v):
+        return False
+    if "：" in v or ":" in v:
+        return False
+    if re.fullmatch(r"[\s年月日/．.\-—_]+", v) or ("年" in v and "月" in v and "日" in v):
+        return False
+    if v.startswith(("见", "详见", "无", "／", "/")):
+        return False
+    return True
+
+
+def _scan_project_code(texts: dict[int, str]) -> FactItem | None:
+    """模型只在编号是纯数字/字母时才填 project_code；像「以交易系统生成编号为准」这类
+    合法表述会被漏掉，导致所有模板章残留【待填写：项目编号】，这里按原文兜底补一次。"""
+    for page_no in sorted(texts):
+        text = texts.get(page_no) or ""
+        for m in _PROJECT_CODE_RE.finditer(text):
+            value = " ".join(m.group(1).split()).strip(" （）()")
+            if not _valid_project_code(value):
+                continue
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            line_end = text.find("\n", m.end())
+            quote = text[line_start : line_end if line_end != -1 else len(text)].strip()
+            return FactItem(
+                fact_key="project_code",
+                value=value[:40],
+                page=page_no,
+                source_quote=quote[:160],
+                state="ok",
+            )
+    return None
+
+
+def _repair_project_code(result: FactSet, texts: dict[int, str]) -> None:
+    existing = next((f for f in result.facts if f.fact_key == "project_code" and f.state == "ok"), None)
+    if existing is not None and _valid_project_code(existing.value):
+        return
+    found = _scan_project_code(texts)
+    if found is not None:
+        result.facts = [f for f in result.facts if f.fact_key != "project_code"] + [found]
+    elif existing is not None:
+        # 宁可不展示，也不把“4.采购方式：公开招标”当成项目编号回填到所有格式章。
+        result.facts = [f for f in result.facts if f.fact_key != "project_code"]
 
 
 def _int(v: object) -> int | None:

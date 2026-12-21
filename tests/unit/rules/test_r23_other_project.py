@@ -97,3 +97,29 @@ def test_leading_year_is_trimmed_in_message() -> None:
     got = rule.evaluate(out)
     assert got
     assert "「某区总工会职工慰问品采购项目」" in got[0].message
+
+def test_project_name_with_extra_project_suffix_and_jingkai_prefix_is_not_flagged() -> None:
+    """台账名「2026-2027 年经开区职工会员普惠活动」，正文写「经开区职工会员普惠活动项目」不能报。"""
+    ctx_ = ctx(
+        "围绕经开区职工会员普惠活动项目开展物资采购与配送，服务对象为北京经济技术开发区总工会及代理机构华诚博远工程咨询有限公司。",
+        project="2026-2027 年经开区职工会员普惠活动",
+    )
+    assert rule.evaluate(ctx_) == []
+
+
+def test_local_service_branch_address_is_not_other_project() -> None:
+    """“洛阳市偃师区本地服务网点（项目服务网点…）”是地址描述，不能当成其他项目名。"""
+    ctx_ = ctx(
+        "我公司已设立河南省洛阳市偃师区本地服务网点（项目服务网点，电话0379-88886699），并配置售后人员12名。",
+        project="偃师区智慧城管建设项目信息化服务",
+    )
+    assert rule.evaluate(ctx_) == []
+
+
+def test_local_regulation_about_construction_is_not_other_project() -> None:
+    """“北京市及密云区关于建设工程文明施工的有关规定”是法规引用，不能当成其他项目名。"""
+    ctx_ = ctx(
+        "施工期间严格执行北京市及密云区关于建设工程文明施工和扬尘污染防治的有关规定。",
+        project="密云区太师屯镇龙潭沟供水工程",
+    )
+    assert rule.evaluate(ctx_) == []

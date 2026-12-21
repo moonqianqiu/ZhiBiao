@@ -6,8 +6,12 @@
 
 from __future__ import annotations
 
+import re
+
 from app.rules.base import RuleResult, fix, unknown
 from app.rules.context import CheckContext
+
+_QUANTITATIVE_REQ = re.compile(r"[≥≤＞＜]|不少于|不低于|不小于|不大于|不超过|至少|以上|以内|规格|尺寸")
 
 NORMALIZE = {
     "none": "none",
@@ -76,11 +80,16 @@ class TechnicalDeviationRule:
     severity = "major"
 
     def evaluate(self, ctx: CheckContext) -> list[RuleResult]:
+        rows = [x for x in ctx.tech_params if x.item.strip()]
         chapter = _find_chapter(ctx.sections)
         if chapter is None:
+            # 施工类招标常把技术标准并入施工组织设计，没有独立参数对照表；
+            # 若提取到的仅是执行标准/规范类非量化条款，按“不适用”处理，
+            # 不把缺少参数表章节误报成待人工判定。
+            if rows and not any(_QUANTITATIVE_REQ.search(x.required or "") for x in rows):
+                return []
             return [unknown(self.id, "标书没有技术参数章节")]
 
-        rows = [x for x in ctx.tech_params if x.item.strip()]
         if not rows:
             # 「施工组织设计与技术方案」这类纯技术方案章不是参数对照表；
             # 施工类招标没有技术参数偏离表时，本规则不适用，别拿“对照表为空”报无法判定。

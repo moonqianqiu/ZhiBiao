@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +24,7 @@ from sqlalchemy import select
 from app.config import PROJECT_ROOT, Settings
 from app.core.db import SessionLocal
 from app.core.models import Section, Tender
-from app.llm.client import LLMClient, LLMUnavailable
+from app.llm.client import LLMClient, LLMTruncated, LLMUnavailable
 from app.services.usage import UsageRecorder
 
 log = logging.getLogger("zhibiao.review")
@@ -171,6 +172,17 @@ def normalize_findings(
         issue = _clean_text(item.get("issue"), 400)
         if not issue:
             continue
+        suggestion_seed = _clean_text(item.get("suggestion"), 400)
+        # 模型偶尔把“核对后与资料一致，无问题”的正面确认也写进 findings，直接丢弃。
+        _positive = issue + suggestion_seed
+        if re.search(
+            r"(无问题|与(?:资料|台账|招标文件|原文)[^。；\n]{0,12}一致|无需修改|无需整改|无需调整)",
+            _positive,
+        ) and not re.search(
+            r"(不一致|不符|缺少|缺失|未提供|未附|未记载|未列|编造|张冠李戴|矛盾|错误|风险|应改为|需补充|建议删除|建议补充|未落实|残留|占位)",
+            _positive,
+        ):
+            continue
         quote = _clean_text(item.get("quote"), 120)
         seq_raw = item.get("section_seq", item.get("seq"))
         try:
@@ -262,16 +274,24 @@ def run_review(tender_id: UUID, cfg: Settings, report: Report = _noop) -> dict[s
     for idx, batch in enumerate(batches, start=1):
         report(12 + int(72 * (idx - 1) / len(batches)), f"独立复核：第 {idx}/{len(batches)} 批章节")
         chapter_text = "\n\n".join(text for _seq, text in batch)
+        batch_limit = per_batch
         user = (
             f"{context}\n\n"
             f"【待审查成稿（第 {idx}/{len(batches)} 批）】\n{chapter_text}\n\n"
-            f"这一批最多输出 {per_batch} 条 findings，按严重度从高到低。"
+            f"这一批最多输出 {batch_limit} 条 findings，按严重度从高到低。"
         )
         try:
-            raw = llm.call_json(system, user, max_tokens=cfg.review_max_tokens)
+            try:
+                raw = llm.call_json(system, user, max_tokens=cfg.review_max_tokens)
+            except LLMTruncated:
+                if batch_limit <= 2:
+                    raise
+                batch_limit = max(1, batch_limit // 2)
+                user = user.replace(f"最多输出 {per_batch} 条", f"最多输出 {batch_limit} 条")
+                raw = llm.call_json(system, user, max_tokens=cfg.review_max_tokens)
         except LLMUnavailable as exc:
             raise RuntimeError(f"独立审查调用失败：{exc}") from exc
-        cleaned = normalize_findings(raw, bodies, max_findings=per_batch)
+        cleaned = normalize_findings(raw, bodies, max_findings=batch_limit)
         for item in cleaned:
             key = (item["section_seq"], item["quote"][:40], item["issue"][:40])
             if key in seen_global:

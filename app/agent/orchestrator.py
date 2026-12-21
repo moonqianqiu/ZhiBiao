@@ -36,6 +36,51 @@ def _counts(findings: list[AgentFinding]) -> dict[str, int]:
     }
 
 
+def frozen_section_seqs(state: dict[str, Any] | None, cfg: Any) -> set[int]:
+    """已经反复修过、再改就容易来回振荡的章节序号集合。"""
+    counts = (state or {}).get("section_fix_counts") or {}
+    limit = max(1, int(getattr(cfg, "agent_max_section_fix_rounds", 2) or 2))
+    out: set[int] = set()
+    for key, value in counts.items():
+        try:
+            seq = int(key)
+            used = int(value)
+        except (TypeError, ValueError):
+            continue
+        if used >= limit:
+            out.add(seq)
+    return out
+
+
+def resolve_passed_rule_findings(findings: list[Any], report: Any) -> list[Any]:
+    """定稿复核后，把当前规则已通过的规则类 finding 从待人工/已暂存改为已解决。
+
+    全自动模式会在定稿前先把规则 finding 暂存为 accepted，随后定稿自动回填
+    可能消除 R21/R24 等占位/签章问题；若不回写状态，审查台账会继续显示早已
+    不存在的占位章节。这里只处理来源为 rule 且当前规则状态明确为 pass 的条目。
+    """
+    states: dict[str, str] = {}
+    for result in getattr(report, "results", []) or []:
+        rule_id = str(getattr(result, "rule_id", "") or "").strip()
+        if not rule_id:
+            continue
+        state = getattr(result, "state", "")
+        value = getattr(state, "value", state)
+        states[rule_id] = str(value or "").strip()
+    resolved: list[Any] = []
+    for finding in findings:
+        if str(getattr(finding, "source", "") or "") != "rule":
+            continue
+        if str(getattr(finding, "status", "") or "") not in ("accepted", "needs_user"):
+            continue
+        if states.get(str(getattr(finding, "rule_id", "") or "")) != "pass":
+            continue
+        finding.status = "verified"
+        finding.requires_user_input = False
+        resolved.append(finding)
+    return resolved
+
+
 def decide_next_action(session: Session, run: WorkflowRun, cfg: Any) -> Decision:
     """主 Agent 的调度核心：固定阶段的入口都收敛到这里，由台账事实决定下一步。"""
     findings = list(session.scalars(select(AgentFinding).where(AgentFinding.run_id == run.id)))

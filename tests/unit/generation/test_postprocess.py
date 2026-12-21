@@ -59,6 +59,36 @@ def test_rewrites_resource_count_after_noun() -> None:
     assert any("资源数量占位" in w for w in warnings)
 
 
+def test_removes_labeled_vehicle_plate_placeholders() -> None:
+    body = (
+        "重型厢式货车按项目需求配置（车牌号：【待填写】），用于重型设备运输；"
+        "中型厢式货车按项目需求配置（车牌号：【待填写】），用于编织布运输。"
+        "另：车牌号：【待填写】，随车附行驶证。"
+    )
+    out, warnings, _ = run(body, target=100)
+    assert "【待填写】" not in out
+    assert "车牌号" not in out
+    assert "（）" not in out
+    assert "重型厢式货车按项目需求配置，用于重型设备运输" in out
+    assert any("资源数量占位" in w for w in warnings)
+
+
+def test_rewrites_placeholder_service_time() -> None:
+    body = "建立24小时响应机制，对职工反馈的物资质量问题在【待填写】小时内予以处理，并做好回访记录。"
+    out, warnings, _ = run(body, target=100)
+    assert "【待填写】" not in out
+    assert "及时予以处理" in out
+    assert "在及时" not in out
+    assert any("资源数量占位" in w for w in warnings)
+
+
+def test_rewrites_feedback_time_placeholder() -> None:
+    body = "承诺质保期内免费更换不合格产品，并在接到反馈后【待填写】小时内响应，及时完成退换货处理。"
+    out, _, _ = run(body, target=100)
+    assert "【待填写】" not in out
+    assert "接到反馈后及时响应" in out
+
+
 def test_banned_word_marks_failed() -> None:
     _, warnings, status = run("如不满足将导致废标。", target=100)
     assert status == "failed"
@@ -84,3 +114,13 @@ def test_quoted_mode_skips_length_and_banned() -> None:
     assert status == "ok"
     assert warnings == []
     assert "投标无效" in out
+
+
+def test_rewrites_day_placeholder_schedule() -> None:
+    body = "合同签订后【待填写】日内完成生产备货；收到通知后【待填写】小时内启动发运；【待填写】日内完成交付。"
+    out, warnings, _ = run(body, target=100)
+    assert "【待填写】" not in out
+    assert "合同签订后在约定工期内完成生产备货" in out
+    assert "收到通知后及时启动发运" in out
+    assert "在约定工期内完成交付" in out
+    assert any("资源数量占位" in w for w in warnings)

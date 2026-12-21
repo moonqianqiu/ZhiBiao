@@ -140,7 +140,7 @@ class Settings(BaseSettings):
     gen_banned_words: tuple[str, ...] = ("废标", "无效投标", "取消投标资格", "放弃投标")
     # 独立审查：与写作分开上下文的补充审查（不占 24 条规则编号）
     review_model: str = ""  # 留空则沿用 LLM_MODEL；填了则用独立模型
-    review_max_tokens: int = 4096  # 审查输出 6 条 findings 的 JSON，1600 容易被截断
+    review_max_tokens: int = 8192  # 审查输出最多 6 条 findings 的 JSON；4096 在章节多/问题多时会被截断
     agent_fix_max_tokens: int = 8192  # 修复子 Agent 输出补丁/重写 JSON，4096 在长章节仍可能被截断
     review_batch_chars: int = 9000
     review_max_findings_per_batch: int = 6
@@ -157,6 +157,8 @@ class Settings(BaseSettings):
     agent_max_wall_seconds: int = 1800
     agent_max_llm_calls_per_run: int = 120
     agent_max_no_progress_rounds: int = 2
+    # 同一章节被修复子 Agent 连续改动的轮次上限：超过后自动冻结，避免“删了又加”的振荡循环。
+    agent_max_section_fix_rounds: int = 2
     agent_full_auto_defer_residual: bool = True  # 全 AI 自动写标：残留项自动记录为待人工复核，不中断定稿
     agent_context_budget_tokens: int = 24000
     agent_compact_trigger_ratio: float = 0.65

@@ -187,3 +187,30 @@ def test_run_review_uses_independent_context_and_persists(review_tender) -> None
         meta = tender.meta
     assert meta["ai_review"]["findings"][0]["category"] == "响应深度"
     assert (PROJECT_ROOT / "data" / "artifacts" / str(tender_id) / "review.json").exists()
+
+def test_normalize_findings_drops_positive_confirmations() -> None:
+    raw = {
+        "findings": [
+            {
+                "severity": "high",
+                "category": "台账一致性",
+                "section_seq": 13,
+                "quote": "项目经理张建国持有信息系统项目管理师证书",
+                "issue": "正文称张建国持信息系统项目管理师证书，与资料一致，无问题。",
+                "suggestion": "无需修改",
+            },
+            {
+                "severity": "high",
+                "category": "台账一致性",
+                "section_seq": 13,
+                "quote": "项目经理张建国持有信息系统项目管理师证书",
+                "issue": "正文称张建国持信息系统项目管理师证书，但资料中张建国为水利水电工程二级建造师，证书与资料不一致。",
+                "suggestion": "按资料实际证书改写",
+            },
+        ]
+    }
+    out = reviewer.normalize_findings(
+        raw, {13: "项目经理张建国持有信息系统项目管理师证书。"}, max_findings=10
+    )
+    assert len(out) == 1
+    assert "不一致" in out[0]["issue"]

@@ -138,3 +138,75 @@ def test_rejects_are_deduped():
     }
     r = extract_all(_parsed(), FakeLLM(payload), CFG, modules=("reject",))
     assert len(r.rejects) == 1
+
+def test_project_code_scan_accepts_system_generated_statement_and_skips_blank_form() -> None:
+    parsed = ParsedTender(
+        source="fake",
+        page_count=3,
+        pages=[
+            ParsedPage(page_no=1, text="招标公告\n密云区太师屯镇龙潭沟供水工程\n（招标项目编号：以北京市公共资源综合交易系统生成编号为准），现进行公开招标"),
+            ParsedPage(page_no=2, text="投标文件格式\n项目编号：\n年 月 日"),
+            ParsedPage(page_no=3, text="格式\n项目编号： 年 月 日"),
+        ],
+        sections=[ParsedSection(seq=1, title="招标公告", start_page=1, end_page=3)],
+    )
+    r = extract_all(parsed, FakeLLM({"facts": []}), CFG, modules=("basic",))
+    got = next(f for f in r.facts if f.fact_key == "project_code")
+    assert got.value == "以北京市公共资源综合交易系统生成编号为准"
+    assert got.page == 1
+    assert got.state == "ok"
+
+
+def test_price_cap_unit_follows_budget_when_same_number_in_yuan() -> None:
+    from app.extraction.dto import FactItem, FactSet
+    from app.extraction.runner import _merge
+
+    result = FactSet(
+        facts=[
+            FactItem(fact_key="budget", value="333.370929", unit="万元", page=9, state="ok"),
+            FactItem(fact_key="price_cap", value="333.370929", unit="元", page=9, state="ok"),
+        ]
+    )
+    _merge(result)
+    cap = next(f for f in result.facts if f.fact_key == "price_cap")
+    assert cap.unit == "万元"
+
+    other = FactSet(
+        facts=[
+            FactItem(fact_key="budget", value="333.370929", unit="万元", page=9, state="ok"),
+            FactItem(fact_key="price_cap", value="300.00", unit="元", page=9, state="ok"),
+        ]
+    )
+    _merge(other)
+    assert next(f for f in other.facts if f.fact_key == "price_cap").unit == "元"
+
+
+def test_project_code_rejects_next_line_purchase_method_and_prefers_plan_code() -> None:
+    parsed = ParsedTender(
+        source="fake",
+        page_count=2,
+        pages=[
+            ParsedPage(
+                page_no=1,
+                text="3.项目编号：\n4.采购方式：公开招标\n采购计划编号：2026NCZ(WZ)002976",
+            ),
+            ParsedPage(page_no=2, text="投标文件格式\n项目编号："),
+        ],
+        sections=[ParsedSection(seq=1, title="招标公告", start_page=1, end_page=2)],
+    )
+    llm = FakeLLM(
+        {
+            "facts": [
+                {
+                    "fact_key": "project_code",
+                    "value": "4.采购方式：公开招标",
+                    "page": 1,
+                    "source_quote": "3.项目编号：\n4.采购方式：公开招标",
+                    "state": "ok",
+                }
+            ]
+        }
+    )
+    r = extract_all(parsed, llm, CFG, modules=("basic",))
+    got = next(f for f in r.facts if f.fact_key == "project_code")
+    assert got.value == "2026NCZ(WZ)002976"

@@ -134,6 +134,60 @@ def test_price_sheet_form_with_lot_label_replaces_builtin_price_chapter() -> Non
     assert result.mapping[1] == sheet.seq
 
 
+def test_narrative_format_chapters_are_written_and_absorb_same_name_scores() -> None:
+    """格式章里的自拟章节不能变成空模板，同名评分项应挂到该章而不是另起重复章节。"""
+    fs = [
+        FormItem(title="开标一览表", page=64),
+        FormItem(title="项目实施方案", page=70, requirement="需根据采购内容及评审因素提供，无固定格式"),
+        FormItem(title="质保措施及承诺", page=70, requirement="需根据采购内容及评审因素提供，无固定格式"),
+        FormItem(title="售后服务方案", page=70, requirement="需根据采购内容及评审因素提供，无固定格式"),
+    ]
+    items = [
+        ScoreItemBrief(id=1, factor="项目实施方案", standard="方案完整可行，最高10分", max_score=10),
+        ScoreItemBrief(id=2, factor="质保措施及承诺", standard="内容全面，最高10分", max_score=10),
+        ScoreItemBrief(id=3, factor="售后服务方案", standard="响应及时，最高10分", max_score=10),
+        ScoreItemBrief(id=4, factor="类似业绩", standard="每提供1个得2分", max_score=5),
+    ]
+    result = build_outline(fs, items)
+    by_title = {s.title: s for s in result.sections}
+    for title, score_id in (("项目实施方案", 1), ("质保措施及承诺", 2), ("售后服务方案", 3)):
+        sec = by_title[title]
+        assert sec.strategy == "llm"
+        assert sec.target_words > 0
+        assert result.mapping[score_id] == sec.seq
+        assert score_id in sec.score_item_ids
+    # 不再额外生成与格式章重复的空模板/泛化分类章
+    assert sum(1 for s in result.sections if s.title == "项目实施方案") == 1
+    assert not any(s.title == "投标文件编制与形式响应" for s in result.sections)
+    assert result.mapping[4] > 0
+
+
+def test_narrative_format_host_absorbs_overlapping_score_category() -> None:
+    """格式章自拟「施工组织设计」与分类「施工组织设计与技术方案」重合时不能写两遍。"""
+    fs = [FormItem(title="施工组织设计", page=190, requirement="文字结合图表，含质量、安全、进度、环保等方案")]
+    items = [
+        ScoreItemBrief(id=1, factor="施工组织设计", standard="按评审因素计分", max_score=10),
+        ScoreItemBrief(id=2, factor="施工方案与技术措施", standard="针对性强", max_score=4),
+    ]
+    result = build_outline(fs, items)
+    assert [s.title for s in result.sections].count("施工组织设计") == 1
+    assert not any(s.title == "施工组织设计与技术方案" for s in result.sections)
+    host = next(s for s in result.sections if s.title == "施工组织设计")
+    assert host.strategy == "llm"
+    assert set(host.score_item_ids) == {1, 2}
+    assert result.mapping[1] == host.seq and result.mapping[2] == host.seq
+
+
+def test_narrative_format_chapter_not_swallowed_by_merge_cap() -> None:
+    cfg = get_settings()
+    fs = [FormItem(title=f"格式{i}：表单{i}声明函", page=100 + i) for i in range(1, cfg.outline_max_sections + 5)]
+    fs.append(FormItem(title="应急预案", page=90, requirement="无固定格式"))
+    result = build_outline(fs, [ScoreItemBrief(id=1, factor="应急预案", standard="", max_score=5)])
+    sec = next(s for s in result.sections if s.title == "应急预案")
+    assert sec.strategy == "llm"
+    assert result.mapping[1] == sec.seq
+
+
 def test_required_forms_are_not_merged_away_under_cap() -> None:
     """真实政府采购格式章常有 20+ 份表单：上限内每个必备表单都要独立成章，不能被并进“其他格式与附件”。"""
     many = [FormItem(title=f"格式{i}：表单{i}声明函", page=100 + i) for i in range(1, 22)]

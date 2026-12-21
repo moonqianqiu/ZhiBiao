@@ -167,3 +167,19 @@ def test_keeps_form_tables_endings_and_drops_requirement_clauses() -> None:
     assert strategy_for_form("法定代表人授权书") == "quoted"
     assert strategy_for_form("法定代表人授权委托书") == "quoted"
     assert strategy_for_form("服务要求响应与偏差表") == "template"
+    # 格式章里注明“自行编制/无固定格式”的方案类章节不能当固定表单照录或生成空模板
+    assert strategy_for_form("项目实施方案", "需根据采购内容及评审因素提供，无固定格式") == "llm"
+    assert strategy_for_form("质保措施及承诺") == "llm"
+    assert strategy_for_form("应急预案") == "llm"
+    assert strategy_for_form("投标函", "实质性格式，不得修改") == "quoted"
+
+
+def test_keeps_self_drafted_narrative_chapters_from_format_section() -> None:
+    entries = [
+        FormItem(title="项目实施方案", page=70, requirement="需根据采购内容及评审因素提供，无固定格式"),
+        FormItem(title="质保措施及承诺", page=70, requirement="需根据采购内容及评审因素提供，无固定格式"),
+        FormItem(title="应急预案", page=70, requirement="需根据采购内容及评审因素提供，无固定格式"),
+        FormItem(title="投标文件份数", page=20),
+    ]
+    picked = [f.title for f in derive_required_forms(entries)]
+    assert picked == ["项目实施方案", "质保措施及承诺", "应急预案"]

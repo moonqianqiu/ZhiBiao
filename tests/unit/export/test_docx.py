@@ -24,6 +24,14 @@ def test_clean_stamp_placeholders_removes_text_on_stamped_lines() -> None:
         _clean_stamp_placeholders("法定代表人（签字）：【待填写：签字】", stamps)
         == "法定代表人（签字）："
     )
+    assert (
+        _clean_stamp_placeholders("投标供应商：北京示例环境科技有限公司（电子签章）", stamps)
+        == "投标供应商：北京示例环境科技有限公司"
+    )
+    assert (
+        _clean_stamp_placeholders("投标供应商（电子签章）：北京示例环境科技有限公司", stamps)
+        == "投标供应商：北京示例环境科技有限公司"
+    )
     plain = "项目名称：【待填写：项目名称】"
     assert _clean_stamp_placeholders(plain, stamps) == plain
 
@@ -193,6 +201,9 @@ def test_stamp_only_on_signature_lines_not_prose() -> None:
         == set()
     )
     assert _stamp_targets("2.若投标文件中签字之处均为法定代表人本人签署，则可不提供本《授权委托书》。", available) == set()
+    assert _stamp_targets("投标供应商：北京示例环境科技有限公司（电子签章）", available) == {
+        "company_seal"
+    }
 
 
 def test_export_injects_bidder_stamps_and_real_tables(tmp_path) -> None:
@@ -275,6 +286,35 @@ def test_export_injects_bidder_stamps_and_real_tables(tmp_path) -> None:
     assert ["序号", "姓名", "拟任岗位", "证书编号", "证书有效期"] in headers
     assert ["项目", "内容"] not in headers
     assert all("旧汇总表" not in c.text for t in doc.tables for r in t.rows for c in r.cells)
+
+
+def test_dark_export_does_not_embed_bidder_stamps(tmp_path) -> None:
+    import base64
+
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    stamp = tmp_path / "seal.png"
+    stamp.write_bytes(png)
+    gen = {
+        "sections": [
+            {
+                "seq": 1,
+                "title": "项目管理机构",
+                "strategy": "template",
+                "blocks": [{"type": "text", "text": "投标人（盖章）：示例环境科技有限公司"}],
+            }
+        ]
+    }
+    meta = {
+        "project_name": "测试暗标项目",
+        "bidder": "示例环境科技有限公司",
+        "bid_mode": "dark",
+        "stamps": [{"id": "s1", "kind": "company_seal", "name": "公章", "path": str(stamp), "height_cm": 2.4}],
+    }
+    path = export_docx(gen, meta, tmp_path / "dark.docx")
+    doc = Document(str(path))
+    assert not any(p._p.xpath(".//w:drawing") for p in doc.paragraphs)
 
 
 def test_export_keeps_real_quote_tables_and_avoids_duplicate_generic_table(tmp_path) -> None:

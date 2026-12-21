@@ -27,6 +27,47 @@ _RESOURCE_COUNT_BARE = re.compile(r"【待填写[^】]*】\s*(?:辆|台|套|名|
 _RESOURCE_COUNT_AFTER_NOUN = re.compile(
     r"(?<=[人员车辆设备机组])【待填写[^】]*】\s*(?:名|人|辆|台|套|个|处|座|间|项)"
 )
+# 模型给“拟投入车辆”自造车牌号占位：括号整段删掉（不编车牌号，也不把空占位留给 R24）
+_LABELED_PLACEHOLDER_PAREN = re.compile(
+    r"[（(](?:车牌号|车牌号码|行驶证号|行驶证编号|司机姓名|驾驶员姓名|联系电话)[：:]\s*【待填写[^】]*】[）)]"
+)
+# 没有括号的同类写法：“车牌号：【待填写】，”
+_LABELED_PLACEHOLDER_CLAUSE = re.compile(
+    r"(?:车牌号|车牌号码|行驶证号|行驶证编号|司机姓名|驾驶员姓名)[：:]\s*【待填写[^】]*】[，,；;、]?"
+)
+# 模型自造服务时限占位：小时/分钟级→“及时”；天/日级→“在约定工期内”。
+_PLACEHOLDER_TIME_IN = re.compile(
+    r"(?:在|于)?\s*【待填写[^】]*】\s*(小时|分钟|个?工作日|天|日|周|个月)内?"
+)
+
+
+def _time_placeholder_text(match: re.Match[str]) -> str:
+    """只改写服务进度句里的时限占位；普通“工期 __ 天”交给待填清单，不擅自改成定性表述。"""
+    text = match.group(0)
+    before = match.string[max(0, match.start() - 40) : match.start()]
+    anchored = text.lstrip().startswith(("在", "于")) or bool(re.search(r"[在于]\s*$", before))
+    schedule = any(
+        tok in before
+        for tok in (
+            "合同签订后",
+            "签订合同后",
+            "收到通知后",
+            "接到通知后",
+            "收到反馈后",
+            "接到反馈后",
+            "接到报修后",
+            "报修后",
+            "反馈后",
+            "故障通知后",
+            "开工后",
+            "验收后",
+            "交货后",
+        )
+    )
+    if not (anchored or schedule):
+        return text
+    unit = match.group(1)
+    return "及时" if unit in ("小时", "分钟") else "在约定工期内"
 _SENTENCE_END = "。！？\n"
 
 
@@ -52,10 +93,13 @@ def _normalize_placeholders(body: str) -> tuple[str, int]:
 
 def rewrite_resource_placeholders(body: str) -> tuple[str, int]:
     """把“共【待填写】辆 / 【待填写】名人员”等资源数量占位改写为不承诺具体数量的表述。"""
-    out, n1 = _RESOURCE_COUNT_WITH_TOTAL.subn("按项目需求配置", body)
+    out, n_paren = _LABELED_PLACEHOLDER_PAREN.subn("", body)
+    out, n_clause = _LABELED_PLACEHOLDER_CLAUSE.subn("", out)
+    out, n1 = _RESOURCE_COUNT_WITH_TOTAL.subn("按项目需求配置", out)
     out, n0 = _RESOURCE_COUNT_AFTER_NOUN.subn("按项目需求配置", out)
     out, n2 = _RESOURCE_COUNT_BARE.subn("满足项目需求的", out)
-    return out, n0 + n1 + n2
+    out, n_t = _PLACEHOLDER_TIME_IN.subn(_time_placeholder_text, out)
+    return out, n0 + n1 + n2 + n_paren + n_clause + n_t
 
 
 def postprocess(

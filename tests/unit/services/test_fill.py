@@ -280,3 +280,101 @@ def test_apply_declaration_choices_single_affirmative_template() -> None:
     assert "云南省应急管理厅单位" in joined
     assert "的防汛抗旱物资采购项目项目" in joined
     assert "______" not in joined
+
+
+def test_fill_form_prompts_fills_blank_bid_price_pair_from_quote() -> None:
+    from app.services.fill import fill_form_prompts
+
+    blocks = [
+        {
+            "type": "text",
+            "text": "我方投标价为人民币（大写）：；（小写）：\n我方愿意按照采购文件规定提供货物。",
+        }
+    ]
+    filled, n = fill_form_prompts(blocks, {}, {}, quote={"total": "598000"})
+    text = filled[0]["text"]
+    assert n == 1
+    assert "人民币（大写）：人民币伍拾玖万捌仟元整；（小写）：¥598,000.00" in text
+    # 已有金额时不覆盖投标人手填值
+    existing = [{"type": "text", "text": "投标价（大写）：人民币壹万元整；（小写）：¥10,000.00"}]
+    kept, _ = fill_form_prompts(existing, {}, {}, quote={"total": "598000"})
+    assert kept[0]["text"] == existing[0]["text"]
+
+
+def test_fill_form_prompts_backfills_quoted_form_hints_and_prison_declaration() -> None:
+    from app.services.fill import apply_declaration_choices, fill_form_prompts
+
+    profile = {
+        "company_name": "北京示例环境科技有限公司",
+        "legal_rep": "张三",
+        "authorized_rep": "李四",
+        "authorized_rep_title": "商务经理",
+        "legal_rep_id_no": "11010819800101TEST",
+        "legal_rep_phone": "13800000001",
+        "employees": "86",
+        "annual_revenue": "2800 万元",
+        "total_assets": "1950 万元",
+        "disabled_welfare_unit": "否",
+    }
+    facts = {
+        "project_name": "吴忠市公安局2026年机关服装采购项目",
+        "project_code": "2026NCZ(WZ)002976",
+        "tenderer": "吴忠市公安局",
+        "agency": "宁夏博信天诚项目管理有限公司",
+    }
+    blocks = [
+        {"type": "text", "text": "致：（采购人/采购代理机构名称）"},
+        {"type": "text", "text": "我自愿参加（项目名称、采购计划编号）的投标。"},
+        {"type": "text", "text": "李四（商务经理）为我方就（采购项目名称）项目投标。"},
+        {"type": "text", "text": "本授权书于年月日签字生效，特此声明。"},
+        {"type": "text", "text": "（姓名）现任（投标供应商名称）、（担任）职务，为法定代表人。"},
+        {"type": "text", "text": "本授权书声明：（投标供应商名称）的（法人代表姓名、职务）授权（被授权人的姓名、职务）。"},
+        {"type": "text", "text": "法定代表人身份证号：（标签化）"},
+        {"type": "text", "text": "投标供应商名称：（电子签章）"},
+        {"type": "text", "text": "从业人员（）人，营业收入为（）万元，资产总额为（）万元，属于小型企业；"},
+        {"type": "text", "text": "就本项目、（标段）项目投标。"},
+        {"type": "text", "text": "本单位郑重声明，本单位为符合条件的监狱企业，参加单位的______项目采购活动。"},
+        {"type": "text", "text": "投标供应商名称：（电子签章）"},
+        {"type": "text", "text": "法定代表人或委托代理人(签字或签章)：张三"},
+        {"type": "text", "text": "日期：2026年12月21日"},
+    ]
+    filled, n = fill_form_prompts(blocks, profile, facts)
+    text = "\n".join(b["text"] for b in filled)
+    assert n > 0
+    assert "致：吴忠市公安局" in text
+    assert "（项目名称、采购计划编号）" not in text
+    assert "（采购计划编号：2026NCZ(WZ)002976）" in text
+    assert "为我方就吴忠市公安局2026年机关服装采购项目项目投标" not in text
+    assert "为我方就吴忠市公安局2026年机关服装采购项目投标" in text
+    assert "本授权书于年月日签字生效" not in text
+    assert "张三现任北京示例环境科技有限公司法定代表人" in text and "法定代表人，为法定代表人" not in text
+    assert "北京示例环境科技有限公司的张三（法定代表人）授权李四（商务经理）" in text
+    assert "法定代表人身份证号：11010819800101TEST" in text
+    assert "投标供应商名称：北京示例环境科技有限公司（电子签章）" in text
+    assert "从业人员（86）人" in text and "营业收入为（2800）万元" in text
+    assert "（标段）" not in text and "本项目项目" not in text and "本项目投标" in text
+    cleaned, changed = apply_declaration_choices(filled, profile, facts)
+    final = "\n".join(str(b.get("text") or "") for b in cleaned)
+    assert changed == 1
+    assert "无此情形。" in final
+    assert "本单位为符合条件的监狱企业" not in final
+    assert "投标供应商名称：北京示例环境科技有限公司（电子签章）" in final
+
+
+
+def test_suggest_does_not_fill_tenderer_into_hour_quantity_slot() -> None:
+    from app.services.fill import suggest
+    from app.services.placeholders import find_placeholders
+    from app.core.models import Section
+
+    sec = Section(
+        id=1,
+        tender_id=1,
+        seq=25,
+        title="包装运输与验收",
+        body="我公司承诺在收到通知后【待填写】小时内启动发运。",
+        blocks=[{"type": "text", "text": "我公司承诺在收到通知后【待填写】小时内启动发运。"}],
+    )
+    items = find_placeholders([sec], patterns=["【待填写】"])
+    out = suggest(items, {}, {"tenderer": "云南省应急管理厅"})
+    assert out == []

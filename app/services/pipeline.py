@@ -121,7 +121,7 @@ def _profile_payload(session, tender_id: UUID | None) -> dict | None:
     extra = row.extra or {}
     return {
         "company_name": row.company_name or row.name or "",
-        "industry": extra.get("industry") or "",
+        "industry": row.industry or extra.get("industry") or "",
         "products": extra.get("products") or [],
         "product_specs": tech_service.normalize_product_specs(extra.get("product_specs") or []),
     }
@@ -419,7 +419,7 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
     page_texts = {int(p["page_no"]): str(p.get("text") or "") for p in parsed_json.get("pages", [])}
     original_formats = list(extract_json.get("formats") or [])
     expanded = expand_subforms(
-        [FormItem(title=f["title"], page=f.get("page")) for f in original_formats],
+        [FormItem(title=f["title"], page=f.get("page"), requirement=f.get("requirement") or "") for f in original_formats],
         page_texts,
     )
     by_title = {f["title"]: f for f in original_formats}
@@ -448,7 +448,7 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
     # ③ outline ------------------------------------------------------------
     report(48, "生成大纲：否决条款定骨架、评分项映射章节")
     outline = build_outline(
-        [FormItem(title=f["title"], page=f.get("page")) for f in extract_json.get("formats", [])],
+        [FormItem(title=f["title"], page=f.get("page"), requirement=f.get("requirement") or "") for f in extract_json.get("formats", [])],
         [
             ScoreItemBrief(
                 id=int(s.get("seq") or i + 1),
@@ -537,6 +537,8 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
         from app.services import bidder_profiles
 
         bidder = bidder_profiles.profile_for_tender(session, tender_id)
+        tender_row = session.get(Tender, tender_id)
+        quote = ((tender_row.meta or {}).get("quote") or {}) if tender_row is not None else {}
         if bidder is not None:
             profile = {key: str(getattr(bidder, key) or "") for key in fill.PROFILE_FIELDS}
             facts: dict[str, str] = {}
@@ -552,7 +554,10 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
                 blocks, changed = fill.apply_declaration_choices(
                     sec.get("blocks") or [], profile, facts
                 )
-                if changed:
+                blocks, prompt_changed = fill.fill_form_prompts(
+                    blocks, profile, facts, quote=quote
+                )
+                if changed or prompt_changed:
                     clean = tidy_quoted_blocks(_clean_blocks(blocks))
                     sec["blocks"] = clean
                     sec["body"] = blocks_to_text(clean)
@@ -1258,6 +1263,8 @@ def apply_profile_choices(tender_id: UUID, *, refresh: bool = True) -> dict:
         bidder = bidder_profiles.profile_for_tender(session, tender_id)
         if bidder is None:
             return {"sections": 0, "replaced": 0, "seqs": []}
+        tender_row = session.get(Tender, tender_id)
+        quote = ((tender_row.meta or {}).get("quote") or {}) if tender_row is not None else {}
         profile = {key: str(getattr(bidder, key) or "") for key in fill.PROFILE_FIELDS}
         facts: dict[str, str] = {}
         for fact in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id)):
@@ -1275,8 +1282,12 @@ def apply_profile_choices(tender_id: UUID, *, refresh: bool = True) -> dict:
         replaced = 0
         for row in rows:
             blocks, changed = fill.apply_declaration_choices(row.blocks or [], profile, facts)
-            if not changed:
+            blocks, prompt_changed = fill.fill_form_prompts(
+                blocks, profile, facts, quote=quote
+            )
+            if not changed and not prompt_changed:
                 continue
+            changed += prompt_changed
             clean = tidy_quoted_blocks(_clean_blocks(blocks))
             body = blocks_to_text(clean)
             _snapshot(session, row, "autofill_choice")

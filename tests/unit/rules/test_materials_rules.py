@@ -182,6 +182,26 @@ def test_r12_all_ok() -> None:
     assert r12_technical_deviation.rule.evaluate(ctx) == []
 
 
+def test_r12_construction_qualitative_standard_without_table_chapter_passes() -> None:
+    ctx = _ctx(
+        sections=[SectionView(id=7, title="施工组织设计", body="x" * 60)],
+        tech_params=[
+            TechParamView(
+                item="水利水电工程施工服务—执行标准",
+                required="引用《水利水电工程标准施工招标文件》（2009年版）并根据最新规范补充",
+                offered="满足",
+                deviation="none",
+            )
+        ],
+    )
+    assert r12_technical_deviation.rule.evaluate(ctx) == []
+
+
+def test_r12_missing_chapter_without_rows_still_unknown() -> None:
+    ctx = _ctx(sections=[SectionView(id=7, title="施工组织设计", body="x" * 60)], tech_params=[])
+    assert r12_technical_deviation.rule.evaluate(ctx)[0].state is State.UNVERIFIABLE
+
+
 def test_build_context_maps_materials_and_tech() -> None:
     ctx = build_context(
         {"facts": [], "formats": [], "scores": [], "rejects": []},

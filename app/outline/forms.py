@@ -30,6 +30,22 @@ _FORM_TAIL_SUFFIXES = (
     # 「已标价工程量清单」「施工进度网络图」「项目实施方案」「证书扫描件」也是要独立成章的表单；
     # 之前只认“表/函”，这类必填章节被静默过滤，R01 反而显示通过。
     "清单", "图", "方案", "扫描件", "报告",
+    # 格式章里的自拟叙述章节同样常见（「质保措施及承诺」「应急预案」「施工组织设计」），
+    # 之前因不匹配“表/函/方案”被静默丢弃。
+    "措施", "预案", "承诺", "设计",
+)
+
+# 这些标题/要求说明是“投标人自行编制”的叙述章，不是照录或填空的固定表单。
+_NARRATIVE_TAILS = ("方案", "措施", "预案", "承诺", "设计")
+_NARRATIVE_REQUIREMENT_HINTS = (
+    "无固定格式",
+    "格式自拟",
+    "自拟",
+    "自行编制",
+    "根据采购内容",
+    "根据评审因素",
+    "根据评分",
+    "按评审因素",
 )
 _SUBFORM_HEADING = re.compile(r"^[（(]\s*[一二三四五六七八九十]+\s*[)）]\s*(.+?)\s*$")
 _TABLE_LIKE_SUFFIXES = ("表", "清单", "图", "扫描件")
@@ -63,6 +79,7 @@ def _has_form_tail(title: str) -> bool:
 class FormItem(BaseModel):
     title: str
     page: int | None = None
+    requirement: str = ""
 
 
 def derive_required_forms(entries: list[FormItem]) -> list[FormItem]:
@@ -88,7 +105,7 @@ def derive_required_forms(entries: list[FormItem]) -> list[FormItem]:
         if key in seen:
             continue
         seen.add(key)
-        picked.append(FormItem(title=title, page=item.page))
+        picked.append(FormItem(title=title, page=item.page, requirement=item.requirement))
     return picked
 
 
@@ -137,8 +154,23 @@ def expand_subforms(
     return out
 
 
-def strategy_for_form(title: str) -> str:
-    """投标函/声明函这类必须照录；封面、一览表、报价表按模板填。"""
+def is_narrative_form(title: str, requirement: str = "") -> bool:
+    """格式章里标了「无固定格式/自拟」或标题本身就是方案/措施/预案/设计的章节。
+
+    这类章节只是招标文件给出的目录名，不能像投标函那样照录，也不能生成带
+    项目名称抬头的空模板；应交由写作分支按评分项展开正文。
+    """
+    req = requirement or ""
+    if any(hint in req for hint in _NARRATIVE_REQUIREMENT_HINTS):
+        return True
+    core = _dedupe_key(title)
+    return any(core.endswith(tail) for tail in _NARRATIVE_TAILS)
+
+
+def strategy_for_form(title: str, requirement: str = "") -> str:
+    """投标函/声明函这类必须照录；封面、一览表、报价表按模板填；自拟章节由模型写。"""
+    if is_narrative_form(title, requirement):
+        return "llm"
     return "quoted" if any(k in title for k in QUOTED_KEYWORDS) else "template"
 
 

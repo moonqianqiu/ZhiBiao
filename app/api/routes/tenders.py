@@ -228,7 +228,19 @@ async def upload_tender(
         meta = {
             k: v
             for k, v in (tender.meta or {}).items()
-            if k not in ("can_export", "issue_stats", "error", "ocr", "workflow")
+            if k
+            not in (
+                "can_export",
+                "issue_stats",
+                "export_check",
+                "last_export",
+                "tech_params",
+                "tech_params_auto",
+                "ai_review",
+                "error",
+                "ocr",
+                "workflow",
+            )
         }
         tender.meta = {**meta, "pdf_path": str(path), "size": len(data)}
     else:

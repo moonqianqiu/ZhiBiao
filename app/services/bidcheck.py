@@ -112,7 +112,7 @@ def _tender_context(session: Session, tender_id: UUID) -> dict:
         required = [
             f.title
             for f in derive_required_forms(
-                [FormItem(title=str(x.get("title") or ""), page=x.get("page")) for x in forms if isinstance(x, dict)]
+                [FormItem(title=str(x.get("title") or ""), page=x.get("page"), requirement=str(x.get("requirement") or "")) for x in forms if isinstance(x, dict)]
             )
         ]
     tender = session.get(Tender, tender_id)

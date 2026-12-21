@@ -97,6 +97,16 @@ def test_auto_fixable_policy_limits_scope() -> None:
     assert not auto_fixable_policy(llm_section, {**expr, "severity": "low"})
     assert not auto_fixable_policy(llm_section, {**expr, "issue": "缺少资质证书编号"})
     assert not auto_fixable_policy(llm_section, {**expr, "suggestion": "补充业绩与项目经理信息"})
+    # 证书/业绩张冠李戴属于可删改的硬编造，应允许自动修；要求补充证书仍交人工
+    mismatch = {
+        "severity": "high",
+        "category": "台账一致性",
+        "quote": "陈晓东具备注册信息安全工程师证书（证书编号：京商培2023-0189）",
+        "issue": "资料中陈晓东的证书为招标采购从业人员培训证书，并非注册信息安全工程师，正文张冠李戴。",
+        "suggestion": "删除注册信息安全工程师表述，改为按资料记载的招标采购从业人员培训证书描述。",
+    }
+    assert auto_fixable_policy(llm_section, mismatch)
+    assert not auto_fixable_policy(llm_section, {**mismatch, "issue": "缺少注册信息安全工程师证书", "suggestion": "补充该证书"})
 
 
 def test_fix_validation_blocks_banned_words_and_unbacked_numbers() -> None:
@@ -698,3 +708,34 @@ def test_runner_writing_keeps_existing_template_and_writes_new_section(monkeypat
         _cleanup(ids)
         if tender_id is not None:
             shutil.rmtree(pipeline.artifacts_dir(tender_id), ignore_errors=True)
+
+def test_frozen_section_seqs_stops_oscillating_fixes() -> None:
+    from types import SimpleNamespace
+
+    from app.agent.orchestrator import frozen_section_seqs
+
+    cfg = SimpleNamespace(agent_max_section_fix_rounds=2)
+    assert frozen_section_seqs({"section_fix_counts": {"27": 1}}, cfg) == set()
+    assert frozen_section_seqs({"section_fix_counts": {"27": 2, "x": 5}}, cfg) == {27}
+    assert frozen_section_seqs({}, cfg) == set()
+
+
+def test_resolve_passed_rule_findings_marks_fixed_and_keeps_review_findings() -> None:
+    from app.agent.orchestrator import resolve_passed_rule_findings
+
+    findings = [
+        SimpleNamespace(source="rule", rule_id="R24", status="accepted", requires_user_input=False),
+        SimpleNamespace(source="rule", rule_id="R19", status="needs_user", requires_user_input=True),
+        SimpleNamespace(source="review", rule_id=None, status="accepted", requires_user_input=False),
+    ]
+    report = SimpleNamespace(
+        results=[
+            SimpleNamespace(rule_id="R24", state=SimpleNamespace(value="pass")),
+            SimpleNamespace(rule_id="R19", state=SimpleNamespace(value="unverifiable")),
+        ]
+    )
+    resolved = resolve_passed_rule_findings(findings, report)
+    assert [f.rule_id for f in resolved] == ["R24"]
+    assert findings[0].status == "verified" and findings[0].requires_user_input is False
+    assert findings[1].status == "needs_user"
+    assert findings[2].status == "accepted"

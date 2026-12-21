@@ -35,10 +35,30 @@ NOISE = (
     "建设市场",
     "施工现场",
     "行政主管部门",
+    # “北京市及密云区关于建设工程文明施工的有关规定”是法规/政策描述，不是项目名
+    "关于",
 )
 INDICATORS = ("本项目", "该项目", "此项目", "本工程", "该工程", "上述项目", "上述工程", "整个项目", "整个工程")
 # 地名段起头经常被前面的动词/介词粘住（“施工参照某市某区…”），先剥掉这些字
-LEADS = set("照据按依对为向将在和与及或以从经由把被使让请须应需可要则即并而且又也都还再更最很较略稍已曾正于是令给替朝沿顺着过")
+# “经”不能剥：会把「经开区…」削成「开区…」，与台账里的项目名对不上。
+LEADS = set("照据按依对为向将在和与及或以从由把被使让请须应需可要则即并而且又也都还再更最很较略稍已曾正于是令给替朝沿顺着过")
+# 这些词说明命中段其实是单位/机构名（如“某开发区总工会及代理机构某工程咨询公司”），不是项目名
+ORG_NOISE = (
+    "代理机构",
+    "有限公司",
+    "公司",
+    "人民政府",
+    "管理局",
+    "委员会",
+    "事务所",
+    "设计院",
+    "研究院",
+    # 地址/场所描述（“洛阳市偃师区本地服务网点（项目服务网点…”）不是项目名
+    "服务网点",
+    "网点",
+    "服务点",
+    "办事处",
+)
 # 业绩章里出现别家项目名是标准写法（列历史合同），不在这类章节里查其他项目名
 # 项目名里几乎不会出现虚词；出现这些字的候选句（“本项目是偃师区城市治理数字化转型的关键工程”）
 # 是对项目的描述而不是实体名称，判不准就不报。
@@ -78,7 +98,7 @@ class OtherProjectNameRule:
                 cand = cand.lstrip("年")
                 if len(cand) < 6:
                     continue
-                if any(word in cand for word in NOISE):
+                if any(word in cand for word in NOISE) or any(word in cand for word in ORG_NOISE):
                     continue
                 if any(ch in cand for ch in FUNCTION_CHARS):
                     continue
@@ -93,7 +113,12 @@ class OtherProjectNameRule:
                 suffix_keys = {
                     k for i in range(len(cand)) if len(k := _name_key(cand[i:])) >= 6
                 }
-                if any(sk in w or w in sk for sk in suffix_keys for w in whitelist):
+                # 正文常把项目名写成「…活动项目 / …工程项目」，比较时把尾部通用词去掉再比一次
+                cores = set(suffix_keys) | {
+                    base for sk in suffix_keys for base in (sk.removesuffix("项目").removesuffix("工程"),)
+                    if len(base) >= 6
+                }
+                if any(sk in w or w in sk for sk in cores for w in whitelist):
                     continue
                 if key in seen:
                     continue

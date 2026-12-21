@@ -332,6 +332,29 @@ KEYWORDS: tuple[tuple[str, str], ...] = (
 _SIGN_HINTS = ("签字", "盖章", "公章", "签章")
 # 自由文本或容易歧义的字段，即使是明确关键词也只给中置信度
 _MEDIUM_FIELDS = {"scope"}
+# 占位符后面跟着明确计量单位时，只允许这些本身就带数量/金额含义的字段自动回填；
+# 否则会把“收到通知后【待填写】小时内”误填成“收到通知后云南省应急管理厅小时内”。
+_QUANTITY_FIELDS = {
+    "duration",
+    "bid_validity",
+    "warranty_period",
+    "employees",
+    "registered_capital",
+    "budget",
+    "price_cap",
+    "deposit",
+    "bid_total",
+    "annual_revenue",
+    "total_assets",
+    "component_cost_ratio",
+    "product_cost_ratio",
+    "after_sales_count",
+    "social_insurance_count",
+    "debt_ratio",
+}
+_QUANTITY_UNIT_RE = re.compile(
+    r"\s*(?:小时|分钟|个?工作日|天|日|周|个月|年|人|名|辆|台|套|份|个|项|元|万元|%|％)"
+)
 
 
 _CN_DIGITS = "零壹贰叁肆伍陆柒捌玖"
@@ -584,6 +607,19 @@ def suggest(
                 value = today.isoformat()
         if not value:
             continue
+        # 定位占位符后紧邻的单位：非数量类字段（招标人、单位名称、项目名称等）不能填进量词槽。
+        unit_probe = ""
+        if full_text and pattern:
+            probe_idx = _locate(
+                full_text,
+                pattern,
+                getattr(item, "occurrence", 0),
+                getattr(item, "offset", None),
+            )
+            if probe_idx >= 0:
+                unit_probe = full_text[probe_idx + len(pattern) : probe_idx + len(pattern) + 10]
+        if unit_probe and _QUANTITY_UNIT_RE.match(unit_probe) and field not in _QUANTITY_FIELDS:
+            continue
         if pattern and all(ch in "_＿*" for ch in pattern) and full_text:
             idx = _locate(full_text, pattern, getattr(item, "occurrence", 0), getattr(item, "offset", None))
             if idx >= 0:
@@ -615,6 +651,229 @@ def suggest(
     return out
 
 
+_PROMPT_PAREN = re.compile(r"[（(]([^（）()]{2,28})[）)]")
+_COMPANY_PROMPTS = {
+    "投标供应商名称",
+    "投标供应商的名称",
+    "投标供应商全称",
+    "投标人名称",
+    "投标人全称",
+    "投标单位名称",
+    "供应商名称",
+    "供应商全称",
+    "单位名称",
+    "投标人",
+    "供应商",
+}
+_REP_TITLE_PROMPTS = {
+    "姓名和职务",
+    "姓名及职务",
+    "姓名、职务",
+    "姓名，职务",
+    "被授权人的姓名、职务",
+    "被授权人姓名、职务",
+    "授权代表姓名、职务",
+}
+_LEGAL_TITLE_PROMPTS = {
+    "法人代表姓名、职务",
+    "法人代表姓名及职务",
+    "法定代表人姓名、职务",
+    "法定代表人姓名及职务",
+}
+_SIGN_LABEL = re.compile(
+    r"((?:投标供应商|投标人|投标单位|供应商)(?:名称)?[：:])\s*[（(](电子签章|电子印章|单位电子印章|盖章|公章|签字或盖章)[）)]"
+)
+
+
+def _norm_prompt(raw: str) -> str:
+    return re.sub(r"[\s　]+", "", raw).replace("／", "/")
+
+
+def _prompt_value(
+    raw: str, before: str, profile: dict[str, str], facts: dict[str, str]
+) -> str | None:
+    key = _norm_prompt(raw)
+    tenderer = (facts.get("tenderer") or "").strip()
+    agency = (facts.get("agency") or "").strip()
+    project_name = (facts.get("project_name") or "").strip()
+    code = (facts.get("project_code") or "").strip()
+    company = (profile.get("company_name") or "").strip()
+    legal = (profile.get("legal_rep") or "").strip()
+    rep = (profile.get("authorized_rep") or "").strip()
+    rep_title = (profile.get("authorized_rep_title") or "").strip()
+    if key in ("采购人/采购代理机构名称", "采购人/采购代理机构", "采购人/采购代理", "采购人名称", "采购人"):
+        return tenderer or agency or None
+    if key in ("采购代理机构名称", "采购代理机构", "代理机构名称"):
+        return agency or None
+    if key == "标段" or key == "标段名称":
+        return ""
+    if key in ("项目名称", "采购项目名称", "招标项目名称"):
+        return project_name or None
+    if key in ("项目编号", "采购项目编号", "招标项目编号", "招标编号", "采购计划编号", "政府采购计划编号"):
+        return code or None
+    if key.startswith("项目名称") and any(
+        tok in key for tok in ("采购计划编号", "项目编号", "招标编号", "项目代码")
+    ):
+        if not project_name:
+            return None
+        if not code:
+            return project_name
+        if key.startswith("项目名称、采购计划编号") or "采购计划编号" in key:
+            return f"{project_name}（采购计划编号：{code}）"
+        return f"{project_name}（项目编号：{code}）"
+    if key in _COMPANY_PROMPTS:
+        return company or None
+    if key in _REP_TITLE_PROMPTS or key in ("姓名，职务", "姓名、职务"):
+        if not rep:
+            return None
+        return f"{rep}（{rep_title or '授权代表'}）" if rep_title else rep
+    if key in _LEGAL_TITLE_PROMPTS:
+        return f"{legal}（法定代表人）" if legal else None
+    if key == "姓名":
+        if "项目经理" in before:
+            return None
+        if any(tok in before for tok in ("委托代理人", "授权", "代理人", "被授权")):
+            return rep or None
+        if any(tok in before for tok in ("法定代表人", "法人", "单位负责人")):
+            return legal or None
+        if "联系人" in before:
+            return (profile.get("contact_person") or "").strip() or None
+        return None
+    if key == "担任":
+        return "法定代表人" if "法定代表人" in before or legal else None
+    if key == "标签化":
+        if "身份证" in before:
+            return (profile.get("legal_rep_id_no") or "").strip() or None
+        if "电话" in before:
+            return (profile.get("legal_rep_phone") or profile.get("phone") or "").strip() or None
+        return None
+    return None
+
+
+_QUOTE_BLANK_RE = re.compile(
+    r"((?:投标(?:总)?报价|投标价|总报价|报价)[^\n。]{0,40}?[（(]\s*大写\s*[）)]\s*[:：]?)"
+    r"[ \t\u3000]*([^；;。\n]*?)[ \t\u3000]*([；;])[ \t\u3000]*"
+    r"([（(]\s*小写\s*[）)]\s*[:：]?)[ \t\u3000]*([^\n。；;]*)"
+)
+
+
+def _fill_quote_blanks(text: str, quote: dict | None) -> str:
+    """回填照录投标函里“投标价（大写）：；（小写）：”的空白金额，已有值不动。"""
+    if not quote or not text:
+        return text
+    quote_total, quote_upper, _ = _quote_values(quote)
+    if not quote_total or not quote_upper:
+        return text
+
+    def _sub(match: re.Match[str]) -> str:
+        prefix, upper, sep, small_label, small = match.groups()
+        if upper.strip() or small.strip():
+            return match.group(0)
+        return f"{prefix}{quote_upper}{sep}{small_label}{quote_total}"
+
+    return _QUOTE_BLANK_RE.sub(_sub, text)
+
+
+def fill_form_prompts(
+    blocks: list[dict],
+    profile: dict[str, str],
+    facts: dict[str, str],
+    *,
+    today: str = "",
+    quote: dict | None = None,
+) -> tuple[list[dict], int]:
+    """回填照录格式里括号中的填写提示，如（采购人/采购代理机构名称）、（姓名和职务）。
+
+    只处理明确是字段提示的固定短语；签字/盖章/日期等留给人工或待填清单。
+    """
+    changed = 0
+    legal = (profile.get("legal_rep") or "").strip()
+    company = (profile.get("company_name") or "").strip()
+    special = re.compile(
+        r"[（(]姓名[）)]\s*现任\s*[（(]投标供应商名称[）)]\s*[、，,]\s*[（(]担任[）)]\s*职务"
+        r"(?:[，,]\s*为法定代表人)?"
+    )
+    lot_prompt = re.compile(r"[、，,]?\s*[（(](?:标段|标段名称)[）)]")
+    lot = (facts.get("lot") or facts.get("section_name") or "").strip()
+    today_text = (today or date.today().strftime("%Y年%m月%d日")).strip()
+
+    def _rewrite(text: str) -> str:
+        text = re.sub(
+            r"([于在]\s*)年\s*月\s*日((?:\s*签字)?生效)",
+            lambda m: f"{m.group(1)}{today_text}{m.group(2)}",
+            text,
+        )
+        if legal and company:
+            text = special.sub(f"{legal}现任{company}法定代表人", text)
+        if not lot and lot_prompt.search(text):
+            text = lot_prompt.sub("", text).replace("本项目项目", "本项目")
+        text = _SIGN_LABEL.sub(
+            lambda m: (
+                f"{m.group(1)}{company}（{m.group(2)}）"
+                if company and company not in m.group(1)
+                else m.group(0)
+            ),
+            text,
+        )
+
+        def _sub(match: re.Match[str]) -> str:
+            raw = match.group(1)
+            before = text[max(0, match.start() - 24) : match.start()]
+            value = _prompt_value(raw, before, profile, facts)
+            return match.group(0) if value is None else value
+
+        text = _PROMPT_PAREN.sub(_sub, text)
+        text = text.replace("本项目项目", "本项目")
+        text = re.sub(r"(采购项目|招标项目|本项目)项目", r"\1", text)
+        text = _fill_quote_blanks(text, quote)
+        # 中小企业声明函的空括号按投标人资料回填
+        if "从业人员" in text and "营业收入" in text:
+            for field, pattern in (
+                ("employees", r"(从业人员\s*[（(]\s*)[）)](\s*人)"),
+                ("annual_revenue", r"(营业收入(?:为)?\s*[（(]\s*)[）)](\s*万元)"),
+                ("total_assets", r"(资产总额(?:为)?\s*[（(]\s*)[）)](\s*万元)"),
+            ):
+                value = (profile.get(field) or "").strip()
+                if value:
+                    num = re.sub(r"\s*(?:万元|元|人|%)\s*$", "", value).strip()
+                    if num:
+                        text = re.sub(
+                            pattern, lambda m, v=num: f"{m.group(1)}{v}）{m.group(2)}", text
+                        )
+        return text
+
+    out: list[dict] = []
+    for block in blocks:
+        if block.get("type") == "text":
+            raw_text = str(block.get("text") or "")
+            new_text = _rewrite(raw_text)
+            if new_text != raw_text:
+                changed += 1
+                out.append({**block, "text": new_text})
+            else:
+                out.append(dict(block))
+        elif block.get("type") == "table":
+            new_rows = []
+            row_changed = False
+            for row in block.get("rows") or []:
+                new_row = []
+                for cell in row:
+                    raw_cell = str(cell or "")
+                    new_cell = _rewrite(raw_cell)
+                    if new_cell != raw_cell:
+                        row_changed = True
+                    new_row.append(new_cell)
+                new_rows.append(new_row)
+            if row_changed:
+                changed += 1
+                out.append({**block, "rows": new_rows})
+            else:
+                out.append(dict(block))
+        else:
+            out.append(dict(block))
+    return out, changed
+
+
 def _truthy_choice(value: str) -> bool | None:
     text = (value or "").strip().lower()
     if text in ("是", "true", "1", "yes", "属于"):
@@ -626,7 +885,7 @@ def _truthy_choice(value: str) -> bool | None:
 
 _DECL_START_HINTS = ("郑重声明", "根据《财政部", "财库〔2017〕141", "财库[2017]141")
 _DECL_SIGN_LINE = re.compile(
-    r"^(?:单位名称|公司名称|投标人|供应商|日期|盖章|签章|公章|法定代表人|授权代表|签字)"
+    r"^(?:单位名称|公司名称|投标供应商|投标人|投标单位|供应商|日期|盖章|签章|公章|法定代表人|授权代表|签字)"
     r"[^\n]{0,24}[：:]"
 )
 
@@ -706,13 +965,30 @@ def apply_declaration_choices(
        资料为否时整段改为“无此情形”并保留落款，资料为是时回填招标人与项目名称。
     """
     is_welfare = _truthy_choice(profile.get("disabled_welfare_unit") or "")
-    if is_welfare is None:
-        return blocks, 0
     text_blocks = [
         (i, str(block.get("text") or ""))
         for i, block in enumerate(blocks)
         if block.get("type") == "text"
     ]
+    joined = "\n".join(text for _, text in text_blocks)
+    # 监狱企业声明函：投标人资料没有“监狱企业”属性，按非监狱企业处理，
+    # 不能把肯定声明原样交出去（模板也注明“非监狱企业无须填写”）。
+    if "监狱企业" in joined and "郑重声明" in joined and ("非监狱企业无须填写" in joined or "参加" in joined):
+        start = next(
+            (i for i, text in text_blocks if any(hint in text for hint in _DECL_START_HINTS)),
+            None,
+        )
+        if start is not None:
+            head = [dict(block) for block in blocks[:start]]
+            signatures = [
+                dict(block)
+                for block in blocks[start:]
+                if block.get("type") == "text"
+                and _DECL_SIGN_LINE.match(str(block.get("text") or "").strip())
+            ]
+            return [*head, {"type": "text", "text": "无此情形。"}, *signatures], 1
+    if is_welfare is None:
+        return blocks, 0
     no_idx = next((i for i, text in text_blocks if "不属于符合条件的残疾人福利性单位" in text), None)
     yes_idx = next(
         (i for i, text in text_blocks if "属于符合条件的残疾人福利性单位" in text and i != no_idx),
@@ -721,7 +997,6 @@ def apply_declaration_choices(
     if no_idx is not None and yes_idx is not None:
         return _apply_dual_welfare_choice(blocks, no_idx, yes_idx, is_welfare, facts)
 
-    joined = "\n".join(text for _, text in text_blocks)
     if (
         no_idx is None
         and yes_idx is None

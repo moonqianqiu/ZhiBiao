@@ -614,7 +614,9 @@ def _stamp_targets(line: str, available: set[str]) -> set[str]:
         label = text.split(":", 1)[0]
     else:
         return set()
-    has_sign = any(hint in label for hint in ("签字", "签章", "盖章", "公章"))
+    has_sign = any(hint in label for hint in ("签字", "签章", "盖章", "公章")) or any(
+        mark in line for mark in ("（电子签章）", "（电子印章）", "（单位电子印章）", "（电子公章）")
+    )
     if not has_sign:
         return set()
     has_legal = "法定代表人" in line
@@ -666,6 +668,7 @@ def _clean_stamp_placeholders(line: str, stamps: list[dict] | None) -> str:
         return line
     cleaned = re.sub(r"【待填写[^】]*】", "", line)
     cleaned = re.sub(r"[_＿]{2,}", "", cleaned)
+    cleaned = re.sub(r"[（(](?:电子签章|电子印章|单位电子印章|电子公章)[）)]", "", cleaned)
     cleaned = re.sub(r"\s+$", "", cleaned)
     return cleaned or line
 
@@ -1029,8 +1032,10 @@ def export_docx(
     sections = visible_sections(gen.get("sections", []))
     title_keys = {_norm_title(s["title"]) for s in sections}
     plan = plan_headings(sections)
-    stamps = meta.get("stamps")
-    stamps = [s for s in stamps if isinstance(s, dict)] if isinstance(stamps, list) else []
+    raw_stamps = meta.get("stamps")
+    raw_stamps = [s for s in raw_stamps if isinstance(s, dict)] if isinstance(raw_stamps, list) else []
+    # 暗标不得出现投标人名称、徽标或电子印章，导出时不自动嵌任何签章图片
+    stamps = [] if str(meta.get("bid_mode") or "") == "dark" else raw_stamps
     fill_images_dir = Path(str(meta.get("fill_images_dir"))) if meta.get("fill_images_dir") else None
     entries = None
     if toc_pages:

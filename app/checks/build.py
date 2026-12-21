@@ -56,7 +56,7 @@ def build_context(
     required = [
         f.title
         for f in derive_required_forms(
-            [FormItem(title=x["title"], page=x.get("page")) for x in extract.get("formats", [])]
+            [FormItem(title=x["title"], page=x.get("page"), requirement=x.get("requirement") or "") for x in extract.get("formats", [])]
         )
     ]
     scores = [

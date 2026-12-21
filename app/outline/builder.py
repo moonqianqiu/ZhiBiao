@@ -84,6 +84,61 @@ def _respondable(item: ScoreItemBrief) -> bool:
     return item.kind == "score" and is_respondable(item.factor, item.standard)
 
 
+def _norm_title(title: str) -> str:
+    text = "".join(ch for ch in (title or "") if not ch.isspace() and ch not in "、，,。.：:；;（）()【】[]《》<>“”\"'—-_/")
+    for prefix in ("格式一", "格式二", "格式三", "格式四", "格式五"):
+        if text.startswith(prefix):
+            text = text[len(prefix):]
+    return text
+
+
+_PLAN_TITLE_ALIASES = {
+    "技术方案",
+    "服务方案",
+    "实施方案",
+    "项目实施方案",
+    "项目整体实施方案",
+    "项目总体实施方案",
+    "总体实施方案",
+}
+
+
+def _match_form_draft(factor: str, drafts: list[_Draft]) -> _Draft | None:
+    """评分项与格式章节同名/包含时返回对应格式草稿。"""
+    key = _norm_title(factor)
+    if len(key) < 4:
+        return None
+    best: tuple[int, _Draft] | None = None
+    for d in drafts:
+        if d.strategy == "heading":
+            continue
+        form_key = _norm_title(d.title)
+        if len(form_key) < 4:
+            continue
+        if key == form_key:
+            return d
+        if key in _PLAN_TITLE_ALIASES and form_key in _PLAN_TITLE_ALIASES:
+            return d
+        if key in form_key or form_key in key:
+            score = len(form_key) if form_key in key else len(key)
+            if best is None or score > best[0]:
+                best = (score, d)
+    return best[1] if best else None
+
+
+def _find_narrative_host(name: str, drafts: list[_Draft]) -> _Draft | None:
+    key = _norm_title(name)
+    if len(key) < 4:
+        return None
+    for d in drafts:
+        if d.strategy != "llm" or not (d.source and d.source.startswith("format")):
+            continue
+        form_key = _norm_title(d.title)
+        if len(form_key) >= 4 and (form_key in key or key in form_key):
+            return d
+    return None
+
+
 def build_outline(
     forms: list[FormItem],
     scores: list[ScoreItemBrief],
@@ -105,22 +160,27 @@ def build_outline(
     required = derive_required_forms(forms)
     titles = [f.title for f in required]
 
-    def _form_strategy(title: str) -> str:
-        if is_container(title, titles):
+    def _form_strategy(f: FormItem) -> str:
+        if is_container(f.title, titles):
             return "heading"
-        return strategy_for_form(title)
+        return strategy_for_form(f.title, f.requirement)
 
     drafts: list[_Draft] = [
         _Draft(
             title=f.title,
-            strategy=_form_strategy(f.title),
+            strategy=_form_strategy(f),
             source=f"format:p{f.page}" if f.page else "format",
             source_page=f.page,
-            reason="招标文件投标文件格式章要求的表单",
+            reason=(
+                "招标文件格式章要求的自拟章节"
+                if strategy_for_form(f.title, f.requirement) == "llm"
+                else "招标文件投标文件格式章要求的表单"
+            ),
             order=10 + i,
         )
         for i, f in enumerate(required)
     ]
+    form_drafts = list(drafts)
 
     # 2) 评分项：先剔掉不可应答的程序行，再归类
     eligible = [s for s in scores if _respondable(s)]
@@ -129,6 +189,12 @@ def build_outline(
     by_cat: dict[str, list[ScoreItemBrief]] = {}
     price_items: list[ScoreItemBrief] = []
     for item in eligible:
+        # 评分项名称与格式章节同名（如「项目实施方案」「质保措施及承诺」「应急预案」）时，
+        # 直接挂到该章节上，不能另起一个泛化分类章节，否则格式章会留一个空模板。
+        matched = _match_form_draft(item.factor, form_drafts)
+        if matched is not None:
+            matched.score_item_ids.append(item.id)
+            continue
         cat = classify(item.factor, item.standard, categories)
         if cat == "投标报价与清单":
             price_items.append(item)
@@ -139,6 +205,12 @@ def build_outline(
     for name, _ in categories:
         items = by_cat.get(name, [])
         if not items:
+            continue
+        # 自拟格式章节与评分分类高度重合（如格式章「施工组织设计」+ 分类「施工组织设计与技术方案」）
+        # 时把评分项并入已有章节，避免同一主题写两遍。
+        host = _find_narrative_host(name, drafts)
+        if host is not None:
+            host.score_item_ids.extend(i.id for i in items)
             continue
         strategy = "template" if name == "资格与资信" else "llm"
         drafts.append(
@@ -233,8 +305,8 @@ def _cap(drafts: list[_Draft], cfg: Settings) -> list[_Draft]:
     """超上限时合并靠后的格式表单，绝不丢评分项章节。"""
     if len(drafts) <= cfg.outline_max_sections:
         return drafts
-    form_drafts = [d for d in drafts if d.source and d.source.startswith("format")]
-    others = [d for d in drafts if not (d.source and d.source.startswith("format"))]
+    form_drafts = [d for d in drafts if d.source and d.source.startswith("format") and d.strategy != "llm"]
+    others = [d for d in drafts if not (d.source and d.source.startswith("format") and d.strategy != "llm")]
     keep = max(cfg.outline_max_sections - len(others) - 1, 0)
     kept, dropped = form_drafts[:keep], form_drafts[keep:]
     if dropped:

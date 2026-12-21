@@ -18,7 +18,7 @@ from app.agent.context import decision_block, review_context_block
 from app.config import Settings
 from app.core.db import SessionLocal
 from app.core.models import AgentFinding, AgentFixAttempt, Section, Tender
-from app.llm.client import LLMClient, LLMUnavailable
+from app.llm.client import LLMClient, LLMTruncated, LLMUnavailable
 from app.review.reviewer import make_batches, normalize_findings
 
 log = logging.getLogger("zhibiao.agent.review")
@@ -68,7 +68,16 @@ def auto_fixable_policy(section: Section, item: dict[str, Any]) -> bool:
         str(item.get(k) or "") for k in ("category", "quote", "issue", "suggestion")
     )
     if any(term in text for term in PROHIBITED_AUTOFIX_TERMS):
-        return False
+        # 证书/资质张冠李戴、把未记载的证书或业绩写进正文，属于“删错改正”的台账一致性编造；
+        # 允许修复子 Agent 按资料删改。需要新增/补充证书或企业事实的仍必须交人工。
+        category = str(item.get("category") or "")
+        correct_mismatch = (
+            category in ("台账一致性", "前后一致")
+            and not _FACT_ACTION.search(text)
+            and any(k in text for k in ("并非", "张冠李戴", "未记载", "不符", "编造", "误写", "错误", "删除", "更正", "改为"))
+        )
+        if not correct_mismatch:
+            return False
     if _FACT_ACTION.search(text) and any(term in text for term in _FACT_TERMS):
         return False
     return True
@@ -313,17 +322,30 @@ def review_sections(
 
     for idx, batch in enumerate(batches, start=1):
         chapter_text = "\n\n".join(text_value for _seq, text_value in batch)
-        user = (
-            f"{context}\n\n"
-            f"{history_block}"
-            f"【待审查成稿（第 {idx}/{len(batches)} 批）】\n{chapter_text}\n\n"
-            f"这一批最多输出 {per_batch} 条 findings，按严重度从高到低。"
-        )
+        batch_limit = per_batch
+
+        def _batch_user(limit: int) -> str:
+            return (
+                f"{context}\n\n"
+                f"{history_block}"
+                f"【待审查成稿（第 {idx}/{len(batches)} 批）】\n{chapter_text}\n\n"
+                f"这一批最多输出 {limit} 条 findings，按严重度从高到低。"
+            )
+
+        user = _batch_user(batch_limit)
         try:
             batch_user = user
             raw: dict[str, Any] = {}
             for step in range(tool_steps + 1):
-                raw = llm.call_json(system, batch_user, max_tokens=cfg.review_max_tokens)
+                try:
+                    raw = llm.call_json(system, batch_user, max_tokens=cfg.review_max_tokens)
+                except LLMTruncated:
+                    # 模型一次输出太多 findings 会超 max_tokens：缩小本批条数后重试一次
+                    if batch_limit <= 2 or step > 0:
+                        raise
+                    batch_limit = max(1, batch_limit // 2)
+                    batch_user = _batch_user(batch_limit)
+                    raw = llm.call_json(system, batch_user, max_tokens=cfg.review_max_tokens)
                 calls = tools.extract_tool_calls(raw) if tool_steps else []
                 if not calls:
                     break
@@ -337,7 +359,7 @@ def review_sections(
                 )
         except LLMUnavailable as exc:
             raise RuntimeError(f"独立审查调用失败：{exc}") from exc
-        cleaned = normalize_findings(raw, bodies, max_findings=per_batch)
+        cleaned = normalize_findings(raw, bodies, max_findings=batch_limit)
         grounded = []
         for item in cleaned:
             if _ungrounded_claim(item):

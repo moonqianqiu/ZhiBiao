@@ -457,7 +457,7 @@ class WorkflowRunner:
         if not pipeline.read_artifact(tender_id, "outline"):
             extract_json = pipeline.read_artifact(tender_id, "extract") or {}
             form_items = [
-                FormItem(title=str(f.get("title") or ""), page=f.get("page"))
+                FormItem(title=str(f.get("title") or ""), page=f.get("page"), requirement=str(f.get("requirement") or ""))
                 for f in extract_json.get("formats") or []
                 if isinstance(f, dict) and f.get("title")
             ]
@@ -1213,6 +1213,7 @@ class WorkflowRunner:
                         )
                     if residual:
                         state["auto_deferred_count"] = len(residual)
+                        state["auto_deferred_ids"] = [str(f.id) for f in residual]
                         store.add_event(
                             session,
                             run.id,
@@ -1329,10 +1330,41 @@ class WorkflowRunner:
                     .order_by(AgentFinding.section_seq, AgentFinding.created_at)
                 )
             )
+            section_fix_counts = dict((run.state or {}).get("section_fix_counts") or {})
         max_attempts = int(self.cfg.agent_max_fix_attempts_per_finding)
         eligible = [
             f for f in findings if f.auto_fixable and f.attempts < min(f.max_attempts, max_attempts)
         ]
+        frozen_seqs = orchestrator.frozen_section_seqs(
+            {"section_fix_counts": section_fix_counts}, self.cfg
+        )
+        frozen_items = [f for f in eligible if int(f.section_seq or 0) in frozen_seqs]
+        if frozen_items:
+            with SessionLocal() as session, session.begin():
+                run_row = session.get(store.WorkflowRun, run_id)
+                for finding in session.scalars(
+                    select(AgentFinding).where(AgentFinding.id.in_([f.id for f in frozen_items]))
+                ).all():
+                    finding.status = "needs_user"
+                    finding.requires_user_input = True
+                    finding.attempts = max(
+                        int(finding.attempts or 0) + 1, int(finding.max_attempts or 1)
+                    )
+                if run_row is not None:
+                    store.add_event(
+                        session,
+                        run_id,
+                        "fix_section_frozen",
+                        f"第 {'、'.join(str(x) for x in sorted({int(f.section_seq or 0) for f in frozen_items}))} "
+                        f"章已连续修复达到上限，暂停继续改动并转为待人工复核（避免删了又加的振荡）",
+                        {
+                            "section_seqs": sorted({int(f.section_seq or 0) for f in frozen_items}),
+                            "finding_ids": [str(f.id) for f in frozen_items],
+                        },
+                        level="warn",
+                    )
+                    store.sync_meta(session, run_row)
+            eligible = [f for f in eligible if int(f.section_seq or 0) not in frozen_seqs]
         # 同一章节每轮最多取 3 条（规则问题与独立审查建议一起排队，避免互相挤占）
         groups: dict[int, list[AgentFinding]] = {}
         for f in eligible:
@@ -1461,6 +1493,9 @@ class WorkflowRunner:
                     if seq not in changed:
                         changed.append(seq)
                     state["changed_seqs"] = changed
+                    fix_counts = dict(state.get("section_fix_counts") or {})
+                    fix_counts[str(seq)] = int(fix_counts.get(str(seq), 0)) + 1
+                    state["section_fix_counts"] = fix_counts
                     run.state = state
                     store.add_event(
                         session,
@@ -1849,6 +1884,29 @@ class WorkflowRunner:
                 content_changed=False,
                 mark_ai_review_stale=False,
             )
+            run_findings = list(
+                session.scalars(select(AgentFinding).where(AgentFinding.run_id == run.id))
+            )
+            resolved = orchestrator.resolve_passed_rule_findings(run_findings, report)
+            if resolved:
+                resolved_ids = {str(f.id) for f in resolved}
+                deferred_ids = [
+                    str(x)
+                    for x in (dict(run.state or {}).get("auto_deferred_ids") or [])
+                    if str(x) not in resolved_ids
+                ]
+                if deferred_ids or "auto_deferred_ids" in (run.state or {}):
+                    final_state = dict(run.state or {})
+                    final_state["auto_deferred_ids"] = deferred_ids
+                    final_state["auto_deferred_count"] = len(deferred_ids)
+                    run.state = final_state
+                store.add_event(
+                    session,
+                    run.id,
+                    "rule_findings_resolved",
+                    f"定稿复核：{len(resolved)} 条规则问题已通过当前检查，自动标记为已解决",
+                    {"finding_ids": sorted(resolved_ids)},
+                )
             stats = getattr(report, "stats", {}) or {}
             must_fix = int(stats.get("must_fix", 0) if isinstance(stats, dict) else 0)
             unverifiable = int(stats.get("unverifiable", 0) if isinstance(stats, dict) else 0)
