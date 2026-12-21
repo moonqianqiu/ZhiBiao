@@ -25,6 +25,7 @@ NORMALIZE = {
 _STRONG_TITLE_TERMS = (
     "偏离表",
     "偏差表",
+    "响应表",
     "响应与偏差",
     "技术参数",
     "技术指标",
@@ -41,6 +42,8 @@ def _title_score(title: str) -> int:
     score = 0
     if "偏离表" in title or "偏差表" in title:
         score += 3
+    if "响应表" in title:
+        score += 2
     if any(k in title for k in ("技术参数", "技术指标", "技术规格", "参数响应", "参数偏离")):
         score += 3
     if "采购需求" in title or "需求偏离" in title or "要求响应" in title or "响应与偏差" in title:
@@ -79,6 +82,10 @@ class TechnicalDeviationRule:
 
         rows = [x for x in ctx.tech_params if x.item.strip()]
         if not rows:
+            # 「施工组织设计与技术方案」这类纯技术方案章不是参数对照表；
+            # 施工类招标没有技术参数偏离表时，本规则不适用，别拿“对照表为空”报无法判定。
+            if _title_score(chapter.title or "") < 2:
+                return []
             return [unknown(self.id, "技术参数对照表为空，无法判断负偏离", section_id=chapter.id)]
 
         negatives: list[str] = []

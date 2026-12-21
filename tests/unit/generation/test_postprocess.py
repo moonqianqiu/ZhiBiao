@@ -50,6 +50,15 @@ def test_rewrites_resource_count_placeholder() -> None:
     assert any("资源数量占位" in w for w in warnings)
 
 
+def test_rewrites_resource_count_after_noun() -> None:
+    body = "高峰期计划投入施工人员【待填写】人，具体配备如下：管道工12人。"
+    out, warnings, _ = run(body, target=100)
+    assert "【待填写】" not in out
+    assert "施工人员按项目需求配置" in out
+    assert "按项目需求配置的人" not in out
+    assert any("资源数量占位" in w for w in warnings)
+
+
 def test_banned_word_marks_failed() -> None:
     _, warnings, status = run("如不满足将导致废标。", target=100)
     assert status == "failed"

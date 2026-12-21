@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.outline.forms import FormItem, derive_required_forms, is_container, strategy_for_form
+from app.outline.forms import FormItem, derive_required_forms, expand_subforms, is_container, strategy_for_form
 
 
 def test_keeps_forms_and_numbered_items() -> None:
@@ -92,6 +92,48 @@ def test_container_detected_for_parent_heading() -> None:
     titles = ["一、投标函及投标函附录", "（一）投标函", "（二）投标函附录"]
     assert is_container(titles[0], titles)
     assert not is_container(titles[1], titles)
+
+
+def test_keeps_engineering_list_drawing_scan_and_plan_forms() -> None:
+    entries = [
+        FormItem(title="已标价工程量清单", page=189),
+        FormItem(title="计划开工日期、完工日期和施工进度网络图", page=194),
+        FormItem(title="附件五：施工总平面图", page=195),
+        FormItem(title="项目实施方案", page=104),
+        FormItem(title="附件12-1:参与评审打分的证书（证件）扫描件", page=115),
+        FormItem(title="投标文件组成与顺序", page=14),
+        FormItem(title="电子投标文件制作工具", page=25),
+    ]
+    picked = [f.title for f in derive_required_forms(entries)]
+    assert picked == [
+        "已标价工程量清单",
+        "计划开工日期、完工日期和施工进度网络图",
+        "附件五：施工总平面图",
+        "项目实施方案",
+        "附件12-1:参与评审打分的证书（证件）扫描件",
+    ]
+
+
+def test_expands_response_detail_container_into_child_tables() -> None:
+    pages = {
+        67: "四、评审因素和内容响应详情\n（一）商务要求响应表\n序号 商务条款",
+        69: "（二）技术标响应表\n序号 标的名称",
+        70: "（三）项目实施方案\n注：按评审因素提供。",
+        71: "（八）节能、环保产品明细表\n节能产品明细表",
+        73: "（九）其他评审因素内容",
+        74: "五、资格证明文件",
+    }
+    entries = [
+        FormItem(title="四、评审因素和内容响应详情", page=67),
+        FormItem(title="五、资格证明文件", page=74),
+    ]
+    got = expand_subforms(entries, pages)
+    assert [(f.title, f.page) for f in got] == [
+        ("商务要求响应表", 67),
+        ("技术标响应表", 69),
+        ("节能、环保产品明细表", 71),
+        ("五、资格证明文件", 74),
+    ]
 
 
 def test_quoted_vs_template_strategy() -> None:

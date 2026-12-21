@@ -23,6 +23,10 @@ _RESOURCE_COUNT_WITH_TOTAL = re.compile(
     r"共\s*【待填写[^】]*】\s*(?:辆|台|套|名|人|个|处|座|间|项)"
 )
 _RESOURCE_COUNT_BARE = re.compile(r"【待填写[^】]*】\s*(?:辆|台|套|名|人|个|处|座|间|项)")
+# “施工人员【待填写】人”这类名词在前的写法：替换后不能再接“的”，否则会读成“施工人员满足项目需求的人”
+_RESOURCE_COUNT_AFTER_NOUN = re.compile(
+    r"(?<=[人员车辆设备机组])【待填写[^】]*】\s*(?:名|人|辆|台|套|个|处|座|间|项)"
+)
 _SENTENCE_END = "。！？\n"
 
 
@@ -49,8 +53,9 @@ def _normalize_placeholders(body: str) -> tuple[str, int]:
 def rewrite_resource_placeholders(body: str) -> tuple[str, int]:
     """把“共【待填写】辆 / 【待填写】名人员”等资源数量占位改写为不承诺具体数量的表述。"""
     out, n1 = _RESOURCE_COUNT_WITH_TOTAL.subn("按项目需求配置", body)
+    out, n0 = _RESOURCE_COUNT_AFTER_NOUN.subn("按项目需求配置", out)
     out, n2 = _RESOURCE_COUNT_BARE.subn("满足项目需求的", out)
-    return out, n1 + n2
+    return out, n0 + n1 + n2
 
 
 def postprocess(

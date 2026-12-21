@@ -27,7 +27,12 @@ _FORM_SUFFIXES = (
 # 「服务要求响应与偏差表」「项目负责人（项目经理）简历表」「报价明细表」都靠它收进来
 _FORM_TAIL_SUFFIXES = (
     "表", "格式", "封面", "声明函", "声明书", "证明文件", "证明", "投标函", "授权委托书", "授权书", "承诺函", "函",
+    # 「已标价工程量清单」「施工进度网络图」「项目实施方案」「证书扫描件」也是要独立成章的表单；
+    # 之前只认“表/函”，这类必填章节被静默过滤，R01 反而显示通过。
+    "清单", "图", "方案", "扫描件", "报告",
 )
+_SUBFORM_HEADING = re.compile(r"^[（(]\s*[一二三四五六七八九十]+\s*[)）]\s*(.+?)\s*$")
+_TABLE_LIKE_SUFFIXES = ("表", "清单", "图", "扫描件")
 _NOT_A_SECTION = ("要求", "份数", "装订", "密封", "递交", "语言", "计量单位", "说明", "合同条款", "合同格式")
 
 # 这些表单必须逐字照录招标文件原文（改一个字都可能被认定为不响应）。
@@ -85,6 +90,51 @@ def derive_required_forms(entries: list[FormItem]) -> list[FormItem]:
         seen.add(key)
         picked.append(FormItem(title=title, page=item.page))
     return picked
+
+
+def expand_subforms(
+    entries: list[FormItem], page_texts: dict[int, str]
+) -> list[FormItem]:
+    """把「四、评审因素和内容响应详情」这类容器拆成下级表单。
+
+    LLM 抽取经常只给一个总标题，总标题下面其实是多张独立响应表
+    （如「（一）商务要求响应表」「（二）技术标响应表」）。旧的
+    derive_required_forms 会把总标题过滤掉，结果整组必填表凭空消失。
+    这里在容器覆盖的页范围里扫描「（一）xxx」小标题，只收表格类表单；
+    项目实施方案/售后服务方案等叙述章由评分项章节承接，不重复建章。
+    """
+    if not page_texts:
+        return entries
+    out: list[FormItem] = []
+    max_page = max(page_texts)
+    for index, item in enumerate(entries):
+        title = item.title.strip()
+        is_container_entry = (
+            item.page is not None
+            and any(k in title for k in ("响应详情", "评审因素和内容"))
+            and not _has_form_tail(title)
+        )
+        if not is_container_entry:
+            out.append(item)
+            continue
+        next_page = entries[index + 1].page if index + 1 < len(entries) else None
+        end = next_page if next_page and next_page > item.page else max_page + 1
+        children: list[FormItem] = []
+        for page_no in range(item.page, min(end, max_page + 1)):
+            for line in (page_texts.get(page_no) or "").splitlines():
+                match = _SUBFORM_HEADING.match(line.strip())
+                if not match:
+                    continue
+                child = match.group(1).strip()
+                if not any(child.endswith(suffix) for suffix in _TABLE_LIKE_SUFFIXES):
+                    continue
+                if child and all(child != c.title for c in children):
+                    children.append(FormItem(title=child, page=page_no))
+        if children:
+            out.extend(children)
+        else:
+            out.append(item)
+    return out
 
 
 def strategy_for_form(title: str) -> str:

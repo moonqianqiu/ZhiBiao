@@ -56,9 +56,11 @@ def test_quote_template_has_total_price_and_notes() -> None:
 
 def test_quote_detail_template_is_not_summary_table() -> None:
     body, _ = build_template_body("投标分项报价表", facts())
-    assert "物资采购费" in body
-    assert "仓储与配送费" in body
-    assert "合计" in body
+    assert "投标总报价（小写）" in body
+    assert "合计" not in body or "金额" in body
+    assert "仓储与配送费" not in body
+    assert "售后服务费" not in body
+    assert "物资采购费" not in body
     assert "报价说明" not in body
 
 

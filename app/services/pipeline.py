@@ -46,7 +46,7 @@ from app.llm.client import LLMClient, LLMUnavailable
 from app.outline import build_outline
 from app.outline.builder import ScoreItemBrief
 from app.outline.dto import OutlineSection
-from app.outline.forms import FormItem
+from app.outline.forms import FormItem, expand_subforms
 from app.services import fill, fill_images, knowledge, ocr, tech_params as tech_service
 from app.services.placeholders import replace_occurrence
 from app.parsing import parse_tender
@@ -389,6 +389,24 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
         progress=lambda m: report(24, f"抽取：{m}"),
     )
     extract_json = json.loads(extraction.model_dump_json())
+    # 格式章里常见「四、评审因素和内容响应详情」这种总标题包着多张响应表，
+    # 在进入大纲前把子表拆出来，避免整组必填表被总标题过滤掉。
+    page_texts = {int(p["page_no"]): str(p.get("text") or "") for p in parsed_json.get("pages", [])}
+    original_formats = list(extract_json.get("formats") or [])
+    expanded = expand_subforms(
+        [FormItem(title=f["title"], page=f.get("page")) for f in original_formats],
+        page_texts,
+    )
+    by_title = {f["title"]: f for f in original_formats}
+    extract_json["formats"] = [
+        {
+            "title": f.title,
+            "requirement": (by_title.get(f.title) or {}).get("requirement")
+            or "招标文件格式章要求的表单（从总标题拆出）",
+            "page": f.page,
+        }
+        for f in expanded
+    ]
     _save(tender_id, "extract", extract_json)
 
     with SessionLocal() as session, session.begin():

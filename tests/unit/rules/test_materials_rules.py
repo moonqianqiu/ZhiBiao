@@ -141,6 +141,20 @@ def test_r12_prefers_deviation_table_over_generic_tech_chapter() -> None:
     assert result.section_id == 2
 
 
+def test_r12_technical_response_table_without_rows_is_unverifiable() -> None:
+    ctx = _ctx(sections=[SectionView(id=1, title="技术标响应表", body="（按招标文件格式填写）")])
+    result = r12_technical_deviation.rule.evaluate(ctx)[0]
+    assert result.state is State.UNVERIFIABLE
+    assert result.section_id == 1
+    assert "对照表为空" in result.reason
+
+
+def test_r12_generic_tech_chapter_without_params_is_not_applicable() -> None:
+    """施工招标只有施工组织设计/技术方案，没有参数对照表时，不能报“对照表为空”。"""
+    ctx = _ctx(sections=[SectionView(id=1, title="施工组织设计与技术方案", body="x" * 60)])
+    assert r12_technical_deviation.rule.evaluate(ctx) == []
+
+
 def test_r12_negative_deviation() -> None:
     ctx = _ctx(
         sections=[SectionView(id=1, title="技术参数响应", body="x" * 60)],

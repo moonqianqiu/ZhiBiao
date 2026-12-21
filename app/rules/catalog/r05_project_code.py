@@ -2,6 +2,7 @@
 
 编号比名称更容易抄错：封面、投标函、开标一览表各写一遍，数字差一位就废。
 台账有编号时，正文里至少出现一次；出现“项目编号：”字段时必须能对上。
+台账没有编号时本规则不适用（不是“无法判定”）。
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import re
 
 from app.config import get_settings
 from app.rules._text import labeled_values, same_name, snippet
-from app.rules.base import RuleResult, fix, unknown
+from app.rules.base import RuleResult, fix
 from app.rules.context import CheckContext
 
 
@@ -22,13 +23,9 @@ class ProjectCodeMismatchRule:
     def evaluate(self, ctx: CheckContext) -> list[RuleResult]:
         expected = ctx.fact_value("project_code")
         if not expected:
-            return [
-                unknown(
-                    self.id,
-                    "台账未抽到项目编号，无法核对；若招标文件本身未给编号"
-                    "（如只注明“以交易系统生成编号为准”），此项可视为不适用",
-                )
-            ]
+            # 招标文件本身没有固定项目编号时（空栏，或写明“以交易系统生成编号为准”），
+            # 不存在可核对的编号；模板里的空编号位置由 R24 兜底，这里不再报“无法判定”。
+            return []
         text = ctx.full_text()
         if not same_name(expected, text) and expected.replace(" ", "") not in text.replace(" ", ""):
             return [

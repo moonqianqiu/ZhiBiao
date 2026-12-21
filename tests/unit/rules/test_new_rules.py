@@ -69,6 +69,12 @@ def test_r05_project_code_placeholder_after_colon_is_ignored() -> None:
     assert r05_project_code.rule.evaluate(ctx) == []
 
 
+def test_r05_no_project_code_in_fact_is_not_applicable() -> None:
+    """招标文件本身没有固定项目编号时，本规则不适用，不报无法判定。"""
+    ctx = _ctx(sections=[SectionView(id=1, title="投标函", body="项目编号：【待填写：项目编号】")])
+    assert r05_project_code.rule.evaluate(ctx) == []
+
+
 def test_r06_two_bidder_names() -> None:
     ctx = _ctx(
         sections=[
