@@ -3469,6 +3469,9 @@ button.ghost:hover {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* 弹窗常挂在表格右对齐的 .num 单元格里，必须重置对齐，否则原文整段右对齐 */
+  text-align: left;
+  direction: ltr;
 }
 .source-modal-head,
 .source-modal-foot {
@@ -3492,6 +3495,7 @@ button.ghost:hover {
   line-height: 1.9;
   font-size: 14px;
   color: #273142;
+  text-align: left;
 }
 .source-page-text mark {
   background: #ffe38a;
