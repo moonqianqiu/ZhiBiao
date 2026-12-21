@@ -167,7 +167,7 @@ def sync_ai_review(session: Session, run_id: UUID, tender_id: UUID, model: str =
     rows = list(
         session.scalars(
             select(AgentFinding)
-            .where(AgentFinding.run_id == run_id)
+            .where(AgentFinding.run_id == run_id, AgentFinding.source == "review")
             .order_by(AgentFinding.section_seq, AgentFinding.created_at)
         )
     )
@@ -291,6 +291,7 @@ def review_sections(
                 select(AgentFinding)
                 .where(
                     AgentFinding.run_id == run_id,
+                    AgentFinding.source == "review",
                     AgentFinding.status.in_(("verified", "fixed_candidate", "wont_fix", "accepted")),
                 )
                 .order_by(AgentFinding.updated_at.desc())
@@ -447,6 +448,9 @@ def review_sections(
         # 传入章节里之前修过、但本轮复审不再出现的 finding → 验证通过
         reviewed_id_set = {row_by_seq[seq].id for seq in reviewed_seqs if seq in row_by_seq}
         for finding in existing.values():
+            # 规则问题由规则重检/主控同步验证，不能因为独立审查没提到就判为修好
+            if (finding.source or "review") != "review":
+                continue
             if finding.section_id not in reviewed_id_set:
                 continue
             if finding.id in seen_ids:

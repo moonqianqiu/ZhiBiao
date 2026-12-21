@@ -622,6 +622,45 @@ class AgentFixAttempt(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class AssistFixProposal(Base):
+    """检查页 AI 辅助修复建议：先生成补丁预览，用户确认后写回章节，可回滚。"""
+
+    __tablename__ = "assist_fix_proposals"
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    tender_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), index=True
+    )
+    section_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("sections.id", ondelete="CASCADE"), index=True
+    )
+    section_version: Mapped[int] = mapped_column(Integer, default=1)
+    section_seq: Mapped[int] = mapped_column(Integer, default=0)
+    section_title: Mapped[str] = mapped_column(Text, default="")
+    source_type: Mapped[str] = mapped_column(Text, default="rule")  # rule | review
+    source_key: Mapped[str] = mapped_column(Text, default="")
+    rule_id: Mapped[str] = mapped_column(Text, default="")
+    severity: Mapped[str] = mapped_column(Text, default="high")
+    category: Mapped[str] = mapped_column(Text, default="")
+    issue_title: Mapped[str] = mapped_column(Text, default="")
+    issue_detail: Mapped[str] = mapped_column(Text, default="")
+    issue_suggestion: Mapped[str] = mapped_column(Text, default="")
+    quote: Mapped[str] = mapped_column(Text, default="")
+    action: Mapped[str] = mapped_column(Text, default="patch")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    original_body: Mapped[str] = mapped_column(Text, default="")
+    proposed_body: Mapped[str] = mapped_column(Text, default="")
+    patches: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    used_evidence_refs: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    status: Mapped[str] = mapped_column(Text, default="pending")  # pending | applied | discarded | rolled_back
+    before_revision_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    applied_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rolled_back_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AgentMemoryEntry(Base):
     """运行内的轮次摘要与章节摘要，用于历史检索与压缩回取。"""
 

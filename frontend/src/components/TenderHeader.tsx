@@ -12,8 +12,8 @@ const FLOW_STEPS: Array<{ key: FlowKey; label: string; hint: string }> = [
   { key: "overview", label: "项目总览", hint: "风险、进度与 AI 参与" },
   { key: "facts", label: "读标要求", hint: "台账、评分、红线与澄清" },
   { key: "outline", label: "大纲与正文", hint: "写作与逐章修改" },
-  { key: "workflow", label: "AI 流程", hint: "自动写作、审查与修复追踪" },
-  { key: "check", label: "检查", hint: "规则、AI 审查与待填项" },
+  { key: "workflow", label: "AI 自动处理", hint: "批量审查、修复与复核记录" },
+  { key: "check", label: "检查与修复", hint: "问题诊断、AI 辅助修复、待填与报价" },
   { key: "export", label: "导出", hint: "标书、自查表与历史" },
 ];
 

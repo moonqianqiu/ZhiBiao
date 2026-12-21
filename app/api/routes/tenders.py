@@ -15,6 +15,7 @@ from app.api.schemas import (
     AnonymityIgnoreDuplicatesIn,
     AnonymityIgnoreIn,
     AnonymityModeIn,
+    AssistFixProposalIn,
     FactOut,
     FillIn,
     FillOut,
@@ -77,6 +78,7 @@ from app.core.models import (
 )
 from app.services import (
     anonymity,
+    assist_fix,
     audit,
     auth as auth_service,
     checkreport,
@@ -1238,6 +1240,91 @@ def get_review(tender_id: UUID, session: Session = Depends(get_session)) -> dict
             "findings": [],
         }
     return data
+
+
+@router.post("/{tender_id}/assist-fix/proposals")
+def create_assist_fix_proposal(
+    tender_id: UUID,
+    body: AssistFixProposalIn,
+    session: Session = Depends(get_session),
+) -> dict:
+    """针对一条检查问题生成 AI 辅助修复建议（只预览，不改正文）。"""
+    _get_tender(session, tender_id)
+    try:
+        return assist_fix.propose_assist_fix(tender_id, body.model_dump())
+    except assist_fix.AssistFixError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.get("/{tender_id}/assist-fix/proposals")
+def list_assist_fix_proposals(
+    tender_id: UUID,
+    limit: int = Query(10, ge=1, le=50),
+    session: Session = Depends(get_session),
+) -> dict:
+    _get_tender(session, tender_id)
+    return {"items": assist_fix.list_proposals(tender_id, limit=limit)}
+
+
+@router.post("/{tender_id}/assist-fix/proposals/{proposal_id}/apply")
+def apply_assist_fix_proposal(
+    tender_id: UUID,
+    proposal_id: UUID,
+    session: Session = Depends(get_session),
+) -> dict:
+    """确认应用 AI 辅助修复：写回章节、留版本快照并自动重检。"""
+    _get_tender(session, tender_id)
+    try:
+        result = assist_fix.apply_proposal(tender_id, proposal_id)
+    except assist_fix.AssistFixError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    audit.record(
+        session,
+        "assist_fix.apply",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"proposal_id": str(proposal_id), "section_seq": result.get("section_seq")},
+    )
+    session.commit()
+    return result
+
+
+@router.post("/{tender_id}/assist-fix/proposals/{proposal_id}/discard")
+def discard_assist_fix_proposal(
+    tender_id: UUID,
+    proposal_id: UUID,
+    session: Session = Depends(get_session),
+) -> dict:
+    _get_tender(session, tender_id)
+    try:
+        return assist_fix.discard_proposal(tender_id, proposal_id)
+    except assist_fix.AssistFixError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/{tender_id}/assist-fix/proposals/{proposal_id}/rollback")
+def rollback_assist_fix_proposal(
+    tender_id: UUID,
+    proposal_id: UUID,
+    session: Session = Depends(get_session),
+) -> dict:
+    """回滚一次已应用的 AI 辅助修复。"""
+    _get_tender(session, tender_id)
+    try:
+        result = assist_fix.rollback_proposal(tender_id, proposal_id)
+    except assist_fix.AssistFixError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    audit.record(
+        session,
+        "assist_fix.rollback",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"proposal_id": str(proposal_id), "section_seq": result.get("section_seq")},
+    )
+    session.commit()
+    return result
 
 
 @router.post("/{tender_id}/export/jobs", response_model=JobOut, status_code=202)

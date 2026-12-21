@@ -685,3 +685,12 @@ class ConsistencyOut(BaseModel):
     summary: dict[str, int] = {}
     items: list[ConsistencyItemOut] = []
     documents: list[ConsistencyDocOut] = []
+
+
+class AssistFixProposalIn(BaseModel):
+    source_type: str = "rule"  # rule | review
+    rule_id: str = ""
+    finding_id: str = ""
+    section_seq: int | None = None
+    quote: str = ""
+    issue: str = ""

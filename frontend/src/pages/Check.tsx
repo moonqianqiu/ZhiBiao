@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   api,
   type AnonymityReport,
+  type AssistFixProposal,
+  type AssistFixProposalIn,
   type FillApplyItem,
   type FillResult,
   type FillSuggestion,
@@ -36,6 +38,13 @@ const CHECK_TABS: Array<{ key: CheckTab; label: string }> = [
 const SEV_TEXT: Record<string, string> = { high: "高", medium: "中", low: "低" };
 const SEV_TONE: Record<string, string> = { high: "bad", medium: "warn", low: "info" };
 const SEV_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 };
+const RULE_AI_FIXABLE = new Set(["R02", "R04", "R05", "R06", "R07", "R08", "R13", "R14", "R22", "R23"]);
+const ASSIST_STATUS: Record<string, string> = {
+  pending: "待确认",
+  applied: "已应用",
+  discarded: "已放弃",
+  rolled_back: "已回滚",
+};
 
 function isCheckTab(value: string | null): value is CheckTab {
   return CHECK_TABS.some((t) => t.key === value);
@@ -56,6 +65,7 @@ type OverviewEntry = {
   rowId?: string;
   href?: string;
   scrollTarget?: string;
+  assist?: AssistFixProposalIn;
 };
 
 export default function Check() {
@@ -113,6 +123,10 @@ export default function Check() {
   const [tech, setTech] = useState<TechParamItem[]>([]);
   const [savingTech, setSavingTech] = useState(false);
   const [sections, setSections] = useState<Section[]>([]);
+  const [assistProposal, setAssistProposal] = useState<AssistFixProposal | null>(null);
+  const [assistBusy, setAssistBusy] = useState<string | null>(null);
+  const [assistError, setAssistError] = useState<string | null>(null);
+  const [assistHistory, setAssistHistory] = useState<AssistFixProposal[]>([]);
 
   useEffect(() => {
     if (!id) return;
@@ -168,6 +182,93 @@ export default function Check() {
     } finally {
       setReviewLoading(false);
     }
+  }
+
+  async function loadAssistHistory() {
+    if (!id) return;
+    try {
+      const res = await api.listAssistFixes(id, 6);
+      setAssistHistory(res.items || []);
+    } catch {
+      setAssistHistory([]);
+    }
+  }
+
+  async function startAssistFix(payload: AssistFixProposalIn, key: string) {
+    if (!id || assistBusy) return;
+    setAssistBusy(key);
+    setAssistError(null);
+    setNote(null);
+    try {
+      const proposal = await api.createAssistFix(id, payload);
+      setAssistProposal(proposal);
+    } catch (e) {
+      setAssistError((e as Error).message);
+    } finally {
+      setAssistBusy(null);
+    }
+  }
+
+  async function refreshAfterAssist() {
+    if (!id) return;
+    const [nextReport, nextTodos, nextReview] = await Promise.all([
+      api.issues(id),
+      api.placeholders(id),
+      api.review(id).catch(() => null),
+    ]);
+    setReport(nextReport);
+    setTodos(nextTodos.items);
+    setTodoTotal(nextTodos.total);
+    if (nextReview) setReview(nextReview);
+    reload();
+    void loadAnonymity();
+    void loadAssistHistory();
+  }
+
+  async function applyAssistProposal() {
+    if (!id || !assistProposal || assistBusy) return;
+    setAssistBusy("apply");
+    setAssistError(null);
+    try {
+      const next = await api.applyAssistFix(id, assistProposal.id);
+      setAssistProposal(next);
+      setNote(`已应用第 ${next.section_seq} 章《${next.section_title}》的 AI 修复，规则检查已刷新。`);
+      await refreshAfterAssist();
+    } catch (e) {
+      setAssistError((e as Error).message);
+    } finally {
+      setAssistBusy(null);
+    }
+  }
+
+  async function rollbackAssist(proposal: AssistFixProposal) {
+    if (!id || assistBusy) return;
+    setAssistBusy(`rollback-${proposal.id}`);
+    setAssistError(null);
+    try {
+      const next = await api.rollbackAssistFix(id, proposal.id);
+      if (assistProposal?.id === proposal.id) setAssistProposal(next);
+      setNote(`已回滚第 ${next.section_seq} 章《${next.section_title}》的 AI 修复，规则检查已刷新。`);
+      await refreshAfterAssist();
+    } catch (e) {
+      setAssistError((e as Error).message);
+    } finally {
+      setAssistBusy(null);
+    }
+  }
+
+  async function closeAssistModal() {
+    if (assistBusy === "apply") return;
+    if (id && assistProposal?.status === "pending") {
+      try {
+        await api.discardAssistFix(id, assistProposal.id);
+      } catch {
+        /* 建议已失效时直接关闭即可 */
+      }
+      void loadAssistHistory();
+    }
+    setAssistProposal(null);
+    setAssistError(null);
   }
 
   async function refreshAfterFill(): Promise<number> {
@@ -226,6 +327,7 @@ export default function Check() {
         setPreviewReady(true);
       });
     void loadAnonymity();
+    void loadAssistHistory();
   }, [id]);
 
   const reviewJob = useJob(reviewJobId, (done) => {
@@ -314,6 +416,10 @@ export default function Check() {
       rank: issue.state === "must_fix" ? 0 : 2,
       filter: "all",
       rowId: `issue-row-${issue.id}`,
+      assist:
+        issue.state === "must_fix" && RULE_AI_FIXABLE.has(issue.rule_id)
+          ? { source_type: "rule", rule_id: issue.rule_id }
+          : undefined,
     });
   }
   findings.forEach((finding, idx) => {
@@ -333,6 +439,15 @@ export default function Check() {
       filter: "all",
       rowId: `ai-row-${idx}`,
       href: id && sec ? `/tenders/${id}/outline?section=${sec.id}` : undefined,
+      assist: review?.stale
+        ? undefined
+        : {
+            source_type: "review",
+            finding_id: finding.finding_id,
+            section_seq: finding.section_seq,
+            quote: finding.quote,
+            issue: finding.issue,
+          },
     });
   });
   for (const item of anonActive) {
@@ -567,7 +682,7 @@ export default function Check() {
           <div>
             <h2>问题总览</h2>
             <p className="muted small">
-              统一汇总规则检查、AI 独立审查、暗标与内部重复；问题全部展开，下方保留完整定位与处理操作。
+              统一汇总规则检查、AI 独立审查、暗标与内部重复；内容类问题可直接点「AI 修复」生成补丁预览，确认后应用并自动重检。
             </p>
           </div>
           <div className="overview-gate">
@@ -581,6 +696,15 @@ export default function Check() {
             {!canExport && <span className="muted small">存在 blocker，先修再导</span>}
           </div>
         </header>
+
+        {assistError && (
+          <div className="alert bad assist-error">
+            <span>{assistError}</span>
+            <button type="button" className="link-button" onClick={() => setAssistError(null)}>
+              关闭
+            </button>
+          </div>
+        )}
 
         <div className="overview-cards">
           <button type="button" className="overview-card ok" onClick={() => openDetails("issues-detail", "pass")}>
@@ -665,6 +789,16 @@ export default function Check() {
                           onClick={() => openDetails(entry.rowId!, entry.filter!)}
                         >
                           查看明细 ↓
+                        </button>
+                      )}
+                      {entry.assist && (
+                        <button
+                          type="button"
+                          className="ai-fix-btn"
+                          disabled={!!assistBusy}
+                          onClick={() => void startAssistFix(entry.assist!, entry.key)}
+                        >
+                          {assistBusy === entry.key ? "AI 生成中…" : "AI 修复"}
                         </button>
                       )}
                       {entry.scrollTarget && (
@@ -816,7 +950,32 @@ export default function Check() {
                       {f.quote && <blockquote className="review-quote">“{f.quote}”</blockquote>}
                       <div>{f.issue}</div>
                     </td>
-                    <td className="muted pre">{f.suggestion || "—"}</td>
+                    <td className="muted pre">
+                      {f.suggestion || "—"}
+                      {!review?.stale && id && (
+                        <div>
+                          <button
+                            type="button"
+                            className="ai-fix-btn"
+                            disabled={!!assistBusy}
+                            onClick={() =>
+                              void startAssistFix(
+                                {
+                                  source_type: "review",
+                                  finding_id: f.finding_id,
+                                  section_seq: f.section_seq,
+                                  quote: f.quote,
+                                  issue: f.issue,
+                                },
+                                `ai-${f.section_seq}-${idx}`,
+                              )
+                            }
+                          >
+                            {assistBusy === `ai-${f.section_seq}-${idx}` ? "AI 生成中…" : "AI 修复"}
+                          </button>
+                        </div>
+                      )}
+                    </td>
                     <td className="num muted">
                       {sec && id ? (
                         <Link className="small" to={`/tenders/${id}/outline?section=${sec.id}`}>
@@ -864,7 +1023,26 @@ export default function Check() {
                       </details>
                     ) : null}
                   </td>
-                  <td className="muted pre">{i.suggestion || i.reason || "—"}</td>
+                  <td className="muted pre">
+                    {i.suggestion || i.reason || "—"}
+                    {i.state === "must_fix" && RULE_AI_FIXABLE.has(i.rule_id) && (
+                      <div>
+                        <button
+                          type="button"
+                          className="ai-fix-btn"
+                          disabled={!!assistBusy}
+                          onClick={() =>
+                            void startAssistFix(
+                              { source_type: "rule", rule_id: i.rule_id },
+                              `row-rule-${i.id}`,
+                            )
+                          }
+                        >
+                          {assistBusy === `row-rule-${i.id}` ? "AI 生成中…" : "AI 修复"}
+                        </button>
+                      </div>
+                    )}
+                  </td>
                   <td className="num muted">
                     {id ? <SourcePageLink tenderId={id} page={i.page} quote={i.message} /> : (i.page ?? "—")}
                   </td>
@@ -874,6 +1052,52 @@ export default function Check() {
           </table>
         )}
       </section>
+
+      {assistHistory.filter((p) => p.status !== "discarded").length > 0 && (
+        <section className="panel assist-history">
+          <header className="panel-head">
+            <div>
+              <h2>AI 辅助修复记录</h2>
+              <p className="muted small">最近 6 条修复建议；已应用的修复会保留章节版本快照，可一键回滚。</p>
+            </div>
+          </header>
+          {assistError && <div className="alert bad">{assistError}</div>}
+          <ul className="assist-history-list">
+            {assistHistory
+              .filter((p) => p.status !== "discarded")
+              .map((p) => (
+                <li key={p.id}>
+                  <div className="assist-history-main">
+                    <span className={`badge ${p.status === "applied" ? "ok" : p.status === "rolled_back" ? "muted" : "warn"}`}>
+                      {ASSIST_STATUS[p.status] ?? p.status}
+                    </span>
+                    <strong>
+                      第 {p.section_seq} 章《{p.section_title}》
+                    </strong>
+                    <span className="muted small">{p.issue_title}</span>
+                  </div>
+                  <div className="assist-history-actions">
+                    {p.status === "pending" && (
+                      <button type="button" className="ghost small" onClick={() => setAssistProposal(p)}>
+                        查看预览
+                      </button>
+                    )}
+                    {p.status === "applied" && (
+                      <button
+                        type="button"
+                        className="ghost small"
+                        disabled={!!assistBusy}
+                        onClick={() => void rollbackAssist(p)}
+                      >
+                        {assistBusy === `rollback-${p.id}` ? "回滚中…" : "回滚"}
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+          </ul>
+        </section>
+      )}
         </>
       )}
 
@@ -1071,6 +1295,144 @@ export default function Check() {
             </table>
           )}
         </section>
+      )}
+
+      {assistProposal && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) void closeAssistModal();
+          }}
+        >
+          <div className="modal-card assist-modal" role="dialog" aria-modal="true" aria-label="AI 辅助修复预览">
+            <div className="modal-head">
+              <div>
+                <p className="eyebrow">AI 辅助修复 · 修改预览</p>
+                <h3>
+                  第 {assistProposal.section_seq} 章《{assistProposal.section_title}》
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="ghost small"
+                disabled={assistBusy === "apply"}
+                onClick={() => void closeAssistModal()}
+              >
+                关闭
+              </button>
+            </div>
+
+            <div className="assist-issue">
+              <div className="assist-issue-head">
+                <span className="badge info">{assistProposal.category}</span>
+                <strong>{assistProposal.issue_title}</strong>
+              </div>
+              <p>{assistProposal.issue_detail}</p>
+              {assistProposal.issue_suggestion && (
+                <p className="muted small">处理建议：{assistProposal.issue_suggestion}</p>
+              )}
+              {assistProposal.summary && (
+                <p className="assist-summary">
+                  <strong>AI 修改说明：</strong>
+                  {assistProposal.summary}
+                </p>
+              )}
+            </div>
+
+            {assistError && <div className="alert bad">{assistError}</div>}
+
+            <div className="assist-diff">
+              {assistProposal.patches.length > 0 ? (
+                assistProposal.patches.map((patch, idx) => (
+                  <div className="assist-diff-block" key={idx}>
+                    <div className="assist-diff-label">修改前</div>
+                    {patch.old_text
+                      .split(/\n+/)
+                      .filter(Boolean)
+                      .map((line, i) => (
+                        <p className="assist-diff-del" key={`old-${i}`}>
+                          <span>−</span>
+                          {line}
+                        </p>
+                      ))}
+                    <div className="assist-diff-label add">修改后</div>
+                    {patch.new_text
+                      .split(/\n+/)
+                      .filter(Boolean)
+                      .map((line, i) => (
+                        <p className="assist-diff-add" key={`new-${i}`}>
+                          <span>＋</span>
+                          {line}
+                        </p>
+                      ))}
+                  </div>
+                ))
+              ) : (
+                <div className="assist-diff-block">
+                  <div className="assist-diff-label">修改后正文</div>
+                  <p className="assist-diff-add">{assistProposal.proposed_body}</p>
+                </div>
+              )}
+            </div>
+
+            {assistProposal.status === "pending" && (
+              <div className="assist-modal-actions">
+                <span className="muted small">应用后会自动重检规则；AI 审查结果会标记为过期，可重新审查。</span>
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="button ghost"
+                    disabled={!!assistBusy}
+                    onClick={() => void closeAssistModal()}
+                  >
+                    放弃
+                  </button>
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={!!assistBusy}
+                    onClick={() => void applyAssistProposal()}
+                  >
+                    {assistBusy === "apply" ? "正在应用并重检…" : "应用修改并重检"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {assistProposal.status === "applied" && (
+              <div className="assist-applied-box">
+                <div className="alert ok">
+                  已应用到第 {assistProposal.section_seq} 章（v{assistProposal.applied_version ?? "—"}），规则检查已刷新。
+                </div>
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="button ghost"
+                    disabled={!!assistBusy}
+                    onClick={() => void rollbackAssist(assistProposal)}
+                  >
+                    {assistBusy === `rollback-${assistProposal.id}` ? "回滚中…" : "撤销本次修复"}
+                  </button>
+                  <button type="button" className="button primary" onClick={() => void closeAssistModal()}>
+                    完成
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {assistProposal.status === "rolled_back" && (
+              <div className="assist-applied-box">
+                <div className="alert info">这次修复已回滚，章节已恢复到修改前版本，并已重新检查。</div>
+                <div className="modal-actions">
+                  <button type="button" className="button primary" onClick={() => void closeAssistModal()}>
+                    完成
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       <FillPreviewModal

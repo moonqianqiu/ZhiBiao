@@ -443,6 +443,46 @@ export interface ReviewFinding {
   quote: string;
   issue: string;
   suggestion: string;
+  finding_id?: string;
+  status?: string;
+}
+
+export interface AssistFixProposal {
+  id: string;
+  tender_id: string;
+  section_id: number;
+  section_seq: number;
+  section_title: string;
+  section_version: number;
+  source_type: "rule" | "review" | string;
+  source_key: string;
+  rule_id: string;
+  severity: string;
+  category: string;
+  issue_title: string;
+  issue_detail: string;
+  issue_suggestion: string;
+  quote: string;
+  action: string;
+  summary: string;
+  before_body: string;
+  proposed_body: string;
+  patches: Array<{ old_text: string; new_text: string }>;
+  status: string;
+  before_revision_id: number | null;
+  applied_version: number | null;
+  created_at: string | null;
+  applied_at: string | null;
+  rolled_back_at: string | null;
+}
+
+export interface AssistFixProposalIn {
+  source_type: "rule" | "review";
+  rule_id?: string;
+  finding_id?: string;
+  section_seq?: number | null;
+  quote?: string;
+  issue?: string;
 }
 
 export interface ReviewReport {
@@ -1277,6 +1317,16 @@ export const api = {
   checkReportUrl: (id: string) => `${BASE}/tenders/${id}/check/report`,
   review: (id: string) => get<ReviewReport>(`/tenders/${id}/review`),
   startReview: (id: string) => post<Job>(`/tenders/${id}/review`),
+  createAssistFix: (id: string, payload: AssistFixProposalIn) =>
+    post<AssistFixProposal>(`/tenders/${id}/assist-fix/proposals`, payload),
+  listAssistFixes: (id: string, limit = 10) =>
+    get<{ items: AssistFixProposal[] }>(`/tenders/${id}/assist-fix/proposals${qs({ limit })}`),
+  applyAssistFix: (id: string, proposalId: string) =>
+    post<AssistFixProposal>(`/tenders/${id}/assist-fix/proposals/${proposalId}/apply`),
+  discardAssistFix: (id: string, proposalId: string) =>
+    post<AssistFixProposal>(`/tenders/${id}/assist-fix/proposals/${proposalId}/discard`),
+  rollbackAssistFix: (id: string, proposalId: string) =>
+    post<AssistFixProposal>(`/tenders/${id}/assist-fix/proposals/${proposalId}/rollback`),
   exportHistory: (id: string) =>
     get<{ items: ExportRecord[] }>(`/tenders/${id}/export/history`),
   deleteExportHistory: (id: string, file: string) =>

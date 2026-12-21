@@ -136,7 +136,7 @@ export default function Decision() {
       <section className="panel workflow-entry no-print">
         <div className="workflow-entry-main">
           <div className="workflow-entry-copy">
-            <p className="eyebrow">AI 流程</p>
+            <p className="eyebrow">AI 自动处理</p>
             {wf?.active ? (
               <>
                 <h2>
@@ -159,12 +159,12 @@ export default function Decision() {
             ) : wf?.latest ? (
               <>
                 <h2>
-                  {wf.latest.mode === "improve" ? "上一次：AI 处理剩余问题" : "上一次：全 AI 自动写标"}
+                  {wf.latest.mode === "improve" ? "上一次：自动修复全部可修项" : "上一次：全 AI 自动写标"}
                   <span className={`badge ${wf.latest.status === "awaiting_export" ? "ok" : wf.latest.status === "cancelled" || wf.latest.status === "failed" ? "bad" : "muted"}`}>
                     {WORKFLOW_STATUS[wf.latest.status] ?? wf.latest.status}
                   </span>
                 </h2>
-                <p className="muted small">{wf.latest.summary || "可以再次运行 AI 流程处理当前稿件"}</p>
+                <p className="muted small">{wf.latest.summary || "可以再次运行 AI 自动处理，修复当前稿件里剩余的规则问题与审查建议"}</p>
               </>
             ) : (
               <>
@@ -176,7 +176,7 @@ export default function Decision() {
           <div className="workflow-entry-actions">
             {wf?.active ? (
               <Link className="button primary" to={`/tenders/${id}/workflow`}>
-                查看 AI 流程 →
+                查看 AI 自动处理 →
               </Link>
             ) : (
               <>
@@ -193,7 +193,7 @@ export default function Decision() {
                   title={tender && tender.counts.sections === 0 ? "还没有正文，先生成草稿" : "保留现有正文，只处理剩余问题"}
                   onClick={() => void startWorkflow("improve")}
                 >
-                  {wfBusy === "improve" ? "正在启动…" : "AI 一键处理剩余问题"}
+                  {wfBusy === "improve" ? "正在启动…" : "自动修复全部可修项"}
                 </button>
                 {wf?.latest && (
                   <Link className="small" to={`/tenders/${id}/workflow`}>

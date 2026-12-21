@@ -14,7 +14,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.agent import context, fix, review, store, write
+from app.agent import context, fix, review, rule_findings, store, write
 from app.config import Settings, get_settings
 from app.core import repo
 from app.core.db import SessionLocal
@@ -945,12 +945,24 @@ class WorkflowRunner:
             stats = getattr(report, "stats", {}) or {}
             must_fix = int(stats.get("must_fix", 0) if isinstance(stats, dict) else 0)
             unverifiable = int(stats.get("unverifiable", 0) if isinstance(stats, dict) else 0)
+            rule_sync = rule_findings.sync_rule_findings(
+                session,
+                run.id,
+                tender_id,
+                iteration=int(run.iteration or 0),
+                max_attempts=int(self.cfg.agent_max_fix_attempts_per_finding),
+            )
             store.add_event(
                 session,
                 run.id,
                 "checks_finished",
-                f"规则检查完成：必须修 {must_fix} 项，无法核验 {unverifiable} 项",
-                {"must_fix": must_fix, "unverifiable": unverifiable, "can_export": bool(getattr(report, "can_export", False))},
+                f"规则检查完成：必须修 {must_fix} 项，无法核验 {unverifiable} 项（可自动修复 {rule_sync['auto_fixable']} 项，需补资料/人工 {rule_sync['manual']} 项）",
+                {
+                    "must_fix": must_fix,
+                    "unverifiable": unverifiable,
+                    "can_export": bool(getattr(report, "can_export", False)),
+                    "rule_sync": rule_sync,
+                },
                 level="warn" if must_fix else "info",
             )
             store.sync_meta(session, run)
@@ -1068,8 +1080,8 @@ class WorkflowRunner:
                     session,
                     run,
                     kind="finding_needs_user",
-                    title="有需要你确认的审查问题",
-                    message=f"共有 {len(needs_user)} 条中/高风险问题不适合自动修改，请逐条「接受不改」或手动修改正文后再继续。",
+                    title="有需要你确认或人工处理的问题",
+                    message=f"共有 {len(needs_user)} 条中/高风险问题不适合自动修改（含规则问题与审查建议），请逐条「接受不改」或按建议补资料/手动修改后再继续。",
                     payload={
                         "findings": [
                             {"id": str(f.id), "section_seq": f.section_seq, "severity": f.severity, "category": f.category, "issue": f.issue, "suggestion": f.suggestion}
@@ -1113,11 +1125,11 @@ class WorkflowRunner:
         eligible = [
             f for f in findings if f.auto_fixable and f.attempts < min(f.max_attempts, max_attempts)
         ]
-        # 同一章节每轮最多取 2 条
+        # 同一章节每轮最多取 3 条（规则问题与独立审查建议一起排队，避免互相挤占）
         groups: dict[int, list[AgentFinding]] = {}
         for f in eligible:
             bucket = groups.setdefault(f.section_id, [])
-            if len(bucket) < 2:
+            if len(bucket) < 3:
                 bucket.append(f)
         if not groups:
             self._route_after_review(run_id)
@@ -1364,12 +1376,19 @@ class WorkflowRunner:
             run.state = state
             iteration = run.iteration
             must_fix_now = int((getattr(report, "stats", {}) or {}).get("must_fix", 0) or 0)
+            rule_sync = rule_findings.sync_rule_findings(
+                session,
+                run.id,
+                tender_id,
+                iteration=iteration,
+                max_attempts=int(self.cfg.agent_max_fix_attempts_per_finding),
+            )
             store.add_event(
                 session,
                 run.id,
                 "rechecks_finished",
-                f"第 {iteration} 轮复核前规则重算完成：必须修 {must_fix_now} 项",
-                {"iteration": iteration, "must_fix": must_fix_now},
+                f"第 {iteration} 轮复核前规则重算完成：必须修 {must_fix_now} 项（可自动修复 {rule_sync['auto_fixable']} 项，需补资料/人工 {rule_sync['manual']} 项）",
+                {"iteration": iteration, "must_fix": must_fix_now, "rule_sync": rule_sync},
             )
             store.sync_meta(session, run)
         decisions, conflicts, decision_text = self._run_decision_text(run_id)
@@ -1534,7 +1553,7 @@ class WorkflowRunner:
                 run_id,
                 kind="finding_needs_user",
                 title="仍有人工确认事项未处理",
-                message=f"还有 {len(needs_user)} 条中/高风险审查问题需要「接受不改」或人工修改后再定稿。",
+                message=f"还有 {len(needs_user)} 条中/高风险问题需要「接受不改」或按建议补资料/人工修改后再定稿（含规则问题与审查建议）。",
                 payload={
                     "findings": [
                         {"id": str(f.id), "section_seq": f.section_seq, "severity": f.severity, "issue": f.issue}
@@ -1596,12 +1615,20 @@ class WorkflowRunner:
                                 "reason": getattr(result, "reason", ""),
                             }
                         )
+                accepted_rule_fps = {
+                    f.fingerprint
+                    for f in findings
+                    if (f.source or "review") == "rule" and f.status == "accepted"
+                }
                 # R21/R24 的告警和待填清单是同一件事：有占位符时只弹一次待填中断
                 effective = [
                     issue
                     for issue in must_issues
-                    if issue["rule_id"] not in ("R21", "R24")
-                    or (not allow_placeholder and placeholder_count == 0)
+                    if rule_findings.finding_fingerprint(issue["rule_id"]) not in accepted_rule_fps
+                    and (
+                        issue["rule_id"] not in ("R21", "R24")
+                        or (not allow_placeholder and placeholder_count == 0)
+                    )
                 ]
                 if effective:
                     store.raise_interrupt(

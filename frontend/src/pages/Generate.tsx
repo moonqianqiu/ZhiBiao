@@ -129,7 +129,8 @@ export default function Generate() {
               </p>
             </div>
             <div className="upload-side">
-              <div className="upload-mode" role="radiogroup" aria-label="导入后的处理方式">
+              <p className="upload-mode-label">写初稿方式（只影响初稿生成，检查出的问题可到「检查与修复」让 AI 辅助修复）</p>
+              <div className="upload-mode" role="radiogroup" aria-label="写初稿方式">
                 <button
                   type="button"
                   role="radio"
@@ -138,7 +139,7 @@ export default function Generate() {
                   onClick={() => setMode("assist")}
                 >
                   <strong>AI 辅助写标</strong>
-                  <small>生成草稿与检查，逐章人工调整</small>
+                  <small>生成初稿与检查，逐章人工调整</small>
                 </button>
                 <button
                   type="button"
@@ -148,7 +149,7 @@ export default function Generate() {
                   onClick={() => setMode("auto")}
                 >
                   <strong>全 AI 自动写标</strong>
-                  <small>自动写作 + 审查 + 修复循环</small>
+                  <small>自动写初稿 + 自动处理审查与修复循环</small>
                 </button>
               </div>
               <div
@@ -202,7 +203,7 @@ export default function Generate() {
               <div className="job-actions">
                 {job.kind === "workflow" && lastTenderId && (
                   <Link className="button ghost small" to={`/tenders/${lastTenderId}/workflow`}>
-                    查看 AI 流程
+                    查看 AI 自动处理
                   </Link>
                 )}
                 {(job.status === "pending" || job.status === "running") && (

@@ -1745,6 +1745,174 @@ button.ghost:hover {
   scroll-margin-top: 16px;
 }
 
+/* ---- 检查结果 AI 辅助修复 ---- */
+.ai-fix-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  padding: 3px 10px;
+  border: 1px solid #b9d1ff;
+  border-radius: 7px;
+  background: #eef4ff;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.ai-fix-btn:hover:not(:disabled) {
+  background: #dfeaff;
+  border-color: #8eb2ff;
+  box-shadow: 0 1px 4px rgba(47, 111, 235, 0.18);
+}
+.ai-fix-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.issues .ai-fix-btn {
+  margin-top: 8px;
+  margin-left: 0;
+}
+.assist-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.assist-history {
+  margin-top: 18px;
+}
+.assist-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.assist-history-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcfe;
+}
+.assist-history-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.assist-history-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.assist-modal {
+  width: min(860px, 100%);
+}
+.assist-issue {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fafbfe;
+  margin-bottom: 14px;
+}
+.assist-issue-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.assist-issue p {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.assist-summary {
+  padding: 7px 10px;
+  border-left: 3px solid #7aa7ff;
+  border-radius: 0 7px 7px 0;
+  background: #f0f5ff;
+  color: #27364d;
+}
+.assist-diff {
+  max-height: 46vh;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8fafc;
+}
+.assist-diff-block + .assist-diff-block {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+.assist-diff-label {
+  margin: 0 0 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #9f1d1d;
+  letter-spacing: 0.02em;
+}
+.assist-diff-label.add {
+  color: #166534;
+  margin-top: 8px;
+}
+.assist-diff-del,
+.assist-diff-add {
+  margin: 3px 0;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.assist-diff-del {
+  background: #fff1f0;
+  color: #7a1f1f;
+  border-left: 3px solid #e5484d;
+}
+.assist-diff-add {
+  background: #effaf3;
+  color: #15522f;
+  border-left: 3px solid #22a06b;
+}
+.assist-diff-del span,
+.assist-diff-add span {
+  font-weight: 800;
+  margin-right: 6px;
+}
+.assist-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.assist-modal-actions .modal-actions {
+  margin-top: 0;
+}
+.assist-applied-box {
+  margin-top: 14px;
+}
+.assist-applied-box .modal-actions {
+  margin-top: 10px;
+}
+
 /* ---- 大纲结构 ---- */
 .structure-panel { padding-bottom: 16px; }
 
@@ -6037,6 +6205,13 @@ button.ghost.small.danger:hover:not(:disabled) {
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+}
+.upload-mode-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.5;
 }
 .upload-mode {
   display: grid;

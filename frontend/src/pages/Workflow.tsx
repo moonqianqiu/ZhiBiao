@@ -294,7 +294,7 @@ export default function Workflow() {
       }
     }
     if (action === "cancel") {
-      if (!window.confirm("停止 AI 流程并保留当前稿件？")) return;
+      if (!window.confirm("停止 AI 自动处理并保留当前稿件？")) return;
     }
     setBusy(`resume-${action}`);
     try {
@@ -310,7 +310,7 @@ export default function Workflow() {
 
   async function cancelRun() {
     if (!run || busy) return;
-    if (!window.confirm("取消当前 AI 流程？当前稿件和修复记录会保留。")) return;
+    if (!window.confirm("取消当前 AI 自动处理？当前稿件和修复记录会保留。")) return;
     setBusy("cancel");
     setError(null);
     try {
@@ -396,7 +396,7 @@ export default function Workflow() {
         <div>
           <h2>报价信息</h2>
           <p className="muted small">
-            用于自动回填开标一览表和分项报价表；保存后再运行 AI 流程，定稿时会自动填入。
+            用于自动回填开标一览表和分项报价表；保存后再运行 AI 自动处理，定稿时会自动填入。
           </p>
         </div>
         <button className="primary" disabled={quoteBusy} onClick={() => void saveQuote()}>
@@ -435,7 +435,7 @@ export default function Workflow() {
     return (
       <div className="page wf-page">
         <TenderHeader tender={tender} active="workflow" />
-        <p className="empty">正在读取 AI 流程…</p>
+        <p className="empty">正在读取 AI 自动处理记录…</p>
       </div>
     );
   }
@@ -447,10 +447,11 @@ export default function Workflow() {
         {error && <div className="alert bad">{error}</div>}
         {quotePanel}
         <section className="panel wf-empty">
-          <p className="eyebrow">AI 流程</p>
-          <h2>还没有运行过 AI 自动流程</h2>
+          <p className="eyebrow">AI 自动处理</p>
+          <h2>还没有运行过 AI 自动处理</h2>
           <p className="muted">
-            全 AI 自动写标会按大纲重写模型章节，再自动检查、独立审查、修复并复核；AI 一键处理剩余问题会保留现有正文，只处理还没解决的问题。
+            全 AI 自动写标会按大纲重写模型章节，再自动做规则检查与独立审查，修复可自动处理的规则问题与审查建议并复核；
+            自动修复全部可修项会保留现有正文，只处理尚未解决的问题（含规则必须修项与审查 findings）。签章、报价、缺资料等问题会标成「需补资料 / 人工处理」。
           </p>
           <div className="wf-empty-actions">
             <button className="button primary" disabled={Boolean(busy)} onClick={() => void startWorkflow("full")}>
@@ -460,8 +461,9 @@ export default function Workflow() {
               className="button ghost"
               disabled={Boolean(busy) || !tender || tender.counts.sections === 0}
               onClick={() => void startWorkflow("improve")}
+              title="保留现有正文，只处理尚未解决的规则问题与审查建议"
             >
-              {busy === "start-improve" ? "正在启动…" : "AI 一键处理剩余问题"}
+              {busy === "start-improve" ? "正在启动…" : "自动修复全部可修项"}
             </button>
             <button className="button ghost" onClick={() => navigate(`/tenders/${id}/overview`)}>
               返回项目总览
@@ -505,7 +507,7 @@ export default function Workflow() {
       <section className="panel wf-top">
         <div className="wf-top-main">
           <div>
-            <p className="eyebrow">{run.mode === "improve" ? "AI 处理剩余问题" : "全 AI 自动写标"}</p>
+            <p className="eyebrow">{run.mode === "improve" ? "自动修复全部可修项" : "全 AI 自动写标"}</p>
             <h2 className="wf-title">
               <span className={`badge ${runStatusTone(run.status)}`}>{RUN_STATUS[run.status] ?? run.status}</span>
               <span className="muted wf-phase-label">{phases.find(([k]) => k === run.phase)?.[1] ?? run.phase}</span>
@@ -537,9 +539,9 @@ export default function Workflow() {
                   className="button primary"
                   disabled={Boolean(busy)}
                   onClick={() => void startWorkflow("improve")}
-                  title="保留现有正文，只处理剩余问题"
+                  title="保留现有正文，只处理尚未解决的规则问题与审查建议"
                 >
-                  {busy === "start-improve" ? "正在启动…" : "AI 一键处理剩余问题"}
+                  {busy === "start-improve" ? "正在启动…" : "自动修复全部可修项"}
                 </button>
                 <Link className="button ghost" to={`/tenders/${id}/overview`}>
                   项目总览
@@ -597,6 +599,7 @@ export default function Workflow() {
                       <span className={`badge ${item.severity === "high" ? "bad" : item.severity === "medium" ? "warn" : "muted"}`}>
                         {SEVERITY_LABEL[item.severity] ?? item.severity}
                       </span>
+                      {real && <span className="badge info">{real.source === "rule" ? "规则检查" : "独立审查"}</span>}
                       <strong>第 {item.section_seq} 章</strong>
                       <span>{item.issue}</span>
                     </div>
@@ -633,7 +636,7 @@ export default function Workflow() {
                 </div>
               ))}
               <Link className="small" to={`/tenders/${id}/check`}>
-                去检查页查看全部规则问题 →
+                去检查与修复页查看全部规则问题 →
               </Link>
             </div>
           )}
@@ -784,8 +787,8 @@ export default function Workflow() {
           <section className="panel wf-panel">
             <header className="wf-panel-head">
               <div>
-                <h3>Finding 台账</h3>
-                <span className="muted small">跨轮去重；修复后用不同上下文复核，确认才关闭</span>
+                <h3>问题台账</h3>
+                <span className="muted small">规则必须修（可修项 + 需补资料/人工）与独立审查 findings 统一入账，跨轮去重、验证后关闭</span>
               </div>
               <span className="badge muted">{findings?.findings.length ?? 0} 条</span>
             </header>
@@ -819,7 +822,7 @@ export default function Workflow() {
 
             {sortedFindings.length === 0 ? (
               <p className="empty">
-                {findings?.findings.length ? "当前筛选条件下没有问题。" : "独立审查还没有产出问题，或者流程还在准备工作。"}
+                {findings?.findings.length ? "当前筛选条件下没有问题。" : "规则检查与独立审查还没有产出问题，或者流程还在准备工作。"}
               </p>
             ) : (
               <div className="wf-finding-list">
@@ -833,6 +836,7 @@ export default function Workflow() {
                             {SEVERITY_LABEL[finding.severity] ?? finding.severity}
                           </span>
                           <span className="badge info">{finding.category}</span>
+                          <span className="badge muted">{finding.source === "rule" ? "规则检查" : "独立审查"}</span>
                           <span className={`badge ${statusTone(finding.status)}`}>
                             {FINDING_STATUS[finding.status] ?? finding.status}
                           </span>

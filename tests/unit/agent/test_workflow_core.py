@@ -529,8 +529,14 @@ def test_runner_improve_review_fix_verify_and_rollback_with_fake_llm(monkeypatch
             assert run.status in ("awaiting_export", "awaiting_user"), run.pause_reason
             if run.status == "awaiting_user":
                 intr = store.open_interrupt(session, run_id)
-                assert intr is not None and intr.kind in ("rule_blockers", "missing_bidder_info")
-            finding = session.scalar(select(AgentFinding).where(AgentFinding.run_id == run_id))
+                assert intr is not None and intr.kind in ("rule_blockers", "missing_bidder_info", "finding_needs_user")
+            finding = session.scalar(
+                select(AgentFinding).where(
+                    AgentFinding.run_id == run_id,
+                    AgentFinding.source == "review",
+                    AgentFinding.status == "verified",
+                )
+            )
             assert finding is not None
             assert finding.status == "verified"
             assert finding.attempts == 1
@@ -549,7 +555,9 @@ def test_runner_improve_review_fix_verify_and_rollback_with_fake_llm(monkeypatch
         assert result["finding_status"] == "open"
         with SessionLocal() as session:
             attempt = session.get(AgentFixAttempt, attempt_id)
-            finding = session.scalar(select(AgentFinding).where(AgentFinding.run_id == run_id))
+            finding = session.scalar(
+                select(AgentFinding).where(AgentFinding.run_id == run_id, AgentFinding.source == "review")
+            )
             assert attempt is not None and attempt.status == "rolled_back"
             assert finding is not None and finding.status == "open"
             section = session.scalar(select(Section).where(Section.tender_id == tender_id))
@@ -558,7 +566,7 @@ def test_runner_improve_review_fix_verify_and_rollback_with_fake_llm(monkeypatch
             assert "我公司将做好相关工作。" in (section.body or "")
             assert section.body != fixed_body
         assert _FakeLLM.review_calls >= 2
-        assert _FakeLLM.fix_calls == 1
+        assert _FakeLLM.fix_calls >= 1
     finally:
         with SessionLocal() as session, session.begin():
             if tender_id is not None:
