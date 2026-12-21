@@ -66,6 +66,7 @@ type OverviewEntry = {
   href?: string;
   scrollTarget?: string;
   assist?: AssistFixProposalIn;
+  todo?: boolean;
 };
 
 export default function Check() {
@@ -416,6 +417,7 @@ export default function Check() {
       rank: issue.state === "must_fix" ? 0 : 2,
       filter: "all",
       rowId: `issue-row-${issue.id}`,
+      todo: issue.rule_id === "R24" && issue.state !== "pass" && todoTotal > 0,
       assist:
         issue.state === "must_fix" && RULE_AI_FIXABLE.has(issue.rule_id)
           ? { source_type: "rule", rule_id: issue.rule_id }
@@ -777,6 +779,11 @@ export default function Check() {
                   <div className="ov-item-meta">
                     <span className="ov-meta-text">{entry.meta}</span>
                     <span className="ov-item-actions">
+                      {entry.todo && (
+                        <button type="button" className="issue-todo-btn" onClick={() => selectTab("todo")}>
+                          去待填清单（{slotTotal}）→
+                        </button>
+                      )}
                       {entry.href && id && (
                         <Link className="small" to={entry.href}>
                           去这一章 →
@@ -1030,6 +1037,13 @@ export default function Check() {
                   </td>
                   <td className="muted pre">
                     {i.suggestion || i.reason || "—"}
+                    {i.rule_id === "R24" && i.state !== "pass" && slotTotal > 0 && (
+                      <div>
+                        <button type="button" className="issue-todo-btn" onClick={() => selectTab("todo")}>
+                          去待填清单（{slotTotal}）→
+                        </button>
+                      </div>
+                    )}
                     {i.state === "must_fix" && RULE_AI_FIXABLE.has(i.rule_id) && (
                       <div>
                         <button
