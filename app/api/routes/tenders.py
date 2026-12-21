@@ -18,6 +18,7 @@ from app.api.schemas import (
     AssistFixProposalIn,
     FactOut,
     FactUpdateIn,
+    FillImageOut,
     FillIn,
     FillOut,
     IssueOut,
@@ -88,6 +89,7 @@ from app.services import (
     checkreport,
     decision,
     fill,
+    fill_images,
     jobs,
     matrix,
     ocr,
@@ -843,6 +845,46 @@ def list_placeholders(
             for p in items
         ],
     )
+
+
+@router.post("/{tender_id}/fill-images", response_model=FillImageOut)
+async def upload_fill_image(
+    tender_id: UUID,
+    file: UploadFile = File(...),
+    session: Session = Depends(get_session),
+) -> FillImageOut:
+    """上传待填清单用的签字/盖章图片；占用空间计入项目，不写全局投标人模板。"""
+    _get_tender(session, tender_id)
+    data = await file.read()
+    try:
+        filename = fill_images.save(tender_id, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit.log_action(
+        "placeholder.image.upload",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"file": filename, "size": len(data)},
+    )
+    return FillImageOut(
+        file=filename,
+        marker=fill_images.marker(filename),
+        url=fill_images.public_url(tender_id, filename),
+    )
+
+
+@router.get("/{tender_id}/fill-images/{filename}")
+def get_fill_image(
+    tender_id: UUID,
+    filename: str,
+    session: Session = Depends(get_session),
+) -> FileResponse:
+    _get_tender(session, tender_id)
+    path = fill_images.resolve(tender_id, filename)
+    if path is None:
+        raise HTTPException(status_code=404, detail="签章图片不存在")
+    return FileResponse(path, media_type="image/png" if path.suffix == ".png" else "image/jpeg")
 
 
 @router.get("/{tender_id}/quote", response_model=QuoteOut)

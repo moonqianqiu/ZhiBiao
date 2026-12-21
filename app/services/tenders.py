@@ -86,6 +86,9 @@ def tender_disk_bytes(tender_id: UUID) -> int:
     artifacts = artifacts_dir(tender_id)
     if artifacts.is_dir():
         total += sum(p.stat().st_size for p in artifacts.rglob("*") if p.is_file())
+    fills = cfg.fill_image_dir / str(tender_id)
+    if fills.is_dir():
+        total += sum(p.stat().st_size for p in fills.rglob("*") if p.is_file())
     return total
 
 
@@ -116,5 +119,6 @@ def purge_tender(tender_id: UUID) -> bool:
     for path in cfg.export_dir.glob(f"{tender_id}-*.docx"):
         path.unlink(missing_ok=True)
     _drop(artifacts_dir(tender_id))
+    _drop(cfg.fill_image_dir / str(tender_id))
     _drop(template_path(tender_id))
     return True

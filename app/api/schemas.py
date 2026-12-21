@@ -201,6 +201,12 @@ class PlaceholdersOut(BaseModel):
     items: list[PlaceholderOut]
 
 
+class FillImageOut(BaseModel):
+    file: str
+    marker: str
+    url: str
+
+
 class QuoteIn(BaseModel):
     total: str = ""
     items: list[str] = []

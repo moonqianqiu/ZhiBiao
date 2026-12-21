@@ -290,6 +290,12 @@ export interface Placeholder {
   context: string;
 }
 
+export interface FillImage {
+  file: string;
+  marker: string;
+  url: string;
+}
+
 export interface Quote {
   total: string;
   items: string[];
@@ -1312,6 +1318,13 @@ export const api = {
     post<Section>(`/tenders/${id}/sections/${sectionId}/revisions/${revisionId}/restore`),
   placeholders: (id: string) =>
     get<{ total: number; items: Placeholder[] }>(`/tenders/${id}/placeholders`),
+  uploadFillImage: (id: string, file: File) => {
+    const data = new FormData();
+    data.append("file", file);
+    return upload<FillImage>(`/tenders/${id}/fill-images`, data);
+  },
+  fillImageUrl: (id: string, file: string) =>
+    `${BASE}/tenders/${id}/fill-images/${encodeURIComponent(file)}`,
   fillPlaceholder: (
     id: string,
     payload: {

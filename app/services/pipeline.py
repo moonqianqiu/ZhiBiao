@@ -47,7 +47,7 @@ from app.outline import build_outline
 from app.outline.builder import ScoreItemBrief
 from app.outline.dto import OutlineSection
 from app.outline.forms import FormItem
-from app.services import fill, knowledge, ocr
+from app.services import fill, fill_images, knowledge, ocr
 from app.services.placeholders import replace_occurrence
 from app.parsing import parse_tender
 from app.parsing.dto import ParsedTender
@@ -651,6 +651,9 @@ def fill_placeholder(
         raise RuntimeError("填入内容不能为空")
     if len(clean_value) > 2000:
         raise RuntimeError("填入内容过长（最多 2000 字）")
+    for filename in fill_images.marker_files(clean_value):
+        if fill_images.resolve(tender_id, filename) is None:
+            raise RuntimeError("签章图片不存在或已失效，请重新上传")
 
     with SessionLocal() as session:
         section = session.get(Section, section_id)
@@ -1438,6 +1441,7 @@ def build_export_payload(tender_id: UUID) -> tuple[dict, dict[str, object]]:
         "stamps": stamps,
         "materials": materials,
         "quote": meta_extra.get("quote") or {},
+        "fill_images_dir": str(get_settings().fill_image_dir / str(tender_id)),
     }
     for key in ("project_name", "project_code", "tenderer"):
         if facts.get(key):

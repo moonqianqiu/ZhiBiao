@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api, type Block, type Revision, type RunSummary, type Section } from "../api";
+import { fillImageFiles, fillImageUrl, stripFillImages } from "../fillImages";
 import TenderHeader from "../components/TenderHeader";
 import { fmtTime, STRATEGY_TEXT } from "../format";
 import { useJob } from "../useJob";
@@ -18,7 +19,11 @@ const REVISION_SOURCE: Record<string, string> = {
 
 function previewText(blocks: Block[]): string {
   const text = blocks
-    .map((b) => (b.type === "text" ? b.text : b.rows.map((row) => row.join(" | ")).join("\n")))
+    .map((b) =>
+      b.type === "text"
+        ? stripFillImages(b.text)
+        : b.rows.map((row) => row.map((cell) => stripFillImages(cell)).join(" | ")).join("\n"),
+    )
     .join("\n");
   return text.length > 600 ? `${text.slice(0, 600)}…` : text || "（空章节）";
 }
@@ -594,11 +599,28 @@ export default function Outline() {
                           </button>
                         </div>
                         {block.type === "text" ? (
-                          <textarea
-                            value={block.text}
-                            rows={Math.min(12, Math.max(3, Math.ceil(block.text.length / 42)))}
-                            onChange={(e) => patchText(index, e.target.value)}
-                          />
+                          <>
+                            <textarea
+                              value={block.text}
+                              rows={Math.min(12, Math.max(3, Math.ceil(block.text.length / 42)))}
+                              onChange={(e) => patchText(index, e.target.value)}
+                            />
+                            {fillImageFiles(block.text).length > 0 && (
+                              <div className="edit-fill-images">
+                                <span className="edit-label">已插入签章图片（导出时嵌入文档）</span>
+                                <div className="edit-fill-image-row">
+                                  {fillImageFiles(block.text).map((file, n) => (
+                                    <img
+                                      key={`${file}-${n}`}
+                                      src={fillImageUrl(id ?? "", file)}
+                                      alt="签章图片"
+                                      title="签章图片"
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </>
                         ) : (
                           <div className="edit-table-wrap">
                             <table className="edit-table">
@@ -617,6 +639,25 @@ export default function Outline() {
                                 ))}
                               </tbody>
                             </table>
+                            {block.rows.some((row) => row.some((cell) => fillImageFiles(cell).length > 0)) && (
+                              <div className="edit-fill-images">
+                                <span className="edit-label">表格内已插入签章图片（导出时嵌入文档）</span>
+                                <div className="edit-fill-image-row">
+                                  {block.rows.flatMap((row, r) =>
+                                    row.flatMap((cell, c) =>
+                                      fillImageFiles(cell).map((file, n) => (
+                                        <img
+                                          key={`${r}-${c}-${file}-${n}`}
+                                          src={fillImageUrl(id ?? "", file)}
+                                          alt="签章图片"
+                                          title="签章图片"
+                                        />
+                                      )),
+                                    ),
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>

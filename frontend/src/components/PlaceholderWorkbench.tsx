@@ -37,6 +37,11 @@ function chineseDate(iso: string) {
   return `${y}年${m}月${d}日`;
 }
 
+function fileSize(bytes: number) {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
 function renderContext(t: Placeholder): ReactNode[] {
   const text = t.context || t.snippet;
   const nodes: ReactNode[] = [];
@@ -67,6 +72,11 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [dateValue, setDateValue] = useState(todayISO());
+  const [signMode, setSignMode] = useState<"image" | "text">("image");
+  const [signFile, setSignFile] = useState<File | null>(null);
+  const [signPreview, setSignPreview] = useState<string | null>(null);
+  const [signDragging, setSignDragging] = useState(false);
+  const signInputRef = useRef<HTMLInputElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filledCount, setFilledCount] = useState(0);
@@ -131,20 +141,61 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
   useEffect(() => {
     setDraft("");
     setDateValue(todayISO());
+    setSignMode("image");
+    setSignFile(null);
+    setSignPreview(null);
+    setSignDragging(false);
     setError(null);
   }, [selectedId]);
+
+  useEffect(() => {
+    if (!signFile) {
+      setSignPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(signFile);
+    setSignPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [signFile]);
+
+  function pickSignFile(file: File | null | undefined) {
+    if (!file) return;
+    const typeOk =
+      file.type === "image/png" ||
+      file.type === "image/jpeg" ||
+      /\.(png|jpe?g)$/i.test(file.name);
+    if (!typeOk) {
+      setError("仅支持 PNG 或 JPG 图片");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError("图片不能超过 5MB");
+      return;
+    }
+    setError(null);
+    setSignFile(file);
+  }
 
   async function save(t: Placeholder) {
     if (saving) return;
     const isDate = kindOf(t) === "date";
-    const value = isDate ? chineseDate(dateValue) : draft.trim();
-    if (!value) {
+    const isImageSign = kindOf(t) === "sign" && signMode === "image";
+    if (isImageSign && !signFile) {
+      setError("请先选择签章图片，或切换到「填写文字」");
+      return;
+    }
+    let value = isDate ? chineseDate(dateValue) : isImageSign ? "" : draft.trim();
+    if (!value && !isImageSign) {
       setError(isDate ? "请先选择日期" : "请先输入内容");
       return;
     }
     setSaving(true);
     setError(null);
     try {
+      if (isImageSign && signFile) {
+        const uploaded = await api.uploadFillImage(tenderId, signFile);
+        value = uploaded.marker;
+      }
       await api.fillPlaceholder(tenderId, {
         section_id: t.section_id,
         version: t.version,
@@ -162,8 +213,13 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
       await onRefresh();
       setDraft("");
       setDateValue(todayISO());
+      setSignFile(null);
       setFilledCount((n) => n + 1);
-      onNote(`已填入「${value.length > 24 ? `${value.slice(0, 24)}…` : value}」，检查已重算。`);
+      onNote(
+        isImageSign
+          ? "已填入签章图片，导出时会嵌入对应位置，检查已重算。"
+          : `已填入「${value.length > 24 ? `${value.slice(0, 24)}…` : value}」，检查已重算。`,
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -217,7 +273,7 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
             <IconStamp width={14} height={14} /> 签字盖章
           </span>
           <strong>{counts.sign}</strong>
-          <small>填入后仍需实体签章</small>
+          <small>可传签章图片或填文字</small>
         </div>
         <div className="ph-summary-card kind-card text">
           <span>
@@ -317,53 +373,167 @@ export default function PlaceholderWorkbench({ tenderId, todos, total, onRefresh
               <div className="ph-context">{renderContext(selected)}</div>
 
               <div className="ph-form">
-                <label className="ph-form-label">
-                  {selectedKind === "date" ? (
-                    <>
-                      <span>选择日期</span>
-                      <div className="ph-date-row">
-                        <input
-                          type="date"
-                          value={dateValue}
-                          onChange={(e) => setDateValue(e.target.value)}
-                          autoFocus
-                        />
-                        <span className="ph-date-preview">
-                          将替换「{selected.pattern}」为 <strong>{chineseDate(dateValue) || "—"}</strong>
-                        </span>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <span>{selectedKind === "sign" ? "填入姓名 / 单位名称" : "填入内容"}</span>
-                      <textarea
-                        rows={selectedKind === "sign" ? 2 : 4}
-                        value={draft}
-                        maxLength={2000}
+                {selectedKind === "date" ? (
+                  <label className="ph-form-label">
+                    <span>选择日期</span>
+                    <div className="ph-date-row">
+                      <input
+                        type="date"
+                        value={dateValue}
+                        onChange={(e) => setDateValue(e.target.value)}
                         autoFocus
-                        placeholder={
-                          selectedKind === "sign"
-                            ? "如：张三 / 北京示例环境科技有限公司"
-                            : "输入正文；换行会拆成多个段落"
-                        }
-                        onChange={(e) => setDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void save(selected);
-                        }}
                       />
-                      <small className="muted">
-                        {selectedKind === "sign"
-                          ? "仅填入印刷体文字，仍需手签或盖章。"
-                          : "支持多行；Ctrl + Enter 保存。"}
-                      </small>
-                    </>
-                  )}
-                </label>
+                      <span className="ph-date-preview">
+                        将替换「{selected.pattern}」为 <strong>{chineseDate(dateValue) || "—"}</strong>
+                      </span>
+                    </div>
+                  </label>
+                ) : selectedKind === "sign" ? (
+                  <div className="ph-form-label">
+                    <span>填入签字 / 盖章</span>
+                    <div className="ph-sign-mode" role="tablist" aria-label="签章填入方式">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={signMode === "image"}
+                        className={signMode === "image" ? "on" : ""}
+                        onClick={() => {
+                          setSignMode("image");
+                          setError(null);
+                        }}
+                      >
+                        上传签章图片
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={signMode === "text"}
+                        className={signMode === "text" ? "on" : ""}
+                        onClick={() => {
+                          setSignMode("text");
+                          setError(null);
+                        }}
+                      >
+                        填写文字
+                      </button>
+                    </div>
+                    {signMode === "image" ? (
+                      <>
+                        <input
+                          ref={signInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg"
+                          hidden
+                          onChange={(e) => {
+                            pickSignFile(e.target.files?.[0]);
+                            e.target.value = "";
+                          }}
+                        />
+                        {signFile && signPreview ? (
+                          <div className="ph-sign-preview-card">
+                            <div className="ph-sign-preview">
+                              <img src={signPreview} alt="签章图片预览" />
+                            </div>
+                            <div className="ph-sign-file">
+                              <strong title={signFile.name}>{signFile.name}</strong>
+                              <small>{fileSize(signFile.size)} · 保存后导出时会嵌入对应位置</small>
+                              <div className="ph-sign-actions">
+                                <button
+                                  type="button"
+                                  className="ghost mini"
+                                  onClick={() => signInputRef.current?.click()}
+                                >
+                                  更换图片
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ghost mini danger"
+                                  onClick={() => {
+                                    setSignFile(null);
+                                    setError(null);
+                                  }}
+                                >
+                                  移除
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className={`ph-sign-upload${signDragging ? " dragging" : ""}`}
+                            onClick={() => signInputRef.current?.click()}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              setSignDragging(true);
+                            }}
+                            onDragLeave={() => setSignDragging(false)}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setSignDragging(false);
+                              pickSignFile(e.dataTransfer.files?.[0]);
+                            }}
+                          >
+                            <span className="ph-sign-upload-icon" aria-hidden="true">
+                              ＋
+                            </span>
+                            <span className="ph-sign-upload-copy">
+                              <strong>点击上传或拖入签章图片</strong>
+                              <small>支持透明底 PNG / JPG，单个不超过 5MB</small>
+                            </span>
+                          </button>
+                        )}
+                        <small className="muted">
+                          导出时按约 2cm 高嵌入文档；没有合适图片也可以切到「填写文字」。
+                        </small>
+                      </>
+                    ) : (
+                      <>
+                        <textarea
+                          rows={2}
+                          value={draft}
+                          maxLength={2000}
+                          placeholder="如：张三 / 北京示例环境科技有限公司"
+                          onChange={(e) => setDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void save(selected);
+                          }}
+                        />
+                        <small className="muted">
+                          仅填入印刷体文字，仍需手签或盖章；也可切到「上传签章图片」。
+                        </small>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <label className="ph-form-label">
+                    <span>填入内容</span>
+                    <textarea
+                      rows={4}
+                      value={draft}
+                      maxLength={2000}
+                      autoFocus
+                      placeholder="输入正文；换行会拆成多个段落"
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void save(selected);
+                      }}
+                    />
+                    <small className="muted">支持多行；Ctrl + Enter 保存。</small>
+                  </label>
+                )}
                 {error && <div className="alert bad">{error}</div>}
                 <div className="ph-form-actions">
                   <button
                     className="primary"
-                    disabled={saving || (selectedKind === "date" ? !dateValue : !draft.trim())}
+                    disabled={
+                      saving ||
+                      (selectedKind === "date"
+                        ? !dateValue
+                        : selectedKind === "sign" && signMode === "image"
+                          ? !signFile
+                          : !draft.trim())
+                    }
                     onClick={() => void save(selected)}
                   >
                     {saving ? "保存中…" : "保存并下一个"}

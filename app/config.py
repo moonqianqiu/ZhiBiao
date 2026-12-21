@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     knowledge_dir: Path = PROJECT_ROOT / "data" / "knowledge"
     # 投标人盖章/签字图片模板（本地保存，仅在导出时嵌入 docx）
     bidder_stamp_dir: Path = PROJECT_ROOT / "data" / "bidder" / "stamps"
+    # 待填清单里逐处上传的签字/盖章图片（按项目隔离）
+    fill_image_dir: Path = PROJECT_ROOT / "data" / "fills"
     # 体检渲染缓存：同一个 docx 只让 LibreOffice 渲一次（S2 那种 210 页的要 20 秒）
     render_cache_dir: Path = PROJECT_ROOT / "data" / "cache" / "render"
 
@@ -176,6 +178,7 @@ class Settings(BaseSettings):
             self.template_dir,
             self.knowledge_dir,
             self.bidder_stamp_dir,
+            self.fill_image_dir,
             self.render_cache_dir,
         ):
             p.mkdir(parents=True, exist_ok=True)

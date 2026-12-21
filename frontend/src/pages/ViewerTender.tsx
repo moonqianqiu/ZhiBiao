@@ -13,6 +13,7 @@ import {
   type Tender,
 } from "../api";
 import { STATE_TEXT, STATUS_TEXT, STATUS_TONE, STRATEGY_TEXT, fmtTime } from "../format";
+import { RichFillText } from "../fillImages";
 
 type ViewerTab = "content" | "check" | "ledger" | "exports";
 type IssueFilter = "all" | "must_fix" | "unverifiable" | "pass";
@@ -22,15 +23,21 @@ const FACT_STATE: Record<string, string> = { ok: "已核验", unverifiable: "无
 const SEVERITY: Record<string, string> = { high: "高", medium: "中", low: "低" };
 const SEVERITY_TONE: Record<string, string> = { high: "bad", medium: "warn", low: "muted" };
 
-function renderBlocks(blocks: Block[] | undefined, fallback: string) {
+function renderBlocks(blocks: Block[] | undefined, fallback: string, tenderId: string) {
   if (!blocks || blocks.length === 0) {
-    return fallback ? <p className="viewer-para">{fallback}</p> : <p className="empty">这一章还没有正文。</p>;
+    return fallback ? (
+      <p className="viewer-para">
+        <RichFillText text={fallback} tenderId={tenderId} />
+      </p>
+    ) : (
+      <p className="empty">这一章还没有正文。</p>
+    );
   }
   return blocks.map((block, index) => {
     if (block.type === "text") {
       return (
         <p className="viewer-para" key={`text-${index}`}>
-          {block.text}
+          <RichFillText text={block.text} tenderId={tenderId} />
         </p>
       );
     }
@@ -41,7 +48,9 @@ function renderBlocks(blocks: Block[] | undefined, fallback: string) {
             {block.rows.map((row, r) => (
               <tr key={r}>
                 {row.map((cell, c) => (
-                  <td key={c}>{cell}</td>
+                  <td key={c}>
+                    <RichFillText text={cell} tenderId={tenderId} />
+                  </td>
                 ))}
               </tr>
             ))}
@@ -245,7 +254,7 @@ export default function ViewerTender() {
                         </p>
                       </header>
                       <div className="viewer-section-body">
-                        {renderBlocks(activeSection.blocks, activeSection.body)}
+                        {renderBlocks(activeSection.blocks, activeSection.body, id ?? "")}
                       </div>
                     </article>
                   ) : null}

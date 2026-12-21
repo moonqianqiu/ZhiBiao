@@ -27,6 +27,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 from app.config import get_settings
+from app.services import fill_images
 from app.services.placeholders import count_tokens
 
 BODY_FONT = "宋体"
@@ -85,6 +86,54 @@ def _run(paragraph, text: str, font: str = BODY_FONT, size: Pt = BODY_SIZE, bold
     run = paragraph.add_run(text)
     _set_font(run, font, size, bold)
     return run
+
+
+def _append_fill_image(paragraph, filename: str, fill_images_dir: Path | str | None):
+    """把一个签章图片标记落成真正的内嵌图片；文件缺失/损坏时返回 None。"""
+    path = fill_images.resolve_in(fill_images_dir, filename)
+    if path is None:
+        return None
+    try:
+        height_cm = 2.0
+        try:
+            from docx.image.image import Image as DocxImage
+
+            info = DocxImage.from_file(str(path))
+            if info.px_width and info.px_height:
+                ratio = float(info.px_width) / float(info.px_height)
+                if ratio > 0 and ratio * height_cm > 4.5:
+                    height_cm = 4.5 / ratio
+        except Exception:  # noqa: BLE001 - 图片尺寸读不到时退回固定高度
+            pass
+        run = paragraph.add_run(" ")
+        run.add_picture(str(path), height=Cm(height_cm))
+        return run
+    except Exception:  # noqa: BLE001 - 单个坏图不应让整份导出失败
+        return None
+
+
+def _run_with_images(
+    paragraph,
+    text: str,
+    fill_images_dir: Path | str | None = None,
+    font: str = BODY_FONT,
+    size: Pt = BODY_SIZE,
+    bold: bool = False,
+):
+    if not fill_images_dir or not fill_images.has_marker(text):
+        return [_run(paragraph, text, font, size, bold)]
+    runs = []
+    for is_image, chunk in fill_images.split_markers(text):
+        if not is_image:
+            if chunk:
+                runs.append(_run(paragraph, chunk, font, size, bold))
+            continue
+        run = _append_fill_image(paragraph, chunk, fill_images_dir)
+        if run is None:
+            runs.append(_run(paragraph, "【签章图片缺失】", font, size, bold))
+        else:
+            runs.append(run)
+    return runs
 
 
 def _add_field(paragraph, code: str, font: str = BODY_FONT, size: Pt | None = None) -> None:
@@ -208,6 +257,7 @@ def _add_table(
     col_weights: list[float] | None = None,
     *,
     merge_vertical: bool = False,
+    fill_images_dir: Path | str | None = None,
 ) -> None:
     if not rows:
         return
@@ -231,7 +281,7 @@ def _add_table(
             fmt.space_after = Pt(2)
             fmt.line_spacing_rule = WD_LINE_SPACING.SINGLE
             fmt.first_line_indent = Pt(0)
-            _run(para, text, BODY_FONT, TABLE_SIZE, bold=(i == 0))
+            _run_with_images(para, text, fill_images_dir, BODY_FONT, TABLE_SIZE, bold=(i == 0))
             if i == 0:
                 _cell_shade(cell, "F2F2F2")
     _fit_columns(table, rows, col_weights=col_weights)
@@ -496,6 +546,8 @@ def _is_standalone(line: str) -> bool:
     line = line.strip()
     if not line:
         return False
+    if fill_images.has_marker(line):
+        return True
     if _ATTACH_LINE.match(line) or _DATE_LINE.match(line):
         return True
     if _LABEL_LINE.match(line):
@@ -582,7 +634,8 @@ def _stamp_targets(line: str, available: set[str]) -> set[str]:
 
 
 def _append_stamps(paragraph, line: str, stamps: list[dict] | None) -> None:
-    if not stamps:
+    if not stamps or fill_images.has_marker(line):
+        # 这一行已经由用户在待填清单里贴了签章图片，不再重复盖自动印章
         return
     available = {str(s.get("kind") or "") for s in stamps}
     targets = _stamp_targets(line, available)
@@ -606,7 +659,7 @@ def _append_stamps(paragraph, line: str, stamps: list[dict] | None) -> None:
 
 def _clean_stamp_placeholders(line: str, stamps: list[dict] | None) -> str:
     """已经贴了印章/签字的落款行，去掉占位符文字，避免“章在图上方、文字还写待填写”。"""
-    if not stamps:
+    if not stamps or fill_images.has_marker(line):
         return line
     available = {str(s.get("kind") or "") for s in stamps}
     if not _stamp_targets(line, available):
@@ -638,6 +691,7 @@ def _add_body_paragraph(
     stamps: list[dict] | None = None,
     body_font: str = BODY_FONT,
     body_size: Pt = BODY_SIZE,
+    fill_images_dir: Path | str | None = None,
 ) -> None:
     if not line:
         return
@@ -650,7 +704,7 @@ def _add_body_paragraph(
     fmt.space_before = Pt(0)
     fmt.space_after = Pt(0)
     p.alignment = WD_ALIGN_PARAGRAPH.LEFT if standalone else WD_ALIGN_PARAGRAPH.JUSTIFY
-    _run(p, line, body_font, body_size)
+    _run_with_images(p, line, fill_images_dir, body_font, body_size)
     _append_stamps(p, line, stamps)
 
 
@@ -661,6 +715,7 @@ def _body(
     stamps: list[dict] | None = None,
     body_font: str = BODY_FONT,
     body_size: Pt = BODY_SIZE,
+    fill_images_dir: Path | str | None = None,
 ) -> None:
     stripped = text.strip()
     if _HINT_ONLY.fullmatch(stripped):
@@ -673,7 +728,7 @@ def _body(
         run.font.color.rgb = RGBColor(0x80, 0x80, 0x80)
         return
     for line in _join_lines(text, skip_titles):
-        _add_body_paragraph(doc, line, stamps, body_font, body_size)
+        _add_body_paragraph(doc, line, stamps, body_font, body_size, fill_images_dir=fill_images_dir)
 
 
 def count_placeholders(section: dict) -> int:
@@ -976,6 +1031,7 @@ def export_docx(
     plan = plan_headings(sections)
     stamps = meta.get("stamps")
     stamps = [s for s in stamps if isinstance(s, dict)] if isinstance(stamps, list) else []
+    fill_images_dir = Path(str(meta.get("fill_images_dir"))) if meta.get("fill_images_dir") else None
     entries = None
     if toc_pages:
         entries = [(level, display, page) for (level, display, _), page in zip(plan, toc_pages)]
@@ -1001,7 +1057,7 @@ def export_docx(
         def flush_buffer() -> None:
             nonlocal buffer
             if buffer:
-                _body(doc, "\n".join(buffer), title_keys, stamps, body_font, body_size)
+                _body(doc, "\n".join(buffer), title_keys, stamps, body_font, body_size, fill_images_dir=fill_images_dir)
                 buffer = []
 
         for block in blocks:
@@ -1017,7 +1073,12 @@ def export_docx(
                     and not _is_real_special_table(rows, special_kind)
                 ):
                     continue
-                _add_table(doc, rows, merge_vertical=(sec.get("strategy") == "quoted"))
+                _add_table(
+                    doc,
+                    rows,
+                    merge_vertical=(sec.get("strategy") == "quoted"),
+                    fill_images_dir=fill_images_dir,
+                )
             else:
                 text = str(block.get("text") or "")
                 if _HINT_ONLY.fullmatch(text.strip()):
@@ -1030,7 +1091,7 @@ def export_docx(
                         line = _tidy(raw_line)
                         if not line or _is_title_line(line, title_keys):
                             continue
-                        _add_body_paragraph(doc, line, stamps, body_font, body_size)
+                        _add_body_paragraph(doc, line, stamps, body_font, body_size, fill_images_dir=fill_images_dir)
         flush_buffer()
         if (
             special_rows
