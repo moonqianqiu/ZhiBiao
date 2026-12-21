@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from app.parsing.dto import ParsedTender
+from app.parsing.dto import ParsedSection, ParsedTender
 
 KEYWORDS: dict[str, tuple[str, ...]] = {
     "basic": ("前附表", "招标公告", "投标邀请", "招标条件", "项目概况"),

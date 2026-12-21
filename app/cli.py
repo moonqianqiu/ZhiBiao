@@ -181,7 +181,7 @@ def cmd_load(args: argparse.Namespace) -> int:
     from app.checks.build import build_context
     from app.core import repo
     from app.core.db import SessionLocal
-    from app.core.models import BidderProfile, Section
+    from app.core.models import Section
 
     parse = json.loads(Path(args.parse).read_text(encoding="utf-8"))
     extracts = [json.loads(Path(p).read_text(encoding="utf-8")) for p in args.extract]

@@ -66,7 +66,6 @@ from app.extraction.dto import FACT_KEYS
 from app.extraction.runner import MODULES
 from app.core.db import get_session
 from app.core.models import (
-    BidderProfile,
     Issue,
     Job,
     Page,
@@ -1080,7 +1079,7 @@ def autofill(
     if active is not None:
         raise HTTPException(status_code=409, detail="有任务在跑，等它结束再回填")
 
-    profile_row = bidder_profiles.profile_for_tender(session, tender)
+    profile_row = bidder_profiles.profile_for_tender(session, tender_id)
     profile = (
         {key: getattr(profile_row, key) or "" for key in fill.PROFILE_FIELDS}
         if profile_row is not None

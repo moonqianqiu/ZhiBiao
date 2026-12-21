@@ -15,7 +15,6 @@ from app.config import Settings, get_settings
 from app.core.db import SessionLocal
 from app.core.models import (
     AssistFixProposal,
-    BidderProfile,
     Issue,
     Section,
     Tender,

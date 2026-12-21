@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from app.core.models import BidderProfile, Tender
+from app.core.models import BidderProfile
 from app.services import bidder_checklist
 
 

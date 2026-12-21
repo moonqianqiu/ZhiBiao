@@ -15,7 +15,7 @@ from uuid import UUID
 from sqlalchemy import or_, select
 
 from app.core.db import SessionLocal
-from app.core.models import BidderProfile, Issue, Section, TenderFact
+from app.core.models import Issue, Section, TenderFact
 
 MAX_RESULT_CHARS = 2600
 

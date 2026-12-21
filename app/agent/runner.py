@@ -19,7 +19,6 @@ from app.core import repo
 from app.core.db import SessionLocal
 from app.core.models import (
     AgentFinding,
-    BidderProfile,
     Section,
     Tender,
     TenderFact,

@@ -122,7 +122,6 @@ def test_bidder_profiles_multi_owner_copy_bind_and_delete_guard(tmp_path, monkey
             )
             user_ids = [admin.id, editor_a.id, editor_b.id]
             actor_a_id, actor_b_id = editor_a.id, editor_b.id
-            actor_a = auth_service.actor_from_user(editor_a)
             actor_b = auth_service.actor_from_user(editor_b)
             actor_admin = auth_service.actor_from_user(admin)
 

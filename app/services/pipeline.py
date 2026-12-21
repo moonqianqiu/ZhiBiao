@@ -14,7 +14,7 @@ import tempfile
 import time
 from datetime import date, datetime
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select

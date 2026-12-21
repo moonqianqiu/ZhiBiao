@@ -8,7 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.core.models import BidderProfile, Tender
+from app.core.models import Tender
 from app.services import bidder_profiles, pipeline
 
 # 采购标的 -> 业务/业绩名称中应出现的关键词（用于适用性风险提示）
