@@ -1,31 +1,63 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, type Tender } from "../api";
 import { STATUS_TEXT, STATUS_TONE, fmtTime } from "../format";
-import { IconChart, IconDoc, IconLayers, IconShield, IconUsers } from "../components/Icons";
+import {
+  IconChart,
+  IconCode,
+  IconDoc,
+  IconExternal,
+  IconLayers,
+  IconShield,
+  IconTrash,
+  IconUser,
+  IconUsers,
+} from "../components/Icons";
 import { useRole } from "../auth";
 
-const FEATURES = [
+type Role = "admin" | "editor" | "viewer";
+type Tone = "blue" | "green" | "violet" | "amber" | "teal" | "slate";
+
+type Feature = {
+  to?: string;
+  href?: string;
+  icon: ReactNode;
+  title: string;
+  desc: string;
+  viewerDesc?: string;
+  action: string;
+  viewerAction?: string;
+  roles: Role[];
+  tone?: Tone;
+  external?: boolean;
+};
+
+const PRIMARY_FEATURES: Feature[] = [
   {
     to: "/generate",
-    icon: <IconDoc width={20} height={20} />,
+    icon: <IconDoc width={22} height={22} />,
     title: "标书生成",
     desc: "上传招标 PDF，选择 AI 辅助或全 AI 自动写标，集中管理全部写标项目。",
     action: "进入标书生成",
     viewerDesc: "查看标书生成项目，进入项目只读查看，下载已有成品。",
     viewerAction: "查看标书项目",
     roles: ["admin", "editor", "viewer"],
+    tone: "blue",
   },
   {
     to: "/generate?tab=bidcheck",
-    icon: <IconShield width={20} height={20} />,
+    icon: <IconShield width={22} height={22} />,
     title: "标书体检",
     desc: "对已有 .docx 标书按同一套 24 条规则复核，可对照招标文件定位问题页码。",
     action: "体检已有标书",
     viewerDesc: "只读查看已有标书体检记录与问题清单。",
     viewerAction: "查看体检记录",
     roles: ["admin", "editor", "viewer"],
+    tone: "green",
   },
+];
+
+const TOOL_FEATURES: Feature[] = [
   {
     to: "/bidder",
     icon: <IconUsers width={20} height={20} />,
@@ -33,6 +65,7 @@ const FEATURES = [
     desc: "维护企业信息、业绩人员、盖章模板与企业素材库，供写标和导出引用。",
     action: "管理资料",
     roles: ["admin", "editor"],
+    tone: "blue",
   },
   {
     to: "/templates",
@@ -41,6 +74,16 @@ const FEATURES = [
     desc: "维护公司版式模板，可查看、复制并选用公开模板生成自己的标书。",
     action: "管理模板",
     roles: ["admin", "editor"],
+    tone: "violet",
+  },
+  {
+    to: "/recycle",
+    icon: <IconTrash width={20} height={20} />,
+    title: "回收站",
+    desc: "找回已删除的标书项目、投标人资料与模板，也可在此彻底清理。",
+    action: "打开回收站",
+    roles: ["admin", "editor"],
+    tone: "amber",
   },
   {
     to: "/monitor",
@@ -49,12 +92,71 @@ const FEATURES = [
     desc: "查看模型调用与 token 消耗，追溯上传、编辑、导出等关键操作记录。",
     action: "查看看板",
     roles: ["admin"],
+    tone: "teal",
+  },
+  {
+    to: "/users",
+    icon: <IconUser width={20} height={20} />,
+    title: "用户管理",
+    desc: "管理本地账号与角色权限，控制管理员、编辑者和只读访客的访问范围。",
+    action: "管理用户",
+    roles: ["admin"],
+    tone: "blue",
+  },
+  {
+    href: "/docs",
+    icon: <IconCode width={20} height={20} />,
+    title: "API 文档",
+    desc: "查看后端 REST 接口文档与在线调试入口，供开发与系统集成使用。",
+    action: "打开接口文档",
+    roles: ["admin"],
+    tone: "slate",
+    external: true,
   },
 ];
 
+function FeatureCard({ item, isViewer }: { item: Feature; isViewer: boolean }) {
+  const className = `home-feature${item.tone ? ` tone-${item.tone}` : ""}`;
+  const content = (
+    <>
+      <span className="home-feature-icon" aria-hidden="true">
+        {item.icon}
+      </span>
+      <div className="home-feature-body">
+        <strong>{item.title}</strong>
+        <p>{isViewer && item.viewerDesc ? item.viewerDesc : item.desc}</p>
+        <span className="home-feature-link">
+          {isViewer && item.viewerAction ? item.viewerAction : item.action}
+          {item.external ? (
+            <IconExternal width={13} height={13} />
+          ) : (
+            <span className="home-feature-arrow" aria-hidden="true">
+              →
+            </span>
+          )}
+        </span>
+      </div>
+    </>
+  );
+  if (item.href) {
+    return (
+      <a href={item.href} target="_blank" rel="noreferrer" className={className}>
+        {content}
+      </a>
+    );
+  }
+  return (
+    <Link to={item.to ?? "/"} className={className}>
+      {content}
+    </Link>
+  );
+}
+
 export default function Home() {
   const { user, isViewer } = useRole();
-  const features = FEATURES.filter((item) => item.roles.includes(user.role));
+  const role = user.role as Role;
+  const primaryFeatures = PRIMARY_FEATURES.filter((item) => item.roles.includes(role));
+  const toolFeatures = TOOL_FEATURES.filter((item) => item.roles.includes(role));
   const [tenders, setTenders] = useState<Tender[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -110,20 +212,25 @@ export default function Home() {
 
       {error && <div className="alert bad">{error}</div>}
 
-      <section className="home-features" aria-label="功能入口">
-        {features.map((item) => (
-          <Link to={item.to} className="home-feature" key={item.title}>
-            <span className="home-feature-icon" aria-hidden="true">
-              {item.icon}
-            </span>
-            <strong>{item.title}</strong>
-            <p>{isViewer && item.viewerDesc ? item.viewerDesc : item.desc}</p>
-            <span className="home-feature-link">
-              {isViewer && item.viewerAction ? item.viewerAction : item.action} →
-            </span>
-          </Link>
+      <section className="home-features home-features-primary" aria-label="核心功能">
+        {primaryFeatures.map((item) => (
+          <FeatureCard item={item} isViewer={isViewer} key={item.title} />
         ))}
       </section>
+
+      {toolFeatures.length > 0 && (
+        <section className="home-tools" aria-label="工具与管理">
+          <div className="home-tools-head">
+            <h2>工具与管理</h2>
+            <span>资料、模板、回收站与系统管理入口</span>
+          </div>
+          <div className="home-features home-features-tools">
+            {toolFeatures.map((item) => (
+              <FeatureCard item={item} isViewer={isViewer} key={item.title} />
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="panel home-recent">
         <header className="panel-head">
