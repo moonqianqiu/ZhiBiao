@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
 ### 新增
 
 - **技术参数自动提取与对照表生成**：新增 `app/services/tech_params.py` 与提取提示词，按标题定位采购需求/技术规格章节（排除评标、格式、资格、合同格式，重复印刷章节只取首次），按页窗口调用模型拆出逐条参数，默认按「完全响应」起草投标响应与无偏离结论，过滤「按投标承诺执行」等空泛兜底句，去重并限制 150 条，模型输出被截断时对半拆窗重试；生成结果写入 `tender.meta.tech_params`，并把 5 列对照表插入标书的「技术指标偏离表 / 采购需求偏离表 / 服务要求响应与偏差表」等章节，保留项目信息与落款签章块；全量生成流水线与 AI 自动写标的检查阶段均会自动执行，异常不阻断后续流程；新增 `POST /api/tenders/{id}/tech-params/auto` 与检查页「从采购需求自动生成」按钮，已有数据时确认覆盖并提示响应值需逐条核对；真实项目 02 提取 77 条、03 提取 12 条、P020 提取 26 条，R12 均由无法判定转为通过，01 与 605 因采购需求详见附件返回明确提示。
@@ -298,7 +300,8 @@
 - **导出与交付**：生成 docx（封面、目录页码、页眉页脚、表格还原），提供自查表导出、导出历史管理、公司模板样式继承与页码证据校验。
 - **任务与运维**：后台任务队列、进度推送、任务取消 / 停止、运行记录与回收站；审计前的基础用量计量；云端 CI 与页面级冒烟测试。
 
-[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.7.1...main
+[Unreleased]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.8.0...main
+[0.8.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/moonqianqiu/ZhiBiao/compare/v0.6.2...v0.6.3
