@@ -75,6 +75,16 @@ def needs_ack(checklist: dict[str, Any], state: dict[str, Any] | None) -> bool:
     return not bool(checklist.get("ready"))
 
 
+def auto_ack_in_full_auto(
+    checklist: dict[str, Any],
+    state: dict[str, Any] | None,
+    mode: str,
+    enabled: bool = True,
+) -> bool:
+    """全 AI 自动写标：资料有缺口时按现有资料继续（不编造），不暂停等待人工确认。"""
+    return bool(enabled) and mode == "full" and needs_ack(checklist, state)
+
+
 def build_checklist(session: Session, tender_id: UUID) -> dict[str, Any]:
     tender = session.get(Tender, tender_id)
     if tender is None:

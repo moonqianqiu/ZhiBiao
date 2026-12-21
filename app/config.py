@@ -139,7 +139,7 @@ class Settings(BaseSettings):
     # 独立审查：与写作分开上下文的补充审查（不占 24 条规则编号）
     review_model: str = ""  # 留空则沿用 LLM_MODEL；填了则用独立模型
     review_max_tokens: int = 4096  # 审查输出 6 条 findings 的 JSON，1600 容易被截断
-    agent_fix_max_tokens: int = 4096  # 修复子 Agent 输出补丁 JSON，1600 容易被截断
+    agent_fix_max_tokens: int = 8192  # 修复子 Agent 输出补丁/重写 JSON，4096 在长章节仍可能被截断
     review_batch_chars: int = 9000
     review_max_findings_per_batch: int = 6
     review_max_findings_total: int = 18

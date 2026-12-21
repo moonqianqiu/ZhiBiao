@@ -94,6 +94,14 @@ def test_ready_checklist_does_not_need_ack():
     assert bidder_checklist.needs_ack({"ready": True}, {}) is False
 
 
+def test_full_auto_auto_acks_only_in_full_mode():
+    checklist = {"ready": False, "blocking": [{"label": "类似业绩"}]}
+    assert bidder_checklist.auto_ack_in_full_auto(checklist, {}, "full") is True
+    assert bidder_checklist.auto_ack_in_full_auto(checklist, {"bidder_checklist_ack": True}, "full") is False
+    assert bidder_checklist.auto_ack_in_full_auto(checklist, {}, "assist") is False
+    assert bidder_checklist.auto_ack_in_full_auto(checklist, {}, "full", enabled=False) is False
+
+
 def test_required_qualification_mismatch_is_flagged():
     bidder = _bidder(qualification="环保工程专业承包三级")
     tender = SimpleNamespace(id=uuid4(), filename="供水工程施工.pdf", meta={"quote": {"total": "100"}})

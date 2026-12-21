@@ -500,6 +500,26 @@ class WorkflowRunner:
             if not state_now.get("bidder_checklist_ack"):
                 checklist = bidder_checklist.build_checklist(session, tender_id)
                 need_gate = bidder_checklist.needs_ack(checklist, state_now)
+                if need_gate and bidder_checklist.auto_ack_in_full_auto(
+                    checklist,
+                    state_now,
+                    run.mode,
+                    getattr(self.cfg, "agent_full_auto_defer_residual", True),
+                ):
+                    # 全自动模式无人值守：按现有资料继续写作，缺口留待人工复核，不允许编造
+                    state_now["bidder_checklist_ack"] = True
+                    state_now["bidder_checklist_auto_ack"] = True
+                    run.state = state_now
+                    store.add_event(
+                        session,
+                        run_id,
+                        "bidder_checklist_auto_ack",
+                        f"全自动模式：{checklist.get('summary') or '投标人资料存在缺口'}，按现有资料继续（不编造）",
+                        {"blocking": [str(i.get("label") or "") for i in checklist.get("blocking") or []]},
+                        level="warn",
+                    )
+                    session.commit()
+                    need_gate = False
         if need_gate:
             blocking = checklist.get("blocking") or []
             labels = [str(i.get("label") or "") for i in blocking[:8]]
@@ -1315,10 +1335,36 @@ class WorkflowRunner:
                 )
             except Exception as exc:  # noqa: BLE001
                 log.exception("fix group failed")
+                full_auto = False
                 with SessionLocal() as session, session.begin():
+                    run_row = session.get(store.WorkflowRun, run_id)
+                    full_auto = bool(
+                        run_row is not None
+                        and run_row.mode == "full"
+                        and getattr(self.cfg, "agent_full_auto_defer_residual", True)
+                    )
                     task = session.get(store.WorkflowTask, task_id)
                     if task is not None:
                         store.finish_task(session, task, status="failed", summary="修复调用失败", error=str(exc))
+                    if full_auto:
+                        # 全自动模式：单个修复子任务失败（如模型输出截断）不中断整条流程，
+                        # 本组问题标记为待人工复核并继续处理其他章节。
+                        for finding in session.scalars(
+                            select(AgentFinding).where(AgentFinding.id.in_([f.id for f in items]))
+                        ).all():
+                            finding.attempts = max(int(finding.attempts or 0) + 1, int(finding.max_attempts or 1))
+                            finding.status = "needs_user"
+                            finding.requires_user_input = True
+                        store.add_event(
+                            session,
+                            run_id,
+                            "fix_subagent_failed",
+                            f"第 {int(items[0].section_seq)} 章修复子 Agent 调用失败，已转待人工复核并继续：{str(exc)[:120]}",
+                            {"section_seq": int(items[0].section_seq), "finding_ids": [str(f.id) for f in items]},
+                            level="warn",
+                        )
+                if full_auto:
+                    continue
                 raise RuntimeError(f"修复子 Agent 调用失败：{exc}") from exc
 
             status = result.get("status")
