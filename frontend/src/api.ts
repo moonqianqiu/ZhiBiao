@@ -296,6 +296,13 @@ export interface PerformanceItem {
   amount: string;
   completed_at: string;
   proof: string;
+  purchaser?: string;
+  contract_no?: string;
+  signed_at?: string;
+  acceptance_at?: string;
+  subject?: string;
+  is_similar?: string;
+  contact?: string;
 }
 
 export interface PersonItem {
@@ -303,6 +310,13 @@ export interface PersonItem {
   role: string;
   cert_no: string;
   cert_expiry: string;
+  cert_name?: string;
+  major?: string;
+  title?: string;
+  education?: string;
+  work_years?: string;
+  social_security_months?: string;
+  phone?: string;
 }
 
 export interface Materials {
@@ -310,6 +324,35 @@ export interface Materials {
   personnel: PersonItem[];
   rechecked?: number;
   stats?: Record<string, number>;
+}
+
+export interface BidderChecklistItem {
+  key: string;
+  label: string;
+  group: string;
+  level: "must" | "suggest";
+  status: "missing" | "risk" | "ok";
+  detail: string;
+  source: string;
+  action_tab: "profile" | "performances" | "personnel" | "stamps" | "quote";
+}
+
+export interface BidderChecklist {
+  tender_id: string;
+  subject: string;
+  items: BidderChecklistItem[];
+  blocking: BidderChecklistItem[];
+  ready: boolean;
+  counts: {
+    total: number;
+    ok: number;
+    missing: number;
+    risk: number;
+    must_missing: number;
+    suggest_missing: number;
+    must_risk: number;
+  };
+  summary: string;
 }
 
 export interface TechParamItem {
@@ -370,6 +413,46 @@ export interface BidderProfile {
   key_process: string;
   product_cost_ratio: string;
   disabled_welfare_unit: string;
+  company_name_en: string;
+  business_term: string;
+  registration_authority: string;
+  company_website: string;
+  fax: string;
+  bidder_role: string;
+  legal_rep_id_no: string;
+  legal_rep_phone: string;
+  office_postal_code: string;
+  qualification_authority: string;
+  qualification_issue_date: string;
+  iso_cert_no: string;
+  iso_cert_expiry: string;
+  credit_rating: string;
+  tax_credit_level: string;
+  social_insurance_count: string;
+  no_major_violation: string;
+  bank_address: string;
+  basic_account_license_no: string;
+  authorized_rep_title: string;
+  authorized_rep_phone: string;
+  authorization_valid_until: string;
+  contact_department: string;
+  contact_title: string;
+  audit_report_note: string;
+  debt_ratio: string;
+  bank_credit_line: string;
+  credit_proof_note: string;
+  product_brand: string;
+  product_model: string;
+  product_origin: string;
+  executive_standard: string;
+  production_license_no: string;
+  inspection_report_no: string;
+  warranty_period: string;
+  supply_cycle: string;
+  capacity_note: string;
+  local_service_address: string;
+  local_service_phone: string;
+  after_sales_count: string;
   stamps: Stamp[];
   extra: Record<string, unknown>;
   updated_at?: string | null;
@@ -1218,6 +1301,7 @@ export const api = {
     },
   ) => post<Section>(`/tenders/${id}/placeholders/fill`, payload),
   quote: (id: string) => get<Quote>(`/tenders/${id}/quote`),
+  bidderChecklist: (id: string) => get<BidderChecklist>(`/tenders/${id}/bidder-checklist`),
   saveQuote: (id: string, total: string, items: string[]) =>
     put<Quote>(`/tenders/${id}/quote`, { total, items }),
   rerun: (id: string) => post<Job>(`/tenders/${id}/rerun`, { kind: "full" }),

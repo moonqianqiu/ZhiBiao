@@ -438,6 +438,9 @@ def resume_workflow(
                 )
     elif interrupt.kind == "rule_blockers":
         state["allow_rule_blockers"] = True
+    elif interrupt.kind == "bidder_checklist":
+        # 用户已知悉资料缺口并选择按现有资料继续；不再重复前置暂停，也不放开占位符兜底
+        state["bidder_checklist_ack"] = True
     elif interrupt.kind == "missing_bidder_info":
         state["allow_placeholders"] = True
         state["allow_missing_bidder"] = True

@@ -38,7 +38,7 @@ from app.outline.builder import ScoreItemBrief
 from app.outline.forms import FormItem
 from app.parsing import parse_tender
 from app.parsing.dto import ParsedTender
-from app.services import clarify, fill, jobs, knowledge, ocr, pipeline
+from app.services import bidder_checklist, clarify, fill, jobs, knowledge, ocr, pipeline
 from app.services.placeholders import find_placeholders
 
 log = logging.getLogger("zhibiao.agent.runner")
@@ -488,6 +488,37 @@ class WorkflowRunner:
                 )
         else:
             outline_dict = pipeline.read_artifact(tender_id, "outline") or {}
+
+        # 2.5) 读标后的投标人资料补充清单：自动流程在前置阶段暂停确认
+        need_gate = False
+        checklist: dict[str, Any] = {}
+        with SessionLocal() as session:
+            run = session.get(store.WorkflowRun, run_id)
+            if run is None:
+                return
+            state_now = dict(run.state or {})
+            if not state_now.get("bidder_checklist_ack"):
+                checklist = bidder_checklist.build_checklist(session, tender_id)
+                need_gate = bidder_checklist.needs_ack(checklist, state_now)
+        if need_gate:
+            blocking = checklist.get("blocking") or []
+            labels = [str(i.get("label") or "") for i in blocking[:8]]
+            self._interrupt(
+                run_id,
+                kind="bidder_checklist",
+                title="投标人资料需要补充确认",
+                message=(
+                    f"{checklist.get('summary') or '资料存在缺口'}。建议先到「投标人资料」补充后再继续写作；"
+                    f"选择继续将严格按现有资料撰写，缺失项留待填写，不允许编造。\n"
+                    f"需确认项：{'、'.join(labels)}"
+                ),
+                payload={"checklist": checklist},
+                options=[
+                    {"action": "continue", "label": "按现有资料继续（不编造）"},
+                    {"action": "cancel", "label": "先暂停，去补充资料"},
+                ],
+            )
+            return
 
         # 3) 澄清冲突入上下文
         conflicts: list[dict[str, Any]] = []

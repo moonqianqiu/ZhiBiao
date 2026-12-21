@@ -43,12 +43,76 @@ const EMPTY_PROFILE: BidderProfile = {
   key_process: "",
   product_cost_ratio: "",
   disabled_welfare_unit: "",
+  company_name_en: "",
+  business_term: "",
+  registration_authority: "",
+  company_website: "",
+  fax: "",
+  bidder_role: "",
+  legal_rep_id_no: "",
+  legal_rep_phone: "",
+  office_postal_code: "",
+  qualification_authority: "",
+  qualification_issue_date: "",
+  iso_cert_no: "",
+  iso_cert_expiry: "",
+  credit_rating: "",
+  tax_credit_level: "",
+  social_insurance_count: "",
+  no_major_violation: "",
+  bank_address: "",
+  basic_account_license_no: "",
+  authorized_rep_title: "",
+  authorized_rep_phone: "",
+  authorization_valid_until: "",
+  contact_department: "",
+  contact_title: "",
+  audit_report_note: "",
+  debt_ratio: "",
+  bank_credit_line: "",
+  credit_proof_note: "",
+  product_brand: "",
+  product_model: "",
+  product_origin: "",
+  executive_standard: "",
+  production_license_no: "",
+  inspection_report_no: "",
+  warranty_period: "",
+  supply_cycle: "",
+  capacity_note: "",
+  local_service_address: "",
+  local_service_phone: "",
+  after_sales_count: "",
   stamps: [],
   extra: {},
 };
 
-const EMPTY_PERF: PerformanceItem = { name: "", amount: "", completed_at: "", proof: "" };
-const EMPTY_PERSON: PersonItem = { name: "", role: "", cert_no: "", cert_expiry: "" };
+const EMPTY_PERF: PerformanceItem = {
+  name: "",
+  amount: "",
+  completed_at: "",
+  proof: "",
+  purchaser: "",
+  contract_no: "",
+  signed_at: "",
+  acceptance_at: "",
+  subject: "",
+  is_similar: "",
+  contact: "",
+};
+const EMPTY_PERSON: PersonItem = {
+  name: "",
+  role: "",
+  cert_no: "",
+  cert_expiry: "",
+  cert_name: "",
+  major: "",
+  title: "",
+  education: "",
+  work_years: "",
+  social_security_months: "",
+  phone: "",
+};
 
 const STAMP_KINDS: Array<{ kind: string; label: string; hint: string }> = [
   { kind: "company_seal", label: "企业公章", hint: "用于“投标人（盖章）”落款" },
@@ -66,6 +130,7 @@ interface FieldDef {
   span?: 1 | 2 | 3;
   textarea?: boolean;
   list?: string[];
+  optional?: boolean;
 }
 
 interface FieldGroup {
@@ -85,59 +150,107 @@ const FIELD_GROUPS: FieldGroup[] = [
       { key: "registered_capital", label: "注册资本", hint: "如：1000 万元" },
       { key: "established_at", label: "成立日期", hint: "YYYY-MM-DD" },
       { key: "address", label: "注册地址", hint: "营业执照住所", span: 2 },
-      { key: "postal_code", label: "邮政编码", hint: "6 位邮编" },
-      { key: "office_address", label: "办公地址", hint: "实际办公或通讯地址", span: 2 },
+      { key: "postal_code", label: "注册地址邮编", hint: "6 位邮编" },
+      { key: "office_address", label: "办公 / 通讯地址", hint: "实际办公或通讯地址", span: 2 },
+      { key: "office_postal_code", label: "办公地址邮编", hint: "6 位邮编", optional: true },
       { key: "business_scope", label: "经营范围", hint: "按营业执照摘录核心经营范围", span: 3, textarea: true },
+      { key: "company_name_en", label: "英文名称", hint: "英文全称", span: 2, optional: true },
+      { key: "business_term", label: "营业期限", hint: "如：2020-01-01 至 长期", optional: true },
+      { key: "registration_authority", label: "登记机关", hint: "营业执照登记机关", optional: true },
+      { key: "company_website", label: "公司官网", hint: "https://…", optional: true },
+      { key: "fax", label: "传真", hint: "含区号", optional: true },
+      { key: "bidder_role", label: "投标人角色", hint: "制造商 / 代理商 / 经销商 / 服务商", list: ["制造商", "代理商", "经销商", "服务商", "其他"], optional: true },
     ],
   },
   {
     title: "资质与体系认证",
-    desc: "企业资质与体系认证",
+    desc: "企业资质、体系认证与信用记录",
     fields: [
       { key: "qualification", label: "资质类别及等级", hint: "如：环保工程专业承包三级", span: 2 },
       { key: "qualification_no", label: "资质证书编号", hint: "资质证书上的编号" },
       { key: "qualification_expiry", label: "资质有效期", hint: "YYYY-MM-DD 或 长期有效" },
-      { key: "safety_cert_no", label: "安全生产许可证编号", hint: "（京）JZ 安许证字…", span: 2 },
-      { key: "safety_cert_expiry", label: "安全生产许可证有效期", hint: "YYYY-MM-DD" },
-      { key: "iso_cert", label: "体系认证", hint: "如：ISO 9001 / ISO 14001 / ISO 45001", span: 3 },
+      { key: "qualification_authority", label: "资质发证机关", hint: "发证单位名称", optional: true },
+      { key: "qualification_issue_date", label: "资质发证日期", hint: "YYYY-MM-DD", optional: true },
+      { key: "safety_cert_no", label: "安全生产许可证编号", hint: "（京）JZ 安许证字…", span: 2, optional: true },
+      { key: "safety_cert_expiry", label: "安全生产许可证有效期", hint: "YYYY-MM-DD", optional: true },
+      { key: "iso_cert", label: "体系认证", hint: "如：ISO 9001 / ISO 14001 / ISO 45001", span: 2, optional: true },
+      { key: "iso_cert_no", label: "体系认证证书编号", hint: "认证证书编号", optional: true },
+      { key: "iso_cert_expiry", label: "体系认证有效期", hint: "YYYY-MM-DD", optional: true },
+      { key: "credit_rating", label: "信用等级", hint: "如：AAA", optional: true },
+      { key: "tax_credit_level", label: "纳税信用等级", hint: "如：A 级", optional: true },
+      { key: "social_insurance_count", label: "社保参保人数", hint: "如：36 人", optional: true },
+      { key: "no_major_violation", label: "无重大违法记录", hint: "填「是」或「否」", list: ["是", "否"], optional: true },
     ],
   },
   {
     title: "账户、授权与联系人",
-    desc: "开户、授权与联系人信息",
+    desc: "开户、授权委托与联系人信息",
     fields: [
       { key: "bank_name", label: "开户银行", hint: "如：中国工商银行北京示例支行", span: 2 },
       { key: "bank_account", label: "银行账号", hint: "对公账号" },
-      { key: "bank_branch_no", label: "开户行联行号", hint: "12 位联行号" },
+      { key: "bank_branch_no", label: "开户行联行号", hint: "12 位联行号", optional: true },
+      { key: "bank_address", label: "开户行地址", hint: "开户行所在地址", span: 2, optional: true },
+      { key: "basic_account_license_no", label: "基本户开户许可证编号", hint: "开户许可证 / 基本存款账户编号", optional: true },
       { key: "legal_rep", label: "法定代表人", hint: "与营业执照一致；签字仍需手写" },
+      { key: "legal_rep_id_no", label: "法定代表人身份证号", hint: "18 位身份证号", optional: true },
+      { key: "legal_rep_phone", label: "法定代表人电话", hint: "座机或手机", optional: true },
       { key: "authorized_rep", label: "授权代表 / 委托代理人", hint: "授权委托书中的受托人姓名" },
+      { key: "authorized_rep_title", label: "授权代表职务", hint: "如：商务经理", optional: true },
+      { key: "authorized_rep_phone", label: "授权代表电话", hint: "座机或手机", optional: true },
+      { key: "authorization_valid_until", label: "授权委托书有效期", hint: "YYYY-MM-DD 或 长期", optional: true },
       { key: "contact_person", label: "联系人", hint: "项目或投标联系人" },
+      { key: "contact_department", label: "联系人部门", hint: "如：市场部 / 投标部", optional: true },
+      { key: "contact_title", label: "联系人职务", hint: "如：商务主管", optional: true },
       { key: "phone", label: "联系电话", hint: "座机或手机" },
       { key: "email", label: "电子邮箱", hint: "用于澄清与通知" },
     ],
   },
   {
-    title: "声明函与产品信息",
-    desc: "中小企业声明、本国产品与成本占比",
+    title: "财务与声明",
+    desc: "财务数据、信用与中小企业声明",
     fields: [
       { key: "small_enterprise_type", label: "中小企业类型", hint: "用于中小企业声明函", list: ["大型企业", "中型企业", "小型企业", "微型企业", "非中小企业"] },
       { key: "employees", label: "从业人员", hint: "上一年度从业人员数量" },
-      { key: "annual_revenue", label: "营业收入", hint: "如：2800 万元" },
+      { key: "annual_revenue", label: "上一年度营业收入", hint: "如：2800 万元" },
       { key: "total_assets", label: "资产总额", hint: "如：1950 万元" },
       { key: "industry", label: "所属行业", hint: "如：商务服务业" },
+      { key: "debt_ratio", label: "资产负债率", hint: "如：35%", optional: true },
+      { key: "bank_credit_line", label: "银行授信额度", hint: "如：500 万元", optional: true },
+      { key: "audit_report_note", label: "审计报告情况", hint: "如：近三年审计报告齐全", span: 2, optional: true },
+      { key: "credit_proof_note", label: "资信证明情况", hint: "如：开户行出具的有效资信证明", span: 2, optional: true },
+      { key: "disabled_welfare_unit", label: "残疾人福利性单位", hint: "填「是」或「否」，用于声明函自动勾选", list: ["否", "是"], optional: true },
+    ],
+  },
+  {
+    title: "产品与售后",
+    desc: "主要产品、生产许可与售后服务能力",
+    fields: [
       { key: "product_name", label: "主要产品 / 服务", hint: "如：职工会员普惠服务", span: 2 },
       { key: "manufacturer", label: "生产厂名称", hint: "货物制造商名称", span: 2 },
-      { key: "factory_address", label: "生产厂址", hint: "生产厂注册地址", span: 2 },
+      { key: "factory_address", label: "生产厂址", hint: "生产厂注册地址", span: 2, optional: true },
+      { key: "product_brand", label: "产品品牌", hint: "如：自有品牌名称", optional: true },
+      { key: "product_model", label: "规格型号", hint: "主要规格或型号", optional: true },
+      { key: "product_origin", label: "产地", hint: "如：北京市", optional: true },
+      { key: "executive_standard", label: "执行标准", hint: "国家标准 / 行业标准编号", optional: true },
+      { key: "production_license_no", label: "生产许可证编号", hint: "如适用", optional: true },
+      { key: "inspection_report_no", label: "检测报告编号", hint: "第三方检测报告编号", optional: true },
+      { key: "warranty_period", label: "质保期", hint: "如：2 年", optional: true },
+      { key: "supply_cycle", label: "供货周期", hint: "如：合同签订后 15 日内", optional: true },
+      { key: "capacity_note", label: "产能 / 库存说明", hint: "如：月产能 5000 件", span: 2, optional: true },
+      { key: "local_service_address", label: "本地服务网点地址", hint: "项目所在地服务网点", span: 2, optional: true },
+      { key: "local_service_phone", label: "本地服务网点电话", hint: "服务热线", optional: true },
+      { key: "after_sales_count", label: "售后人员数量", hint: "如：8 人", optional: true },
       { key: "product_cost_ratio", label: "产品成本占比", hint: "如：100%" },
-      { key: "disabled_welfare_unit", label: "残疾人福利性单位", hint: "填「是」或「否」，用于声明函自动勾选", list: ["否", "是"] },
-      { key: "component_cost_ratio", label: "境内组件成本占比", hint: "如：85%" },
-      { key: "key_component", label: "关键组件", hint: "如：普惠服务管理系统" },
-      { key: "key_process", label: "关键工序", hint: "如：活动策划、现场执行" },
+      { key: "component_cost_ratio", label: "境内组件成本占比", hint: "如：85%", optional: true },
+      { key: "key_component", label: "关键组件", hint: "如：普惠服务管理系统", optional: true },
+      { key: "key_process", label: "关键工序", hint: "如：活动策划、现场执行", optional: true },
     ],
   },
 ];
 
 const ALL_FIELDS = FIELD_GROUPS.flatMap((g) => g.fields);
+const CORE_FIELDS = ALL_FIELDS.filter((f) => !f.optional);
+const OPTIONAL_FIELDS = ALL_FIELDS.filter((f) => f.optional);
 
 const TABS: Array<{ key: Tab; label: string; desc: string; icon: ReactNode }> = [
   { key: "profile", label: "基本信息", desc: "企业概况与资质证照", icon: <IconLayers width={16} height={16} /> },
@@ -205,8 +318,16 @@ export default function Bidder() {
   }, []);
 
   const completeness = useMemo(() => {
-    const filled = ALL_FIELDS.filter((f) => String(profile[f.key] ?? "").trim().length > 0).length;
-    return { filled, total: ALL_FIELDS.length, percent: Math.round((filled / ALL_FIELDS.length) * 100) };
+    const isFilled = (f: FieldDef) => String(profile[f.key] ?? "").trim().length > 0;
+    const coreFilled = CORE_FIELDS.filter(isFilled).length;
+    const optionalFilled = OPTIONAL_FIELDS.filter(isFilled).length;
+    return {
+      filled: coreFilled,
+      total: CORE_FIELDS.length,
+      optionalFilled,
+      optionalTotal: OPTIONAL_FIELDS.length,
+      percent: CORE_FIELDS.length ? Math.round((coreFilled / CORE_FIELDS.length) * 100) : 0,
+    };
   }, [profile]);
 
   const validPerformances = materials.performances.filter((p) => p.name.trim() && p.proof.trim()).length;
@@ -354,14 +475,12 @@ export default function Bidder() {
             segments={[{ value: completeness.percent, color: "#2f5cff" }]}
           />
           <div>
-            <span className="ov-label">资料完整度</span>
+            <span className="ov-label">核心资料完整度</span>
             <strong>
               {completeness.filled} <small>/ {completeness.total} 项</small>
             </strong>
             <small className="muted">
-              {completeness.filled === completeness.total
-                ? "资料已全部填写"
-                : `还差 ${completeness.total - completeness.filled} 项可补全`}
+              可选补充已填 {completeness.optionalFilled}/{completeness.optionalTotal} 项
             </small>
           </div>
         </div>
@@ -467,7 +586,10 @@ export default function Bidder() {
                     className={`profile-field${f.span ? ` span-${f.span}` : ""}`}
                     key={f.key}
                   >
-                    <span>{f.label}</span>
+                    <span>
+                      {f.label}
+                      {f.optional && <em className="field-optional">可选</em>}
+                    </span>
                     {f.textarea ? (
                       <textarea
                         rows={3}
@@ -522,14 +644,22 @@ export default function Bidder() {
           {materials.performances.length === 0 ? (
             <p className="empty">还没有业绩记录，点右上角「添加业绩」。</p>
           ) : (
+            <div className="table-scroll">
             <table className="table material-table">
               <thead>
                 <tr>
                   <th style={{ width: 44 }}>#</th>
-                  <th>项目名称</th>
-                  <th style={{ width: 140 }}>合同金额</th>
-                  <th style={{ width: 130 }}>完成日期</th>
-                  <th>证明材料</th>
+                  <th style={{ minWidth: 180 }}>项目名称</th>
+                  <th style={{ width: 120 }}>合同金额</th>
+                  <th style={{ width: 110 }}>完成日期</th>
+                  <th style={{ minWidth: 150 }}>证明材料</th>
+                  <th style={{ minWidth: 150 }}>采购人名称</th>
+                  <th style={{ width: 110 }}>合同编号</th>
+                  <th style={{ width: 110 }}>签订日期</th>
+                  <th style={{ width: 110 }}>验收日期</th>
+                  <th style={{ minWidth: 150 }}>标的 / 服务内容</th>
+                  <th style={{ width: 90 }}>是否类似业绩</th>
+                  <th style={{ minWidth: 130 }}>联系人及电话</th>
                   <th style={{ width: 100 }}>状态</th>
                   <th style={{ width: 64 }}>操作</th>
                 </tr>
@@ -569,6 +699,58 @@ export default function Bidder() {
                         />
                       </td>
                       <td>
+                        <input
+                          value={row.purchaser ?? ""}
+                          placeholder="采购人 / 招标人"
+                          onChange={(e) => patchPerf(index, "purchaser", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.contract_no ?? ""}
+                          placeholder="合同编号"
+                          onChange={(e) => patchPerf(index, "contract_no", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.signed_at ?? ""}
+                          placeholder="YYYY-MM-DD"
+                          onChange={(e) => patchPerf(index, "signed_at", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.acceptance_at ?? ""}
+                          placeholder="YYYY-MM-DD"
+                          onChange={(e) => patchPerf(index, "acceptance_at", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.subject ?? ""}
+                          placeholder="合同标的 / 服务内容"
+                          onChange={(e) => patchPerf(index, "subject", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <select
+                          value={row.is_similar ?? ""}
+                          onChange={(e) => patchPerf(index, "is_similar", e.target.value)}
+                        >
+                          <option value="">未判断</option>
+                          <option value="是">是</option>
+                          <option value="否">否</option>
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          value={row.contact ?? ""}
+                          placeholder="姓名 / 电话"
+                          onChange={(e) => patchPerf(index, "contact", e.target.value)}
+                        />
+                      </td>
+                      <td>
                         <span className={`status-chip ${st.cls}`}>{st.label}</span>
                       </td>
                       <td>
@@ -581,6 +763,7 @@ export default function Bidder() {
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </section>
       ) : tab === "stamps" ? (
@@ -670,15 +853,23 @@ export default function Bidder() {
           {materials.personnel.length === 0 ? (
             <p className="empty">还没有人员记录，点右上角「添加人员」。</p>
           ) : (
+            <div className="table-scroll">
             <table className="table material-table">
               <thead>
                 <tr>
                   <th style={{ width: 44 }}>#</th>
-                  <th>姓名</th>
-                  <th style={{ width: 170 }}>岗位</th>
-                  <th>证书编号</th>
-                  <th style={{ width: 140 }}>有效期</th>
-                  <th style={{ width: 118 }}>证书状态</th>
+                  <th style={{ width: 100 }}>姓名</th>
+                  <th style={{ width: 150 }}>岗位</th>
+                  <th style={{ minWidth: 150 }}>证书编号</th>
+                  <th style={{ width: 120 }}>有效期</th>
+                  <th style={{ width: 130 }}>证书名称</th>
+                  <th style={{ width: 100 }}>专业</th>
+                  <th style={{ width: 90 }}>职称</th>
+                  <th style={{ width: 80 }}>学历</th>
+                  <th style={{ width: 90 }}>工作年限</th>
+                  <th style={{ width: 100 }}>社保缴纳月数</th>
+                  <th style={{ width: 120 }}>联系电话</th>
+                  <th style={{ width: 110 }}>证书状态</th>
                   <th style={{ width: 64 }}>操作</th>
                 </tr>
               </thead>
@@ -705,7 +896,7 @@ export default function Bidder() {
                       <td>
                         <input
                           value={row.cert_no}
-                          placeholder="一级建造师 京 1234…"
+                          placeholder="证书编号"
                           onChange={(e) => patchPerson(index, "cert_no", e.target.value)}
                         />
                       </td>
@@ -714,6 +905,55 @@ export default function Bidder() {
                           value={row.cert_expiry}
                           placeholder="2028-12-31"
                           onChange={(e) => patchPerson(index, "cert_expiry", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.cert_name ?? ""}
+                          placeholder="如：一级建造师"
+                          onChange={(e) => patchPerson(index, "cert_name", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.major ?? ""}
+                          placeholder="专业"
+                          onChange={(e) => patchPerson(index, "major", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.title ?? ""}
+                          placeholder="职称"
+                          onChange={(e) => patchPerson(index, "title", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.education ?? ""}
+                          placeholder="本科 / 大专"
+                          onChange={(e) => patchPerson(index, "education", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.work_years ?? ""}
+                          placeholder="如：8 年"
+                          onChange={(e) => patchPerson(index, "work_years", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.social_security_months ?? ""}
+                          placeholder="如：36"
+                          onChange={(e) => patchPerson(index, "social_security_months", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.phone ?? ""}
+                          placeholder="联系电话"
+                          onChange={(e) => patchPerson(index, "phone", e.target.value)}
                         />
                       </td>
                       <td>
@@ -729,6 +969,7 @@ export default function Bidder() {
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </section>
       )}

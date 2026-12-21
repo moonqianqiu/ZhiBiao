@@ -7072,3 +7072,103 @@ button.ghost.small.tpl-preview-btn:hover:not(:disabled) {
   .tpl-preview-modal { padding: 16px; }
   .tpl-preview-stage { max-height: 58vh; padding: 10px; }
 }
+
+/* 投标人资料扩展 + 资料补充清单 */
+.field-optional {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--surface-2, rgba(127, 127, 127, 0.12));
+  vertical-align: 1px;
+}
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 10px;
+}
+.table-scroll .material-table {
+  min-width: 1280px;
+}
+.checklist-panel {
+  margin-bottom: 14px;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+.checklist-panel .panel-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.checklist-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.checklist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.checklist-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 4px;
+  border-top: 1px solid var(--line, rgba(127, 127, 127, 0.14));
+}
+.checklist-row:first-child {
+  border-top: none;
+}
+.checklist-row.ok {
+  opacity: 0.72;
+}
+.checklist-row .status-chip {
+  flex: none;
+  min-width: 72px;
+  text-align: center;
+}
+.checklist-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.checklist-main strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.checklist-main small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.checklist-source {
+  flex: none;
+  max-width: 180px;
+  font-size: 11px;
+  text-align: right;
+}
+.checklist-link {
+  flex: none;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+  border-radius: 8px;
+  color: var(--accent, #2f5cff);
+}
+@media (max-width: 900px) {
+  .checklist-row {
+    flex-wrap: wrap;
+  }
+  .checklist-source {
+    display: none;
+  }
+}

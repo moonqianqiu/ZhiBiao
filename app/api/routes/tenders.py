@@ -80,6 +80,7 @@ from app.services import (
     anonymity,
     assist_fix,
     audit,
+    bidder_checklist,
     auth as auth_service,
     checkreport,
     decision,
@@ -779,6 +780,13 @@ def get_quote(tender_id: UUID, session: Session = Depends(get_session)) -> Quote
         items=[str(x) for x in quote.get("items") or []],
         stats=(tender.meta or {}).get("issue_stats") or {},
     )
+
+
+@router.get("/{tender_id}/bidder-checklist")
+def get_bidder_checklist(tender_id: UUID, session: Session = Depends(get_session)) -> dict:
+    """读标后的投标人资料补充清单：对比招标要求与企业资料库，手动/自动流程共用。"""
+    _get_tender(session, tender_id)
+    return bidder_checklist.build_checklist(session, tender_id)
 
 
 @router.put("/{tender_id}/quote", response_model=QuoteOut)

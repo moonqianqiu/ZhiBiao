@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   api,
   type Fact,
+  type BidderChecklist,
   type Reject,
   type Score,
   type ScoreMatrix,
@@ -74,6 +75,9 @@ export default function Facts() {
   const [sc, setSc] = useState<SelfCheckReport | null>(null);
   const [matrixData, setMatrixData] = useState<ScoreMatrix | null>(null);
   const [conflictCount, setConflictCount] = useState(0);
+  const [checklist, setChecklist] = useState<BidderChecklist | null>(null);
+  const [checklistDismissed, setChecklistDismissed] = useState(false);
+  const [showChecklistAll, setShowChecklistAll] = useState(false);
   const [matrixFilter, setMatrixFilter] = useState<MatrixFilter>("all");
   const [keyword, setKeyword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -91,14 +95,21 @@ export default function Facts() {
       api.selfcheck(id),
       api.scoreMatrix(id).catch(() => null),
       api.clarifyConsistency(id).catch(() => null),
+      api.bidderChecklist(id).catch(() => null),
     ])
-      .then(([f, s, r, selfcheck, m, consistency]) => {
+      .then(([f, s, r, selfcheck, m, consistency, cl]) => {
         setFacts(f);
         setScores(s);
         setRejects(r);
         setSc(selfcheck);
         setMatrixData(m);
         setConflictCount(consistency?.summary?.conflict ?? 0);
+        setChecklist(cl);
+        try {
+          setChecklistDismissed(localStorage.getItem(`bidder_checklist_ack_${id}`) === "1");
+        } catch {
+          setChecklistDismissed(false);
+        }
       })
       .catch((e) => setError((e as Error).message));
   };
@@ -157,6 +168,9 @@ export default function Facts() {
     if (matrixFilter !== "all" && i.status !== matrixFilter) return false;
     return !kw || hit(i.factor) || hit(i.standard) || hit(i.primary_section_title) || hit(i.reason);
   });
+
+  const openChecklistItems = (checklist?.items ?? []).filter((i) => i.status !== "ok");
+  const checklistShown = showChecklistAll ? (checklist?.items ?? []) : openChecklistItems;
 
   return (
     <div className="page">
@@ -223,6 +237,67 @@ export default function Facts() {
             查看澄清与更正 →
           </button>
         </div>
+      )}
+
+      {checklist && !checklist.ready && !checklistDismissed && (
+        <section className="panel checklist-panel">
+          <header className="panel-head">
+            <div>
+              <h2>
+                <IconAlert width={18} height={18} /> 投标资料补充清单
+                <span className="status-chip warn">{checklist.summary.replace(/^资料补充清单：/, "")}</span>
+              </h2>
+              <p className="muted small">
+                按本项目招标要求核对「企业资料库 · 投标人资料」；补全后再写作可避免编造业绩、人员或资质。
+              </p>
+            </div>
+            <div className="checklist-actions">
+              <button className="ghost small" onClick={() => setShowChecklistAll((v) => !v)}>
+                {showChecklistAll ? "只看缺口" : "查看全部"}
+              </button>
+              <button
+                className="ghost small"
+                onClick={() => {
+                  setChecklistDismissed(true);
+                  try {
+                    localStorage.setItem(`bidder_checklist_ack_${id}`, "1");
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+              >
+                知道了，按现有资料继续
+              </button>
+            </div>
+          </header>
+          <div className="checklist-list">
+            {checklistShown.map((item) => {
+              const tone = item.status === "risk" ? "bad" : item.level === "must" ? "warn" : "muted";
+              const stLabel =
+                item.status === "ok" ? "已具备" : item.status === "risk" ? "适用性风险" : item.level === "must" ? "必须补" : "建议补";
+              const to =
+                item.action_tab === "quote"
+                  ? `/tenders/${id}/workflow`
+                  : `/bidder?tab=${item.action_tab}`;
+              return (
+                <div className={`checklist-row${item.status === "ok" ? " ok" : ""}`} key={item.key}>
+                  <span className={`status-chip ${tone}`}>{stLabel}</span>
+                  <div className="checklist-main">
+                    <strong>{item.label}</strong>
+                    <small>{item.detail}</small>
+                  </div>
+                  <small className="checklist-source muted">{item.source}</small>
+                  {item.status !== "ok" && (
+                    <Link className="ghost small checklist-link" to={to}>
+                      {item.action_tab === "quote" ? "去录报价" : "去补充"}
+                    </Link>
+                  )}
+                </div>
+              );
+            })}
+            {openChecklistItems.length === 0 && <p className="empty">清单项已全部具备。</p>}
+          </div>
+        </section>
       )}
 
       <div className="subbar">
