@@ -157,55 +157,93 @@ export default function Generate() {
               </Link>
             </section>
           ) : (
-          <section className="hero home-hero generate-hero">
-            <div>
+          <section className="generate-workbench">
+            <div className="generate-intro">
               <p className="eyebrow">招标文件 → 标书草稿 → 合规体检</p>
               <h2>上传招标文件，生成并自查标书</h2>
               <p className="lede">
                 自动提炼台账、评分项与否决条款，按大纲写出可编辑草稿，再用 24 条规则检查并回溯原文页码。
               </p>
+              <ol className="generate-steps" aria-label="写标流程">
+                <li>
+                  <span>1</span>
+                  <div>
+                    <strong>读标提取</strong>
+                    <small>提炼关键台账、评分项与否决条款，结论保留原文页码。</small>
+                  </div>
+                </li>
+                <li>
+                  <span>2</span>
+                  <div>
+                    <strong>大纲写作</strong>
+                    <small>按章节生成可编辑草稿，支持 AI 辅助与全自动写标。</small>
+                  </div>
+                </li>
+                <li>
+                  <span>3</span>
+                  <div>
+                    <strong>合规体检</strong>
+                    <small>24 条规则逐项检查，支持 AI 辅助修复并回溯原文。</small>
+                  </div>
+                </li>
+              </ol>
             </div>
             <div className="upload-side">
-              <p className="upload-mode-label">写初稿方式（只影响初稿生成，检查出的问题可到「检查与修复」让 AI 辅助修复）</p>
-              <div className="upload-mode" role="radiogroup" aria-label="写初稿方式">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === "assist"}
-                  className={mode === "assist" ? "upload-mode-opt active" : "upload-mode-opt"}
-                  onClick={() => setMode("assist")}
-                >
-                  <strong>AI 辅助写标</strong>
-                  <small>生成初稿与检查，逐章人工调整</small>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === "auto"}
-                  className={mode === "auto" ? "upload-mode-opt active" : "upload-mode-opt"}
-                  onClick={() => setMode("auto")}
-                >
-                  <strong>全 AI 自动写标</strong>
-                  <small>自动写初稿 + 自动处理审查与修复循环</small>
-                </button>
+              <div className="upload-field">
+                <div className="upload-field-head">
+                  <span className="upload-field-title">写初稿方式</span>
+                  <small>只影响初稿生成，检查出的问题可到「检查与修复」让 AI 辅助修复</small>
+                </div>
+                <div className="upload-mode" role="radiogroup" aria-label="写初稿方式">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === "assist"}
+                    className={mode === "assist" ? "upload-mode-opt active" : "upload-mode-opt"}
+                    onClick={() => setMode("assist")}
+                  >
+                    <span className="upload-mode-head">
+                      <strong>AI 辅助写标</strong>
+                      <span className="upload-mode-check" aria-hidden="true" />
+                    </span>
+                    <small>生成初稿与检查，逐章人工调整</small>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === "auto"}
+                    className={mode === "auto" ? "upload-mode-opt active" : "upload-mode-opt"}
+                    onClick={() => setMode("auto")}
+                  >
+                    <span className="upload-mode-head">
+                      <strong>全 AI 自动写标</strong>
+                      <span className="upload-mode-check" aria-hidden="true" />
+                    </span>
+                    <small>自动写初稿 + 自动处理审查与修复循环</small>
+                  </button>
+                </div>
               </div>
               <div className="upload-profile-row">
-                <label htmlFor="generate-bidder-profile">使用的投标人资料</label>
-                <select
-                  id="generate-bidder-profile"
-                  value={profileId ?? ""}
-                  onChange={(e) => setProfileId(e.target.value ? Number(e.target.value) : null)}
-                  disabled={selectableProfiles.length === 0}
-                >
-                  {(selectableProfiles.length > 0 ? selectableProfiles : []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}（{p.company_name || "未填公司名"}{p.owner_name ? ` · ${p.owner_name}` : ""}）
-                    </option>
-                  ))}
-                  {selectableProfiles.length === 0 && (
-                    <option value="">你名下还没有资料</option>
-                  )}
-                </select>
+                <div className="upload-field-head">
+                  <label htmlFor="generate-bidder-profile">使用的投标人资料</label>
+                </div>
+                <div className="upload-select-wrap">
+                  <select
+                    id="generate-bidder-profile"
+                    value={profileId ?? ""}
+                    onChange={(e) => setProfileId(e.target.value ? Number(e.target.value) : null)}
+                    disabled={selectableProfiles.length === 0}
+                  >
+                    {(selectableProfiles.length > 0 ? selectableProfiles : []).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}（{p.company_name || "未填公司名"}{p.owner_name ? ` · ${p.owner_name}` : ""}）
+                      </option>
+                    ))}
+                    {selectableProfiles.length === 0 && (
+                      <option value="">你名下还没有资料</option>
+                    )}
+                  </select>
+                </div>
                 {selectableProfiles.length === 0 ? (
                   <div className="upload-profile-empty">
                     <span>先新建或复制一份自己的投标人资料，上传时才能绑定到项目。</span>
@@ -214,13 +252,13 @@ export default function Generate() {
                     </Link>
                   </div>
                 ) : (
-                  <small className="muted">
+                  <small className="muted upload-profile-hint">
                     项目会绑定这份资料；编辑者只能选自己名下的资料，要用他人的请先到「投标人资料」复制一份。
                   </small>
                 )}
               </div>
               <div
-                className={`dropzone ${dragging ? "dragging" : ""}${profileId === null ? " locked" : ""}`}
+                className={`dropzone generate-dropzone ${dragging ? "dragging" : ""}${profileId === null ? " locked" : ""}`}
                 aria-disabled={profileId === null}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -254,19 +292,22 @@ export default function Generate() {
                     e.target.value = "";
                   }}
                 />
-                <span className="drop-icon">PDF</span>
-                <strong>
-                  {profileId === null
-                    ? "请先准备投标人资料"
-                    : uploading
-                      ? "正在上传…"
-                      : "拖入招标文件，或点击选择"}
-                </strong>
-                <small>
-                  {profileId === null
-                    ? "准备好资料后即可上传 PDF 招标文件"
-                    : `单个 PDF，120MB 以内${mode === "auto" ? " · 自动流程随后在后台启动" : ""}`}
-                </small>
+                <span className="drop-icon" aria-hidden="true">PDF</span>
+                <div className="drop-text">
+                  <strong>
+                    {profileId === null
+                      ? "请先准备投标人资料"
+                      : uploading
+                        ? "正在上传…"
+                        : "拖入招标文件，或点击选择"}
+                  </strong>
+                  <small>
+                    {profileId === null
+                      ? "准备好资料后即可上传 PDF 招标文件"
+                      : `单个 PDF，120MB 以内${mode === "auto" ? " · 自动流程随后在后台启动" : ""}`}
+                  </small>
+                </div>
+                <span className="drop-browse" aria-hidden="true">选择文件</span>
               </div>
             </div>
           </section>
