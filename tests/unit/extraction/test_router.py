@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.extraction.router import route
-from app.parsing.dto import ParsedSection, ParsedTender
+from app.parsing.dto import ParsedPage, ParsedSection, ParsedTender
 
 
 def _tender(sections: list[tuple[str, int, int]], page_count: int = 120) -> ParsedTender:
@@ -70,3 +70,23 @@ def test_contract_format_section_is_not_format_route() -> None:
     parsed = _tender([("第九章 合同条款及格式", 80, 90)])
     routes = route(parsed)
     assert routes["format"] == []
+
+
+def test_qualification_requirements_inside_tender_announcement_are_routed() -> None:
+    """「第一章 招标公告」里的「二、申请人的资格要求」也要喂给资格抽取模块。"""
+    parsed = ParsedTender(
+        source="test.pdf",
+        page_count=10,
+        sections=[
+            ParsedSection(seq=1, title="第一章 招标公告", start_page=6, end_page=10),
+            ParsedSection(seq=2, title="第二章 投标须知", start_page=11, end_page=30),
+        ],
+        pages=[
+            ParsedPage(page_no=7, text="一、项目基本情况"),
+            ParsedPage(page_no=8, text="二、申请人的资格要求\n1.具有独立承担民事责任的能力"),
+            ParsedPage(page_no=9, text="1.1 提供营业执照扫描件；1.4 提供社保缴纳凭据"),
+            ParsedPage(page_no=10, text="七、联系方式"),
+        ],
+    )
+    routes = route(parsed)
+    assert {8, 9} <= set(routes["qualification"])

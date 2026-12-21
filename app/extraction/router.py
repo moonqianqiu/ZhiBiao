@@ -40,6 +40,8 @@ def _range_pages(sections: list[ParsedSection]) -> list[tuple[ParsedSection, ran
 
 def route(parsed: ParsedTender) -> dict[str, list[int]]:
     routes: dict[str, list[int]] = {name: [] for name in KEYWORDS}
+    texts = {p.page_no: (p.text or "") for p in parsed.pages}
+    toc_pages = set(parsed.toc_pages or [])
     for sec, pages in _range_pages(parsed.sections):
         title = sec.title
         for name, words in KEYWORDS.items():
@@ -52,6 +54,18 @@ def route(parsed: ParsedTender) -> dict[str, list[int]]:
             front = range(sec.start_page, min(sec.start_page + BASIC_FRONT_PAGES, sec.end_page + 1))
             routes["basic"].extend(front)
             routes["qualification"].extend(front)
+        # 政府采购/工程招标公告里常单独写「二、申请人的资格要求」，
+        # 这些页不属于「资格」命名章节，但资格模块必须读到。
+        if any(w in title for w in ("招标公告", "招标邀请", "投标邀请", "招标条件")):
+            page_list = list(pages)
+            for idx, page_no in enumerate(page_list):
+                if page_no in toc_pages:
+                    continue
+                text = texts.get(page_no, "")
+                if ("资格要求" in text or "资格条件" in text) and "......" not in text:
+                    # 资格要求标题常在页尾，正文跨到后一两页；一起送入窗口避免截断
+                    tail = page_list[idx : idx + 3]
+                    routes["qualification"].extend(p for p in tail if p not in toc_pages)
 
     # basic 至少要覆盖封面后的前几页，避免标题里没关键词时抽不到项目名
     routes["basic"].extend(range(1, min(4, parsed.page_count + 1)))
