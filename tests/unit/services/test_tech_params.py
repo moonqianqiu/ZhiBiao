@@ -89,7 +89,112 @@ def test_extract_tech_params_cleans_and_defaults_rows() -> None:
     assert first["offered"] == "满足：≥120g/m²"
     assert first["deviation"] == "none"
     assert first["page"] == 2
+    assert first["source"] == "default"
+    assert first["needs_actual_value"] is True
     assert result["warnings"] == []
+
+
+def test_extract_tech_params_matches_product_specs_and_flags_pending() -> None:
+    llm = FakeLLM(
+        {
+            "items": [
+                {
+                    "item": "双面复膜编织布—单位质量",
+                    "required": "≥120g/m²",
+                    "offered": "",
+                    "deviation": "none",
+                    "page": 2,
+                },
+                {
+                    "item": "双面复膜编织布—幅宽",
+                    "required": "≥500cm",
+                    "offered": "满足：≥500cm",
+                    "deviation": "none",
+                    "page": 3,
+                },
+                {
+                    "item": "双面复膜编织布—厚度",
+                    "required": "≥0.5mm",
+                    "offered": "满足：≥0.5mm",
+                    "deviation": "none",
+                    "page": 3,
+                },
+                {
+                    "item": "服务要求—质保期",
+                    "required": "不少于3年",
+                    "offered": "满足：不少于3年",
+                    "deviation": "none",
+                    "page": 3,
+                },
+            ]
+        }
+    )
+    profile = {
+        "industry": "制造业",
+        "product_specs": [
+            {
+                "product": "双面复膜编织布",
+                "model": "BM-500",
+                "param": "单位质量",
+                "value": "130",
+                "unit": "g/m²",
+            },
+            {
+                "product": "双面复膜编织布",
+                "model": "BM-500",
+                "param": "幅宽",
+                "value": "520",
+                "unit": "cm",
+            },
+        ],
+    }
+
+    result = tech_params.extract_tech_params(_parsed(), llm, cfg=object(), profile=profile)
+    rows = result["items"]
+    assert len(rows) == 4
+
+    assert rows[0]["offered"] == "满足：实测 130 g/m²（要求 ≥120g/m²）"
+    assert rows[0]["source"] == "profile"
+    assert rows[0]["needs_actual_value"] is False
+    assert "BM-500" in rows[0]["product_ref"] and "单位质量" in rows[0]["product_ref"]
+
+    assert rows[1]["offered"] == "满足：实测 520 cm（要求 ≥500cm）"
+    assert rows[1]["source"] == "profile"
+    assert rows[1]["deviation"] == "none"
+
+    assert rows[2]["offered"] == "满足：≥0.5mm"
+    assert rows[2]["source"] == "default"
+    assert rows[2]["needs_actual_value"] is True
+
+    assert rows[3]["offered"] == "满足：不少于3年"
+    assert rows[3]["needs_actual_value"] is False, "质保期等服务描述不标待补实测值"
+
+
+def test_product_spec_options_filter_and_legacy_tech_rows() -> None:
+    specs = tech_params.normalize_product_specs(
+        [
+            {"product": "编织布", "model": "BM-500", "param": "单位质量", "value": "130", "unit": "g/m²"},
+            {"product": "编织布", "model": "BM-500", "param": "幅宽", "value": "520", "unit": "cm"},
+            {"product": "储水罐", "model": "T-1", "param": "容量", "value": "10", "unit": "m³"},
+            {"product": "", "model": "x", "param": "厚度", "value": "1", "unit": "mm"},
+        ]
+    )
+    assert len(specs) == 3
+    options = tech_params.product_options(specs)
+    assert [opt["label"] for opt in options] == ["编织布（BM-500）", "储水罐（T-1）"]
+    only_tank = tech_params.filter_product_specs(specs, [options[1]["key"]])
+    assert [row["product"] for row in only_tank] == ["储水罐"]
+
+    rows = tech_params.normalize_tech_items(
+        [
+            {"item": "编织布—单位质量", "required": "≥120g/m²", "offered": "满足：≥120g/m²", "deviation": "none"},
+            {"item": "服务要求—交货期", "required": "60日历天", "offered": "满足：60日历天", "deviation": "none"},
+            {"item": "储水罐—容量", "required": "≥10m³", "offered": "满足：实测 12 m³（要求 ≥10m³）", "deviation": "none"},
+        ]
+    )
+    assert rows[0]["source"] == "default" and rows[0]["needs_actual_value"] is True
+    assert rows[1]["needs_actual_value"] is False
+    assert rows[2]["source"] == "manual" and rows[2]["needs_actual_value"] is False
 
 
 def test_extract_tech_params_reports_empty() -> None:

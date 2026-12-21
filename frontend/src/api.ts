@@ -371,6 +371,16 @@ export interface TechParamItem {
   required: string;
   offered: string;
   deviation: string;
+  source?: string;
+  needs_actual_value?: boolean;
+  product_ref?: string;
+}
+
+export interface TechProductOption {
+  key: string;
+  label: string;
+  product: string;
+  model: string;
 }
 
 export interface TechParams {
@@ -378,6 +388,8 @@ export interface TechParams {
   stats?: Record<string, number>;
   warnings?: string[];
   section?: { seq?: number | null; title?: string; replaced?: boolean };
+  product_options?: TechProductOption[];
+  selected_products?: string[];
   auto?: {
     status?: string;
     rows?: number;
@@ -1440,6 +1452,8 @@ export const api = {
   techParams: (id: string) => get<TechParams>(`/tenders/${id}/tech-params`),
   saveTechParams: (id: string, items: TechParamItem[]) =>
     put<TechParams>(`/tenders/${id}/tech-params`, { items }),
+  saveTechProducts: (id: string, selectedProducts: string[]) =>
+    put<TechParams>(`/tenders/${id}/tech-params/products`, { selected_products: selectedProducts }),
   autoTechParams: (id: string) => post<TechParams>(`/tenders/${id}/tech-params/auto`, {}),
   saveBidder: (profile: BidderProfile, profileId?: number) =>
     put<BidderProfile>(`/bidder${qs({ profile_id: profileId })}`, profile),

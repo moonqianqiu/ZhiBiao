@@ -24,7 +24,7 @@ from app.api.schemas import (
 from app.config import get_settings
 from app.core.db import get_session
 from app.core.models import BidderProfile, Tender
-from app.services import audit, auth as auth_service, bidder_profiles, pipeline
+from app.services import audit, auth as auth_service, bidder_profiles, pipeline, tech_params as tech_service
 
 router = APIRouter(prefix="/bidder", tags=["bidder"])
 
@@ -206,6 +206,13 @@ def save_profile(
         row = BidderProfile(id=1, name="默认投标人资料", owner_id=actor.id)
         session.add(row)
     for key, value in body.model_dump().items():
+        if key == "extra":
+            extra = dict(value or {})
+            if "product_specs" in extra:
+                extra["product_specs"] = tech_service.normalize_product_specs(
+                    extra.get("product_specs")
+                )
+            value = extra
         setattr(row, key, value)
     if not (row.name or "").strip():
         row.name = row.company_name or bidder_profiles.DEFAULT_NAME

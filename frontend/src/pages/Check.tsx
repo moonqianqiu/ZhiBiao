@@ -14,6 +14,7 @@ import {
   type ReviewReport,
   type Section,
   type TechParamItem,
+  type TechProductOption,
 } from "../api";
 import AnonymityPanel from "../components/AnonymityPanel";
 import DuplicatePanel from "../components/DuplicatePanel";
@@ -122,7 +123,11 @@ export default function Check() {
   const [quoteItems, setQuoteItems] = useState("");
   const [savingQuote, setSavingQuote] = useState(false);
   const [tech, setTech] = useState<TechParamItem[]>([]);
+  const [techProducts, setTechProducts] = useState<TechProductOption[]>([]);
+  const [selectedTechProducts, setSelectedTechProducts] = useState<string[]>([]);
   const [savingTech, setSavingTech] = useState(false);
+  const [savingTechProducts, setSavingTechProducts] = useState(false);
+  const [onlyPendingTech, setOnlyPendingTech] = useState(false);
   const [autoTechBusy, setAutoTechBusy] = useState(false);
   const [sections, setSections] = useState<Section[]>([]);
   const [assistProposal, setAssistProposal] = useState<AssistFixProposal | null>(null);
@@ -141,7 +146,11 @@ export default function Check() {
       .catch(() => undefined);
     api
       .techParams(id)
-      .then((t) => setTech(t.items || []))
+      .then((t) => {
+        setTech(t.items || []);
+        setTechProducts(t.product_options || []);
+        setSelectedTechProducts(t.selected_products || []);
+      })
       .catch(() => undefined);
     api
       .sections(id)
@@ -380,6 +389,8 @@ export default function Check() {
   const unvN = stats?.unverifiable ?? 0;
   const ruleTotal = stats?.total ?? passN + mustN + unvN;
   const issueBadge = mustN + findings.length;
+  const techPendingCount = tech.filter((row) => row.needs_actual_value).length;
+  const techMatchedCount = tech.filter((row) => row.source === "profile").length;
 
   const anonItems = (anon?.items ?? []).filter((item) => item.key !== "duplicates");
   const anonActive = anonItems.filter((item) => item.risk !== "pass");
@@ -527,7 +538,19 @@ export default function Check() {
   }
 
   function patchTech(index: number, key: keyof TechParamItem, value: string) {
-    setTech((rows) => rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)));
+    setTech((rows) =>
+      rows.map((row, i) =>
+        i === index
+          ? { ...row, [key]: value, source: "manual", needs_actual_value: false }
+          : row,
+      ),
+    );
+  }
+
+  function toggleTechProduct(key: string) {
+    setSelectedTechProducts((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    );
   }
 
   async function saveTech() {
@@ -536,10 +559,13 @@ export default function Check() {
     setError(null);
     setNote(null);
     try {
-      await api.saveTechParams(
+      const saved = await api.saveTechParams(
         id,
         tech.filter((x) => x.item.trim()),
       );
+      setTech(saved.items || []);
+      setTechProducts(saved.product_options || []);
+      setSelectedTechProducts(saved.selected_products || []);
       setNote("技术参数对照已保存，R12 负偏离检查已重算。");
       const [nextReport, nextTodos] = await Promise.all([api.issues(id), api.placeholders(id)]);
       setReport(nextReport);
@@ -550,6 +576,36 @@ export default function Check() {
       setError((e as Error).message);
     } finally {
       setSavingTech(false);
+    }
+  }
+
+  async function applyTechProducts() {
+    if (!id || savingTechProducts) return;
+    setSavingTechProducts(true);
+    setError(null);
+    setNote(null);
+    try {
+      const res = await api.saveTechProducts(id, selectedTechProducts);
+      const items = res.items || [];
+      setTech(items);
+      setTechProducts(res.product_options || []);
+      setSelectedTechProducts(res.selected_products || []);
+      const matched = items.filter((x) => x.source === "profile").length;
+      const pending = items.filter((x) => x.needs_actual_value).length;
+      setNote(
+        `已按所选产品匹配：${matched} 条已匹配产品参数${
+          pending ? `，还有 ${pending} 条待补实际值` : ""
+        }；手改过的行不会被覆盖。`,
+      );
+      const [nextReport, nextTodos] = await Promise.all([api.issues(id), api.placeholders(id)]);
+      setReport(nextReport);
+      setTodos(nextTodos.items);
+      setTodoTotal(nextTodos.total);
+      reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSavingTechProducts(false);
     }
   }
 
@@ -566,12 +622,18 @@ export default function Check() {
     setNote(null);
     try {
       const res = await api.autoTechParams(id);
-      setTech(res.items || []);
-      if (res.items?.length) {
+      const items = res.items || [];
+      setTech(items);
+      setTechProducts(res.product_options || []);
+      setSelectedTechProducts(res.selected_products || []);
+      if (items.length) {
         const where =
           res.section?.replaced && res.section.title ? `，并写入《${res.section.title}》` : "";
+        const pending = items.filter((x) => x.needs_actual_value).length;
         setNote(
-          `已从采购需求提取 ${res.items.length} 条技术参数${where}；响应值按完全响应起草，导出前请逐条核对。`,
+          `已从采购需求提取 ${items.length} 条技术参数${where}${
+            pending ? `，其中 ${pending} 条数值参数待补实际值` : ""
+          }；导出前请逐条核对。`,
         );
       } else {
         setNote(res.warnings?.[0] || "未提取到逐条技术参数，请手工录入。");
@@ -1323,7 +1385,9 @@ export default function Check() {
           <header className="panel-head">
             <div>
               <h2>技术参数对照</h2>
-              <p className="muted small">有负偏离时 R12 报必须修；可自动从采购需求提取并起草响应。</p>
+              <p className="muted small">
+                有负偏离时 R12 报必须修；数值型参数可从绑定的投标人资料产品参数自动回填，手改行不会被覆盖。
+              </p>
             </div>
             <div className="export-actions">
               <button
@@ -1338,7 +1402,15 @@ export default function Check() {
                 onClick={() =>
                   setTech((rows) => [
                     ...rows,
-                    { item: "", required: "", offered: "", deviation: "none" },
+                    {
+                      item: "",
+                      required: "",
+                      offered: "",
+                      deviation: "none",
+                      source: "manual",
+                      needs_actual_value: false,
+                      product_ref: "",
+                    },
                   ])
                 }
               >
@@ -1349,66 +1421,135 @@ export default function Check() {
               </button>
             </div>
           </header>
+
+          <div className="tech-product-bar">
+            <div className="tech-product-info">
+              <strong>本次拟投产品</strong>
+              {techProducts.length === 0 ? (
+                <span className="muted small">
+                  绑定的投标人资料还没有产品参数，
+                  <Link to="/bidder?tab=products">去补充 →</Link>
+                </span>
+              ) : (
+                <span className="muted small">
+                  未勾选时使用绑定资料里的全部产品参数；保存匹配不会覆盖手改行。
+                </span>
+              )}
+            </div>
+            {techProducts.length > 0 && (
+              <div className="tech-product-controls">
+                <div className="tech-product-options">
+                  {techProducts.map((opt) => (
+                    <label className="check-inline" key={opt.key}>
+                      <input
+                        type="checkbox"
+                        checked={selectedTechProducts.includes(opt.key)}
+                        onChange={() => toggleTechProduct(opt.key)}
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="ghost small"
+                  disabled={savingTechProducts || autoTechBusy}
+                  onClick={() => void applyTechProducts()}
+                >
+                  {savingTechProducts ? "匹配中…" : "按所选产品匹配回填"}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {tech.length > 0 && (
+            <div className="tech-summary-row">
+              <span className="muted small">
+                共 {tech.length} 条 · 已按产品参数匹配 {techMatchedCount} 条 · 待补实际值 {techPendingCount} 条
+              </span>
+              {techPendingCount > 0 && (
+                <label className="check-inline">
+                  <input
+                    type="checkbox"
+                    checked={onlyPendingTech}
+                    onChange={(e) => setOnlyPendingTech(e.target.checked)}
+                  />
+                  只看待补实际值（{techPendingCount}）
+                </label>
+              )}
+            </div>
+          )}
+
           {tech.length === 0 ? (
             <p className="empty">还没有技术参数对照，点「从采购需求自动生成」或「添加参数」录入。</p>
           ) : (
-            <table className="table tech-table">
-              <thead>
-                <tr>
-                  <th>参数项</th>
-                  <th>招标要求</th>
-                  <th>投标响应</th>
-                  <th style={{ width: 130 }}>偏离结论</th>
-                  <th style={{ width: 78 }} />
-                </tr>
-              </thead>
-              <tbody>
-                {tech.map((row, index) => (
-                  <tr key={index}>
-                    <td>
-                      <input
-                        value={row.item}
-                        placeholder="如：供水管材"
-                        onChange={(e) => patchTech(index, "item", e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        value={row.required}
-                        placeholder="招标文件要求值"
-                        onChange={(e) => patchTech(index, "required", e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        value={row.offered}
-                        placeholder="投标响应值"
-                        onChange={(e) => patchTech(index, "offered", e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <select
-                        value={row.deviation}
-                        onChange={(e) => patchTech(index, "deviation", e.target.value)}
-                      >
-                        <option value="none">无偏离</option>
-                        <option value="positive">正偏离</option>
-                        <option value="negative">负偏离</option>
-                        <option value="unknown">待核</option>
-                      </select>
-                    </td>
-                    <td>
-                      <button
-                        className="ghost small"
-                        onClick={() => setTech((rows) => rows.filter((_, i) => i !== index))}
-                      >
-                        删除
-                      </button>
-                    </td>
+            <div className="table-scroll">
+              <table className="table tech-table">
+                <thead>
+                  <tr>
+                    <th>参数项</th>
+                    <th>招标要求</th>
+                    <th>投标响应</th>
+                    <th style={{ width: 130 }}>偏离结论</th>
+                    <th style={{ width: 78 }} />
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {tech
+                    .map((row, index) => ({ row, index }))
+                    .filter(({ row }) => !onlyPendingTech || row.needs_actual_value)
+                    .map(({ row, index }) => (
+                      <tr key={index}>
+                        <td>
+                          <input
+                            value={row.item}
+                            placeholder="如：供水管材"
+                            onChange={(e) => patchTech(index, "item", e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            value={row.required}
+                            placeholder="招标文件要求值"
+                            onChange={(e) => patchTech(index, "required", e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            value={row.offered}
+                            placeholder="投标响应值"
+                            onChange={(e) => patchTech(index, "offered", e.target.value)}
+                          />
+                          {row.needs_actual_value ? (
+                            <span className="badge warn tech-row-note">待补实际值</span>
+                          ) : row.source === "profile" && row.product_ref ? (
+                            <span className="tech-row-note muted small">已匹配：{row.product_ref}</span>
+                          ) : null}
+                        </td>
+                        <td>
+                          <select
+                            value={row.deviation}
+                            onChange={(e) => patchTech(index, "deviation", e.target.value)}
+                          >
+                            <option value="none">无偏离</option>
+                            <option value="positive">正偏离</option>
+                            <option value="negative">负偏离</option>
+                            <option value="unknown">待核</option>
+                          </select>
+                        </td>
+                        <td>
+                          <button
+                            className="ghost small"
+                            onClick={() => setTech((rows) => rows.filter((_, i) => i !== index))}
+                          >
+                            删除
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
       )}

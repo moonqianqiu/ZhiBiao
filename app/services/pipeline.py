@@ -123,7 +123,24 @@ def _profile_payload(session, tender_id: UUID | None) -> dict | None:
         "company_name": row.company_name or row.name or "",
         "industry": extra.get("industry") or "",
         "products": extra.get("products") or [],
+        "product_specs": tech_service.normalize_product_specs(extra.get("product_specs") or []),
     }
+
+
+def tech_params_context(session, tender: Tender) -> dict:
+    """当前项目可选的拟投产品（来自绑定投标人资料）与已保存的选择。"""
+    from app.services import bidder_profiles
+
+    row = bidder_profiles.profile_for_tender(session, tender)
+    extra = (row.extra or {}) if row is not None else {}
+    options = tech_service.product_options(extra.get("product_specs") or [])
+    valid = {item["key"] for item in options}
+    selected: list[str] = []
+    for raw in (tender.meta or {}).get("tech_product_refs") or []:
+        key = str(raw).strip()
+        if key in valid and key not in selected:
+            selected.append(key)
+    return {"product_options": options, "selected_products": selected}
 
 
 def auto_generate_tech_params(
@@ -150,6 +167,14 @@ def auto_generate_tech_params(
         if not force and auto_meta.get("status") in ("ok", "empty"):
             return {"items": existing, "warnings": [], "section": {}, "skipped": True, "meta": auto_meta}
         profile = _profile_payload(session, tender_id)
+        if profile is not None:
+            ctx = tech_params_context(session, tender)
+            profile = {
+                **profile,
+                "product_specs": tech_service.filter_product_specs(
+                    profile.get("product_specs") or [], ctx["selected_products"]
+                ),
+            }
 
     llm = LLMClient(cfg, on_usage=UsageRecorder(tender_id))
     llm.stage = "extract"
@@ -946,17 +971,27 @@ def set_tech_params(tender_id: UUID, items: list[dict]) -> dict:
     allowed = {"none", "positive", "negative", "unknown", "无偏离", "正偏离", "负偏离", "待核", ""}
     clean: list[dict] = []
     for raw in items or []:
-        row = {
-            "item": str(raw.get("item") or "").strip(),
-            "required": str(raw.get("required") or "").strip(),
-            "offered": str(raw.get("offered") or "").strip(),
-            "deviation": str(raw.get("deviation") or "unknown").strip(),
-        }
-        if not row["item"]:
+        item = str(raw.get("item") or "").strip()
+        if not item:
             continue
-        if row["deviation"] not in allowed:
-            raise RuntimeError(f"偏离结论不合法：{row['deviation']!r}")
-        clean.append(row)
+        deviation = str(raw.get("deviation") or "unknown").strip()
+        if deviation not in allowed:
+            raise RuntimeError(f"偏离结论不合法：{deviation!r}")
+        clean.extend(
+            tech_service.normalize_tech_items(
+                [
+                    {
+                        "item": item,
+                        "required": str(raw.get("required") or "").strip(),
+                        "offered": str(raw.get("offered") or "").strip(),
+                        "deviation": deviation,
+                        "source": str(raw.get("source") or "").strip(),
+                        "needs_actual_value": raw.get("needs_actual_value"),
+                        "product_ref": str(raw.get("product_ref") or "").strip(),
+                    }
+                ]
+            )
+        )
     if len(clean) > tech_service.MAX_TECH_PARAMS:
         raise RuntimeError(f"技术参数最多 {tech_service.MAX_TECH_PARAMS} 条")
 
@@ -973,6 +1008,101 @@ def set_tech_params(tender_id: UUID, items: list[dict]) -> dict:
         tender.meta = {**(tender.meta or {}), "tech_params": clean}
         report = _refresh_checks(session, tender_id, extract_json, outline_json, gen)
         return {"items": clean, "stats": report.stats}
+
+
+def save_tech_product_selection(tender_id: UUID, selected_products: list[str]) -> dict:
+    """保存本项目选用的产品，并按所选产品参数重新匹配未手改的技术参数行。"""
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("项目不存在")
+        ctx = tech_params_context(session, tender)
+        valid = {item["key"] for item in ctx["product_options"]}
+        clean: list[str] = []
+        for raw in selected_products or []:
+            key = str(raw).strip()
+            if key in valid and key not in clean:
+                clean.append(key)
+        tender.meta = {**(tender.meta or {}), "tech_product_refs": clean}
+    return apply_profile_specs_to_existing(tender_id, refresh=True)
+
+
+def apply_profile_specs_to_existing(tender_id: UUID, *, refresh: bool = True) -> dict:
+    """把绑定资料里的产品参数匹配到当前项目技术参数；手改行保持不动。"""
+    from app.services import bidder_profiles
+
+    extract_json = read_artifact(tender_id, "extract")
+    outline_json = read_artifact(tender_id, "outline")
+    gen = read_artifact(tender_id, "gen")
+    if not (extract_json and outline_json and gen):
+        raise RuntimeError("缺少阶段产物（extract/outline/gen），请整体重跑")
+    now = datetime.now().isoformat(timespec="seconds")
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("项目不存在")
+        meta = dict(tender.meta or {})
+        ctx = tech_params_context(session, tender)
+        profile_row = bidder_profiles.profile_for_tender(session, tender)
+        extra = (profile_row.extra or {}) if profile_row is not None else {}
+        specs = tech_service.filter_product_specs(
+            extra.get("product_specs") or [], ctx["selected_products"]
+        )
+        rows = tech_service.normalize_tech_items(meta.get("tech_params") or [])
+        matched_count = 0
+        for row in rows:
+            if row.get("source") == "manual":
+                continue
+            matched = tech_service.match_product_spec(row["item"], row["required"], specs)
+            if matched is not None:
+                row["offered"] = tech_service.format_profile_offered(matched, row["required"])
+                row["deviation"] = "none"
+                row["source"] = "profile"
+                row["needs_actual_value"] = False
+                row["product_ref"] = tech_service.product_ref_label(matched)
+                matched_count += 1
+            elif row.get("source") == "profile" or not row.get("offered"):
+                fallback = f"满足：{row['required']}" if row["required"] else ""
+                row["offered"] = fallback
+                row["source"] = "default"
+                row["needs_actual_value"] = bool(fallback) and tech_service.needs_actual_value(
+                    row["item"], row["required"]
+                )
+                row["product_ref"] = ""
+
+        section_info = tech_service.apply_tech_rows_to_sections(gen, rows)
+        if section_info.get("replaced"):
+            seq = int(section_info["seq"])
+            section = session.scalar(
+                select(Section).where(Section.tender_id == tender_id, Section.seq == seq)
+            )
+            target = next(
+                (item for item in gen.get("sections", []) if int(item.get("seq") or 0) == seq),
+                None,
+            )
+            if section is not None and target is not None:
+                section.blocks = target.get("blocks") or []
+                section.body = target.get("body") or ""
+                section.word_count = int(target.get("word_count") or 0)
+            _save(tender_id, "gen", gen)
+
+        meta["tech_params"] = rows
+        auto_meta = dict(meta.get("tech_params_auto") or {})
+        auto_meta["applied_at"] = now
+        auto_meta["matched_profile"] = matched_count
+        meta["tech_params_auto"] = auto_meta
+        tender.meta = meta
+        stats: dict = {}
+        if refresh:
+            check_report = _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+            stats = check_report.stats
+        return {
+            "items": rows,
+            "stats": stats,
+            "section": section_info,
+            "matched": matched_count,
+            **ctx,
+        }
 
 
 def set_materials(performances: list[dict], personnel: list[dict], *, profile_id: int = 1) -> dict:

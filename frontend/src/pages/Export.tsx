@@ -18,6 +18,7 @@ export default function ExportPage() {
   const [templateBusy, setTemplateBusy] = useState(false);
   const [history, setHistory] = useState<ExportRecord[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [pendingTech, setPendingTech] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
@@ -40,6 +41,10 @@ export default function ExportPage() {
       .templates()
       .then((res) => setTemplates(res.items || []))
       .catch(() => setTemplates([]));
+    api
+      .techParams(id)
+      .then((res) => setPendingTech((res.items || []).filter((item) => item.needs_actual_value).length))
+      .catch(() => setPendingTech(0));
   }, [id]);
 
   const exportJob = useJob(exportJobId, (job) => {
@@ -164,6 +169,15 @@ export default function ExportPage() {
           <span>当前还有阻断问题，导出前需要先处理完喵。</span>
           <Link className="button ghost small" to={`/tenders/${tender.id}/check`}>
             去检查页处理 →
+          </Link>
+        </div>
+      )}
+
+      {pendingTech > 0 && (
+        <div className="alert warn export-gate">
+          <span>技术参数对照表还有 {pendingTech} 条数值项待补实际响应值，导出前建议核对。</span>
+          <Link className="button ghost small" to={`/tenders/${tender?.id}/check?tab=tech`}>
+            去技术参数页处理 →
           </Link>
         </div>
       )}

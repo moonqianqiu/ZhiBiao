@@ -407,10 +407,17 @@ class TechParamItem(BaseModel):
     required: str = ""
     offered: str = ""
     deviation: str = "unknown"
+    source: str = ""
+    needs_actual_value: bool = False
+    product_ref: str = ""
 
 
 class TechParamsIn(BaseModel):
     items: list[TechParamItem] = []
+
+
+class TechProductSelectionIn(BaseModel):
+    selected_products: list[str] = []
 
 
 class TechParamsOut(TechParamsIn):
@@ -418,6 +425,8 @@ class TechParamsOut(TechParamsIn):
     warnings: list[str] = []
     section: dict = {}
     auto: dict = {}
+    product_options: list[dict] = []
+    selected_products: list[str] = []
 
 
 class FillApplyItem(BaseModel):

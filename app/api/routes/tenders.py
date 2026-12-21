@@ -37,6 +37,7 @@ from app.api.schemas import (
     RecycleOut,
     TechParamsIn,
     TechParamsOut,
+    TechProductSelectionIn,
     RejectOut,
     RerunIn,
     RevisionOut,
@@ -94,6 +95,7 @@ from app.services import (
     ocr,
     pipeline,
     selfcheck,
+    tech_params as tech_service,
     tenders as tender_admin,
     usage,
 )
@@ -942,13 +944,19 @@ def save_quote(
     return QuoteOut(**result)
 
 
+def _tech_response(session: Session, tender: Tender, **overrides) -> TechParamsOut:
+    ctx = pipeline.tech_params_context(session, tender)
+    items = overrides.pop("items", None)
+    if items is None:
+        items = tech_service.normalize_tech_items((tender.meta or {}).get("tech_params") or [])
+    stats = overrides.pop("stats", (tender.meta or {}).get("issue_stats") or {})
+    return TechParamsOut(items=items, stats=stats, **ctx, **overrides)
+
+
 @router.get("/{tender_id}/tech-params", response_model=TechParamsOut)
 def get_tech_params(tender_id: UUID, session: Session = Depends(get_session)) -> TechParamsOut:
     tender = _get_tender(session, tender_id)
-    return TechParamsOut(
-        items=(tender.meta or {}).get("tech_params") or [],
-        stats=(tender.meta or {}).get("issue_stats") or {},
-    )
+    return _tech_response(session, tender)
 
 
 @router.post("/{tender_id}/tech-params/auto", response_model=TechParamsOut)
@@ -956,7 +964,7 @@ def auto_generate_tech_params(
     tender_id: UUID, session: Session = Depends(get_session)
 ) -> TechParamsOut:
     cfg = get_settings()
-    _get_tender(session, tender_id)
+    tender = _get_tender(session, tender_id)
     active = session.scalar(
         select(Job).where(
             Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
@@ -979,7 +987,11 @@ def auto_generate_tech_params(
             "section": result.get("section") or {},
         },
     )
-    return TechParamsOut(
+    session.expire_all()
+    tender = _get_tender(session, tender_id)
+    return _tech_response(
+        session,
+        tender,
         items=result.get("items") or [],
         stats=result.get("stats") or {},
         warnings=result.get("warnings") or [],
@@ -1016,7 +1028,35 @@ def save_tech_params(
         tender_id=tender_id,
         detail={"items": len(body.items)},
     )
-    return TechParamsOut(**result)
+    session.expire_all()
+    tender = _get_tender(session, tender_id)
+    return _tech_response(session, tender, stats=result.get("stats") or {})
+
+
+@router.put("/{tender_id}/tech-params/products", response_model=TechParamsOut)
+def save_tech_products(
+    tender_id: UUID,
+    body: TechProductSelectionIn,
+    session: Session = Depends(get_session),
+) -> TechParamsOut:
+    _get_tender(session, tender_id)
+    try:
+        result = pipeline.save_tech_product_selection(tender_id, body.selected_products)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit.log_action(
+        "tech_params.products.save",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={"selected": len(body.selected_products), "matched": result.get("matched", 0)},
+    )
+    return TechParamsOut(
+        items=result.get("items") or [],
+        stats=result.get("stats") or {},
+        product_options=result.get("product_options") or [],
+        selected_products=result.get("selected_products") or [],
+    )
 
 
 @router.post("/{tender_id}/placeholders/fill", response_model=SectionOut)

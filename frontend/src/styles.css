@@ -8175,3 +8175,54 @@ button.ghost.small.tpl-preview-btn:hover:not(:disabled) {
   border-top: 1px solid var(--line, #e2e8f0);
   background: #fafbfe;
 }
+
+/* 技术参数产品匹配 */
+.tech-product-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin: 0 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+}
+.tech-product-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+}
+.tech-product-info a {
+  color: var(--accent);
+}
+.tech-product-controls {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tech-product-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  max-width: 620px;
+}
+.tech-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+}
+.tech-row-note {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.product-specs-table input {
+  min-width: 0;
+}

@@ -114,6 +114,36 @@ const EMPTY_PERSON: PersonItem = {
   phone: "",
 };
 
+interface ProductSpecRow {
+  product: string;
+  model: string;
+  param: string;
+  value: string;
+  unit: string;
+}
+
+const EMPTY_PRODUCT_SPEC: ProductSpecRow = {
+  product: "",
+  model: "",
+  param: "",
+  value: "",
+  unit: "",
+};
+
+function productSpecsOf(extra: Record<string, unknown> | undefined): ProductSpecRow[] {
+  const raw = extra?.product_specs;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+    .map((item) => ({
+      product: String(item.product ?? ""),
+      model: String(item.model ?? ""),
+      param: String(item.param ?? ""),
+      value: String(item.value ?? ""),
+      unit: String(item.unit ?? ""),
+    }));
+}
+
 const STAMP_KINDS: Array<{ kind: string; label: string; hint: string }> = [
   { kind: "company_seal", label: "企业公章", hint: "用于“投标人（盖章）”落款" },
   { kind: "legal_rep_seal", label: "法定代表人章", hint: "用于“法定代表人（签章）”落款" },
@@ -121,7 +151,7 @@ const STAMP_KINDS: Array<{ kind: string; label: string; hint: string }> = [
 ];
 
 type FieldKey = Exclude<keyof BidderProfile, "extra" | "updated_at" | "stamps">;
-type Tab = "profile" | "performances" | "personnel" | "stamps" | "knowledge";
+type Tab = "profile" | "performances" | "personnel" | "products" | "stamps" | "knowledge";
 
 interface FieldDef {
   key: FieldKey;
@@ -256,6 +286,7 @@ const TABS: Array<{ key: Tab; label: string; desc: string; icon: ReactNode }> = 
   { key: "profile", label: "基本信息", desc: "企业概况与资质证照", icon: <IconLayers width={16} height={16} /> },
   { key: "performances", label: "业绩", desc: "业绩核对底稿", icon: <IconFolder width={16} height={16} /> },
   { key: "personnel", label: "人员", desc: "人员证书底稿", icon: <IconUsers width={16} height={16} /> },
+  { key: "products", label: "产品参数", desc: "拟投产品实测参数", icon: <IconSpark width={16} height={16} /> },
   { key: "stamps", label: "盖章模板", desc: "印章与签字图片", icon: <IconStamp width={16} height={16} /> },
   { key: "knowledge", label: "素材库", desc: "写作引用素材", icon: <IconBook width={16} height={16} /> },
 ];
@@ -298,7 +329,11 @@ export default function Bidder() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
   const tab: Tab =
-    tabParam === "performances" || tabParam === "personnel" || tabParam === "stamps" || tabParam === "knowledge"
+    tabParam === "performances" ||
+    tabParam === "personnel" ||
+    tabParam === "products" ||
+    tabParam === "stamps" ||
+    tabParam === "knowledge"
       ? tabParam
       : "profile";
 
@@ -452,6 +487,10 @@ export default function Bidder() {
   const keyRoleCount = KEY_ROLES.filter((role) =>
     materials.personnel.some((p) => (p.role || "").includes(role) && (p.cert_no || "").trim()),
   ).length;
+  const productSpecs = useMemo(() => productSpecsOf(profile.extra), [profile.extra]);
+  const validProductSpecs = productSpecs.filter(
+    (row) => row.product.trim() && row.param.trim() && row.value.trim(),
+  ).length;
 
   function setTab(next: Tab) {
     setNote(null);
@@ -471,6 +510,12 @@ export default function Bidder() {
       performances: d.performances.map((row, i) => (i === index ? { ...row, [key]: value } : row)),
     }));
     setMaterialsDirty(true);
+  }
+
+  function patchProductSpec(index: number, key: keyof ProductSpecRow, value: string) {
+    const next = productSpecs.map((row, i) => (i === index ? { ...row, [key]: value } : row));
+    setProfile((p) => ({ ...p, extra: { ...(p.extra || {}), product_specs: next } }));
+    setProfileDirty(true);
   }
 
   function patchPerson(index: number, key: keyof PersonItem, value: string) {
@@ -542,7 +587,7 @@ export default function Bidder() {
         setProfile({ ...EMPTY_PROFILE, ...saved, stamps: saved.stamps ?? [], extra: saved.extra ?? profile.extra ?? {} });
         setProfileDirty(false);
         profileSaved = true;
-        notes.push("基本信息已保存");
+        notes.push("基本信息与产品参数已保存");
       }
       if (materialsDirty) {
         const saved = await api.saveMaterials(materials, activeId ?? undefined);
@@ -752,9 +797,11 @@ export default function Bidder() {
                     ? `${materials.performances.length} 条`
                     : t.key === "personnel"
                       ? `${materials.personnel.length} 名`
-                      : t.key === "stamps"
-                        ? `${profile.stamps?.length ?? 0} 张`
-                        : `${knowledgeCount ?? "—"} 份`}
+                      : t.key === "products"
+                        ? `${validProductSpecs} 项`
+                        : t.key === "stamps"
+                          ? `${profile.stamps?.length ?? 0} 张`
+                          : `${knowledgeCount ?? "—"} 份`}
               </small>
             </span>
           </button>
@@ -965,6 +1012,105 @@ export default function Bidder() {
                 })}
               </tbody>
             </table>
+            </div>
+          )}
+        </section>
+      ) : tab === "products" ? (
+        <section className="panel">
+          <header className="panel-head">
+            <div>
+              <h2>
+                <IconSpark width={18} height={18} /> 产品技术参数
+              </h2>
+              <p className="muted small">
+                记录拟投产品的实测参数（产品名、型号、参数项、参数值、单位）；项目里选用产品后可自动回填技术参数对照表，保存后到项目检查页点「按所选产品匹配回填」生效。
+              </p>
+            </div>
+            <button
+              className="ghost"
+              onClick={() => {
+                const next = [...productSpecs, { ...EMPTY_PRODUCT_SPEC }];
+                setProfile((p) => ({ ...p, extra: { ...(p.extra || {}), product_specs: next } }));
+                setProfileDirty(true);
+              }}
+            >
+              添加参数行
+            </button>
+          </header>
+          {productSpecs.length === 0 ? (
+            <p className="empty">还没有产品参数，点右上角「添加参数行」录入；填写需保留真实可核验的实测值。</p>
+          ) : (
+            <div className="table-scroll">
+              <table className="table material-table product-specs-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 44 }}>#</th>
+                    <th style={{ minWidth: 170 }}>产品名称</th>
+                    <th style={{ width: 130 }}>型号</th>
+                    <th style={{ minWidth: 150 }}>参数项</th>
+                    <th style={{ width: 130 }}>参数值</th>
+                    <th style={{ width: 100 }}>单位</th>
+                    <th style={{ width: 64 }}>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {productSpecs.map((row, index) => (
+                    <tr key={index}>
+                      <td className="num muted">{index + 1}</td>
+                      <td>
+                        <input
+                          value={row.product}
+                          placeholder="如：双面复膜编织布"
+                          onChange={(e) => patchProductSpec(index, "product", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.model}
+                          placeholder="如：BM-500"
+                          onChange={(e) => patchProductSpec(index, "model", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.param}
+                          placeholder="如：单位质量"
+                          onChange={(e) => patchProductSpec(index, "param", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.value}
+                          placeholder="如：130"
+                          onChange={(e) => patchProductSpec(index, "value", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={row.unit}
+                          placeholder="如：g/m²"
+                          onChange={(e) => patchProductSpec(index, "unit", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <button
+                          className="ghost small"
+                          onClick={() => {
+                            const next = productSpecs.filter((_, i) => i !== index);
+                            setProfile((p) => ({
+                              ...p,
+                              extra: { ...(p.extra || {}), product_specs: next },
+                            }));
+                            setProfileDirty(true);
+                          }}
+                        >
+                          删除
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </section>

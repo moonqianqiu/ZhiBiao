@@ -19,6 +19,7 @@ const ACTION_LABELS: Record<string, string> = {
   "quote.save": "保存报价",
   "tech_params.save": "保存技术参数",
   "tech_params.auto": "自动生成技术参数",
+  "tech_params.products.save": "保存拟投产品并匹配",
   "export.request": "提交导出任务",
   "export.sync": "同步导出",
   "export.delete": "删除导出成品",
