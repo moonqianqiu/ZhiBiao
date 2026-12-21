@@ -47,7 +47,7 @@ from app.outline import build_outline
 from app.outline.builder import ScoreItemBrief
 from app.outline.dto import OutlineSection
 from app.outline.forms import FormItem
-from app.services import fill, fill_images, knowledge, ocr
+from app.services import fill, fill_images, knowledge, ocr, tech_params as tech_service
 from app.services.placeholders import replace_occurrence
 from app.parsing import parse_tender
 from app.parsing.dto import ParsedTender
@@ -110,6 +110,133 @@ def _tech_params(tender: Tender | None) -> list[dict]:
     if tender is None:
         return []
     return list((tender.meta or {}).get("tech_params") or [])
+
+
+def _profile_payload(session, tender_id: UUID | None) -> dict | None:
+    from app.services import bidder_profiles
+
+    row = bidder_profiles.profile_for_tender(session, tender_id) if tender_id else None
+    if row is None:
+        return None
+    extra = row.extra or {}
+    return {
+        "company_name": row.company_name or row.name or "",
+        "industry": extra.get("industry") or "",
+        "products": extra.get("products") or [],
+    }
+
+
+def auto_generate_tech_params(
+    tender_id: UUID,
+    cfg: Settings,
+    report: Report | None = None,
+    *,
+    force: bool = False,
+    refresh: bool = True,
+) -> dict:
+    """从采购需求自动提取技术参数、写入 tech_params 并把对照表插入偏离表章节。"""
+    report = report or _noop
+    parse_json = read_artifact(tender_id, "parse")
+    if not parse_json:
+        raise RuntimeError("缺少解析产物，请先完成招标文件解析")
+    with SessionLocal() as session:
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("项目不存在")
+        existing = _tech_params(tender)
+        auto_meta = (tender.meta or {}).get("tech_params_auto") or {}
+        if not force and existing:
+            return {"items": existing, "warnings": [], "section": {}, "skipped": True, "meta": auto_meta}
+        if not force and auto_meta.get("status") in ("ok", "empty"):
+            return {"items": existing, "warnings": [], "section": {}, "skipped": True, "meta": auto_meta}
+        profile = _profile_payload(session, tender_id)
+
+    llm = LLMClient(cfg, on_usage=UsageRecorder(tender_id))
+    llm.stage = "extract"
+    if not llm.available:
+        raise RuntimeError("LLM 未配置：请检查 .env 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL")
+
+    report(86, "提取技术参数：读取采购需求并生成对照表")
+    try:
+        result = tech_service.extract_tech_params(
+            parse_json,
+            llm,
+            cfg,
+            profile=profile,
+            progress=lambda m: report(87, m),
+        )
+    except LLMUnavailable as exc:
+        raise RuntimeError(str(exc)) from exc
+
+    rows = result["items"]
+    warnings = list(result.get("warnings") or [])
+    pages = list(result.get("pages") or [])
+    now = datetime.now().isoformat(timespec="seconds")
+    section_info: dict = {"seq": None, "title": "", "replaced": False}
+    stats: dict = {}
+
+    with SessionLocal() as session, session.begin():
+        tender = session.get(Tender, tender_id)
+        if tender is None:
+            raise RuntimeError("项目不存在")
+        previous = _tech_params(tender)
+        if not rows:
+            meta = {
+                **(tender.meta or {}),
+                "tech_params_auto": {
+                    "status": "empty",
+                    "at": now,
+                    "rows": 0,
+                    "pages": len(pages),
+                    "warnings": warnings,
+                },
+            }
+            tender.meta = meta
+            return {"items": previous, "warnings": warnings, "section": section_info, "meta": meta["tech_params_auto"], "stats": stats}
+
+        gen = _gen_from_session(session, tender_id)
+        section_info = tech_service.apply_tech_rows_to_sections(gen, rows)
+        if section_info.get("replaced"):
+            seq = int(section_info["seq"])
+            section = session.scalar(
+                select(Section).where(Section.tender_id == tender_id, Section.seq == seq)
+            )
+            target = next((s for s in gen.get("sections", []) if int(s.get("seq") or 0) == seq), None)
+            if section is not None and target is not None:
+                section.blocks = target.get("blocks") or []
+                section.body = target.get("body") or ""
+                section.word_count = int(target.get("word_count") or 0)
+            _save(tender_id, "gen", gen)
+
+        auto_meta = {
+            "status": "ok",
+            "at": now,
+            "rows": len(rows),
+            "pages": len(pages),
+            "warnings": warnings,
+            "section_seq": section_info.get("seq"),
+            "section_title": section_info.get("title") or "",
+        }
+        meta = {
+            **(tender.meta or {}),
+            "tech_params": rows,
+            "tech_params_auto": auto_meta,
+        }
+        tender.meta = meta
+        if refresh:
+            extract_json = read_artifact(tender_id, "extract")
+            outline_json = read_artifact(tender_id, "outline")
+            if extract_json and outline_json:
+                check_report = _refresh_checks(session, tender_id, extract_json, outline_json, gen)
+                stats = check_report.stats
+                auto_meta["stats"] = stats
+    return {
+        "items": rows,
+        "warnings": warnings,
+        "section": section_info,
+        "meta": auto_meta,
+        "stats": stats,
+    }
 
 
 def _save(tender_id: UUID, name: str, payload: dict) -> None:
@@ -360,6 +487,47 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
         if src:
             sec["target_words"] = src.target_words
             sec["score_item_ids"] = list(src.score_item_ids)
+
+    # 从采购需求自动提取技术参数，生成对照表并插入偏离表章节
+    report(86, "提取技术参数：读取采购需求并生成对照表")
+    tech_rows: list[dict] = []
+    tech_auto_meta: dict | None = None
+    with SessionLocal() as session:
+        profile_payload = _profile_payload(session, tender_id)
+    llm.stage = "extract"
+    try:
+        tech_result = tech_service.extract_tech_params(
+            parsed_json,
+            llm,
+            cfg,
+            profile=profile_payload,
+            progress=lambda m: report(86, m),
+        )
+        tech_rows = tech_result["items"]
+        tech_section = (
+            tech_service.apply_tech_rows_to_sections(gen_json, tech_rows)
+            if tech_rows
+            else {"seq": None, "title": "", "replaced": False}
+        )
+        tech_auto_meta = {
+            "status": "ok" if tech_rows else "empty",
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "rows": len(tech_rows),
+            "pages": len(tech_result.get("pages") or []),
+            "warnings": tech_result.get("warnings") or [],
+            "section_seq": tech_section.get("seq"),
+            "section_title": tech_section.get("title") or "",
+        }
+    except Exception as exc:  # noqa: BLE001 - 技术参数提取失败不能拖垮整条生成流水线
+        tech_auto_meta = {
+            "status": "error",
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "rows": 0,
+            "warnings": [str(exc)],
+            "message": str(exc),
+        }
+        report(86, f"技术参数自动提取跳过：{exc}")
+
     _save(tender_id, "gen", gen_json)
 
     with SessionLocal() as session, session.begin():
@@ -368,11 +536,16 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
         if tender is None:
             raise RuntimeError("招标文件记录不存在")
         tender.status = "generated"
-        tender.meta = {
+        meta = {
             **(tender.meta or {}),
             "gen_ms": int((time.time() - started) * 1000),
             "words": sum(int(s.get("word_count") or 0) for s in gen_json["sections"]),
         }
+        if tech_rows:
+            meta["tech_params"] = tech_rows
+        if tech_auto_meta is not None:
+            meta["tech_params_auto"] = tech_auto_meta
+        tender.meta = meta
     report(88, f"写作完成：{chapter_rows} 章 / {sum(int(s.get('word_count') or 0) for s in gen_json['sections'])} 字")
 
     # ⑤ check --------------------------------------------------------------
@@ -739,8 +912,8 @@ def set_tech_params(tender_id: UUID, items: list[dict]) -> dict:
         if row["deviation"] not in allowed:
             raise RuntimeError(f"偏离结论不合法：{row['deviation']!r}")
         clean.append(row)
-    if len(clean) > 100:
-        raise RuntimeError("技术参数最多 100 条")
+    if len(clean) > tech_service.MAX_TECH_PARAMS:
+        raise RuntimeError(f"技术参数最多 {tech_service.MAX_TECH_PARAMS} 条")
 
     extract_json = read_artifact(tender_id, "extract")
     outline_json = read_artifact(tender_id, "outline")

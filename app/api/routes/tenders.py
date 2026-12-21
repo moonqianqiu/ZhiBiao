@@ -943,6 +943,43 @@ def get_tech_params(tender_id: UUID, session: Session = Depends(get_session)) ->
     )
 
 
+@router.post("/{tender_id}/tech-params/auto", response_model=TechParamsOut)
+def auto_generate_tech_params(
+    tender_id: UUID, session: Session = Depends(get_session)
+) -> TechParamsOut:
+    cfg = get_settings()
+    _get_tender(session, tender_id)
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再自动生成技术参数")
+
+    try:
+        result = pipeline.auto_generate_tech_params(tender_id, cfg, force=True)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    audit.log_action(
+        "tech_params.auto",
+        object_type="tender",
+        object_id=tender_id,
+        tender_id=tender_id,
+        detail={
+            "items": len(result.get("items") or []),
+            "section": result.get("section") or {},
+        },
+    )
+    return TechParamsOut(
+        items=result.get("items") or [],
+        stats=result.get("stats") or {},
+        warnings=result.get("warnings") or [],
+        section=result.get("section") or {},
+        auto=result.get("meta") or {},
+    )
+
+
 @router.put("/{tender_id}/tech-params", response_model=TechParamsOut)
 def save_tech_params(
     tender_id: UUID,

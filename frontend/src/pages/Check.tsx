@@ -123,6 +123,7 @@ export default function Check() {
   const [savingQuote, setSavingQuote] = useState(false);
   const [tech, setTech] = useState<TechParamItem[]>([]);
   const [savingTech, setSavingTech] = useState(false);
+  const [autoTechBusy, setAutoTechBusy] = useState(false);
   const [sections, setSections] = useState<Section[]>([]);
   const [assistProposal, setAssistProposal] = useState<AssistFixProposal | null>(null);
   const [assistBusy, setAssistBusy] = useState<string | null>(null);
@@ -549,6 +550,41 @@ export default function Check() {
       setError((e as Error).message);
     } finally {
       setSavingTech(false);
+    }
+  }
+
+  async function autoTech() {
+    if (!id || autoTechBusy) return;
+    if (
+      tech.length > 0 &&
+      !window.confirm("将根据招标文件采购需求重新提取，并覆盖当前技术参数对照表，继续吗？")
+    ) {
+      return;
+    }
+    setAutoTechBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const res = await api.autoTechParams(id);
+      setTech(res.items || []);
+      if (res.items?.length) {
+        const where =
+          res.section?.replaced && res.section.title ? `，并写入《${res.section.title}》` : "";
+        setNote(
+          `已从采购需求提取 ${res.items.length} 条技术参数${where}；响应值按完全响应起草，导出前请逐条核对。`,
+        );
+      } else {
+        setNote(res.warnings?.[0] || "未提取到逐条技术参数，请手工录入。");
+      }
+      const [nextReport, nextTodos] = await Promise.all([api.issues(id), api.placeholders(id)]);
+      setReport(nextReport);
+      setTodos(nextTodos.items);
+      setTodoTotal(nextTodos.total);
+      reload();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAutoTechBusy(false);
     }
   }
 
@@ -1233,9 +1269,16 @@ export default function Check() {
           <header className="panel-head">
             <div>
               <h2>技术参数对照</h2>
-              <p className="muted small">有负偏离时 R12 报必须修。</p>
+              <p className="muted small">有负偏离时 R12 报必须修；可自动从采购需求提取并起草响应。</p>
             </div>
             <div className="export-actions">
+              <button
+                className="ghost"
+                disabled={autoTechBusy || savingTech}
+                onClick={() => void autoTech()}
+              >
+                {autoTechBusy ? "提取中…" : "从采购需求自动生成"}
+              </button>
               <button
                 className="ghost"
                 onClick={() =>
@@ -1247,13 +1290,13 @@ export default function Check() {
               >
                 添加参数
               </button>
-              <button className="primary" disabled={savingTech} onClick={() => void saveTech()}>
+              <button className="primary" disabled={savingTech || autoTechBusy} onClick={() => void saveTech()}>
                 {savingTech ? "保存中…" : "保存并重算"}
               </button>
             </div>
           </header>
           {tech.length === 0 ? (
-            <p className="empty">还没有技术参数对照，点「添加参数」录入。</p>
+            <p className="empty">还没有技术参数对照，点「从采购需求自动生成」或「添加参数」录入。</p>
           ) : (
             <table className="table tech-table">
               <thead>

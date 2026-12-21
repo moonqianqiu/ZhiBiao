@@ -415,6 +415,9 @@ class TechParamsIn(BaseModel):
 
 class TechParamsOut(TechParamsIn):
     stats: dict = {}
+    warnings: list[str] = []
+    section: dict = {}
+    auto: dict = {}
 
 
 class FillApplyItem(BaseModel):

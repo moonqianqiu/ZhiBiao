@@ -376,6 +376,14 @@ export interface TechParamItem {
 export interface TechParams {
   items: TechParamItem[];
   stats?: Record<string, number>;
+  warnings?: string[];
+  section?: { seq?: number | null; title?: string; replaced?: boolean };
+  auto?: {
+    status?: string;
+    rows?: number;
+    at?: string;
+    section_title?: string;
+  };
 }
 
 export interface Stamp {
@@ -1432,6 +1440,7 @@ export const api = {
   techParams: (id: string) => get<TechParams>(`/tenders/${id}/tech-params`),
   saveTechParams: (id: string, items: TechParamItem[]) =>
     put<TechParams>(`/tenders/${id}/tech-params`, { items }),
+  autoTechParams: (id: string) => post<TechParams>(`/tenders/${id}/tech-params/auto`, {}),
   saveBidder: (profile: BidderProfile, profileId?: number) =>
     put<BidderProfile>(`/bidder${qs({ profile_id: profileId })}`, profile),
   uploadStamp: (kind: string, file: File, name = "", heightCm?: number, profileId?: number) => {

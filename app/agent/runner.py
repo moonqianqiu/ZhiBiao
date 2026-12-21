@@ -976,12 +976,43 @@ class WorkflowRunner:
 
     # ------------------------------------------------------------------ checking
     def _phase_checking(self, run_id: UUID) -> None:
+        self.report(55, "提取技术参数并生成对照表")
+        with SessionLocal() as session:
+            run = session.get(store.WorkflowRun, run_id)
+            if run is None:
+                return
+            tender_id = run.tender_id
+        tech_note = ""
+        try:
+            tech_res = pipeline.auto_generate_tech_params(
+                tender_id, self.cfg, report=self.report, refresh=False
+            )
+            if tech_res.get("skipped"):
+                tech_note = "已有技术参数对照，跳过自动提取"
+            elif tech_res.get("items"):
+                sec = tech_res.get("section") or {}
+                where = f"并写入《{sec['title']}》" if sec.get("replaced") else "（未找到偏离表章节，仅保存对照表）"
+                tech_note = f"自动提取 {len(tech_res['items'])} 条技术参数{where}"
+            elif tech_res.get("warnings"):
+                tech_note = f"未提取到技术参数：{tech_res['warnings'][0]}"
+        except Exception as exc:  # noqa: BLE001 - 自动提取失败不阻断后续规则检查
+            log.warning("auto tech params failed: %s", exc)
+            tech_note = f"技术参数自动提取失败：{exc}"
+
         self.report(56, "运行规则检查与合规校验")
         with SessionLocal() as session, session.begin():
             run = session.get(store.WorkflowRun, run_id)
             if run is None:
                 return
-            tender_id = run.tender_id
+            if tech_note:
+                store.add_event(
+                    session,
+                    run.id,
+                    "tech_params_auto",
+                    tech_note,
+                    {"note": tech_note},
+                    level="warn" if "失败" in tech_note or "未提取" in tech_note else "info",
+                )
             extract = pipeline.read_artifact(tender_id, "extract") or {}
             outline = pipeline.read_artifact(tender_id, "outline") or {}
             gen = pipeline._gen_from_session(session, tender_id)
