@@ -233,6 +233,26 @@ def test_scan_does_not_count_merged_table_cell_as_duplicate() -> None:
     assert report["stats"]["duplicate_groups"] == 0, "同一个合并单元格被 row.cells 重复返回，不是内部重复"
 
 
+def test_scan_does_not_count_same_row_requirement_and_response_as_duplicate() -> None:
+    required = (
+        "储水池1个、纸箱1个、地垫1个、维修用品≥1套"
+        "（补丁材料≥5块、剪刀≥1把、胶黏剂≥1箱、纱布≥1块、毛刷≥1把）"
+    )
+    doc = Document()
+    doc.add_heading("技术指标偏离表", level=1)
+    table = doc.add_table(rows=2, cols=5)
+    headers = ["序号", "参数项", "招标要求", "投标响应", "偏离结论"]
+    for idx, value in enumerate(headers):
+        table.rows[0].cells[idx].text = value
+    values = ["62", "配置构成", required, f"满足：{required}", "无偏离"]
+    for idx, value in enumerate(values):
+        table.rows[1].cells[idx].text = value
+    buf = BytesIO()
+    doc.save(buf)
+    report = scan_docx(buf.getvalue(), company_names=[])
+    assert report["stats"]["duplicate_groups"] == 0, "同一表格行的招标要求与投标响应是并列字段，不应当判为内部重复"
+
+
 def test_same_chapter_duplicate_is_not_classified_as_format_chapter() -> None:
     entries = [
         {"where": "第 1 章《第一章　服务方案》", "text": DUP},

@@ -234,6 +234,7 @@ def _scan_document_body(
     company_hits: list[dict[str, Any]] = []
     section_title = "封面 / 未编号内容"
     section_seq = 0
+    table_seq = 0
 
     def scan_element(el, where: str) -> None:
         nonlocal hidden, white, revisions
@@ -282,10 +283,12 @@ def _scan_document_body(
             scan_element(element, where)
         elif tag == "tbl":
             table = Table(element, doc)
+            table_seq += 1
             # 合并单元格在 python-docx 的 row.cells 里会按网格列/行重复返回同一个 <w:tc>，
             # 不按底层 tc 去重的话，一格长文本会被当成“自己和自己完全重复”。
             seen_tc: set[int] = set()
             for row_idx, row in enumerate(table.rows, start=1):
+                row_key = f"t{table_seq}:r{row_idx}"
                 for cell in row.cells:
                     tc_id = id(cell._tc)
                     if tc_id in seen_tc:
@@ -301,7 +304,14 @@ def _scan_document_body(
                     )
                     check_company(cell_text, where)
                     if len(cell_text) >= _DUP_MIN_CHARS:
-                        entries.append({"where": where, "text": cell_text, "kind": "table"})
+                        entries.append(
+                            {
+                                "where": where,
+                                "text": cell_text,
+                                "kind": "table",
+                                "row_key": row_key,
+                            }
+                        )
             scan_element(element, f"第 {section_seq} 章《{section_title[:24]}》")
 
     return {
@@ -378,6 +388,20 @@ def _is_template_hint(text: str) -> bool:
     return any(hint in (text or "") for hint in _TEMPLATE_HINTS)
 
 
+def _distinct_row_entries(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """同一表格行内的不同列是并列字段（如招标要求与投标响应），不互相判重。"""
+    kept: list[dict[str, Any]] = []
+    seen_rows: set[str] = set()
+    for row in rows:
+        row_key = str(row.get("row_key") or "")
+        if row_key:
+            if row_key in seen_rows:
+                continue
+            seen_rows.add(row_key)
+        kept.append(row)
+    return kept
+
+
 def find_duplicates(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
     """同文档完全重复 + 高相似段落，返回 (分组, 是否因数量截断)。
 
@@ -407,6 +431,9 @@ def find_duplicates(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]]
     for rows in by_norm.values():
         if len(rows) < 2:
             continue
+        rows = _distinct_row_entries(rows)
+        if len(rows) < 2:
+            continue
         rows = rows[:8]
         groups.append(
             {
@@ -433,6 +460,8 @@ def find_duplicates(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]]
             sa = shingle_cache.setdefault(a, _shingles(a))
             for second in candidate[i + 1 :]:
                 if second["_norm"] in grouped_norms:
+                    continue
+                if first.get("row_key") and first.get("row_key") == second.get("row_key"):
                     continue
                 b = second["_norm"]
                 if abs(len(a) - len(b)) > max(len(a), len(b)) * 0.35:
