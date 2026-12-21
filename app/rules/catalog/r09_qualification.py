@@ -10,6 +10,33 @@ from app.rules._text import squash
 from app.rules.base import RuleResult, fix, unknown
 from app.rules.context import CheckContext
 
+# 明确要求资质等级/证书/许可证时才核对响应；
+# 政府采购货物项目常见的营业执照、财务报告、社保、中小企业声明函属于一般资格条件，
+# 招标文件没有设资质等级要求，不应硬判成“无法判定”。
+STRONG_QUAL_KEYWORDS = (
+    "资质",
+    "许可证",
+    "总承包",
+    "专业承包",
+    "等级证书",
+    "执业资格",
+)
+GENERAL_QUAL_KEYWORDS = (
+    "营业执照",
+    "财务报告",
+    "资信证明",
+    "税收",
+    "社保",
+    "社会保障",
+    "声明函",
+    "承诺函",
+    "信用",
+    "中小企业",
+    "监狱企业",
+    "残疾人",
+    "证明文件",
+)
+
 
 class QualificationMissingRule:
     id = "R09"
@@ -20,7 +47,10 @@ class QualificationMissingRule:
         summary = ctx.fact_value("qualification_summary")
         if not summary:
             return [unknown(self.id, "台账未抽到资质要求，无法确定应附证书")]
-        if not any(k in summary for k in ("资质", "许可证", "营业执照", "总承包", "专业承包", "等级证书", "执业资格")):
+        if not any(k in summary for k in STRONG_QUAL_KEYWORDS):
+            if any(k in summary for k in GENERAL_QUAL_KEYWORDS):
+                # 已抽到一般资格要求，但招标文件没有明确的资质等级/许可证要求：本规则不适用
+                return []
             # qualification_summary 被误抽成开标携带材料/分包/投标有效期等程序性条款时，不能当资质要求判必须修
             return [unknown(self.id, "台账资质要求未包含明确的资质等级或证书信息，无法核验")]
         text = squash(ctx.full_text())

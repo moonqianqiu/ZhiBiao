@@ -123,6 +123,20 @@ def test_r09_non_qualification_clause_is_unverifiable() -> None:
     assert r09_qualification.rule.evaluate(ctx)[0].state is State.UNVERIFIABLE
 
 
+def test_r09_general_eligibility_without_grade_is_not_applicable() -> None:
+    """货物采购只要求营业执照/财务/社保/中小企业声明函时，没有资质等级要求，不应报无法判定。"""
+    ctx = _ctx(
+        facts={
+            "qualification_summary": FactView(
+                key="qualification_summary",
+                value="投标人须为中小企业或视同中小企业；须提供《中小企业声明函》；未被列入失信被执行人；对证书、证件真实性负责",
+            )
+        },
+        sections=[SectionView(id=1, title="资格证明文件", body="格式二：资格证明文件")],
+    )
+    assert r09_qualification.rule.evaluate(ctx) == []
+
+
 def test_r10_no_performance_section() -> None:
     ctx = _ctx(score_items=[ScoreItemView(id=1, factor="业绩", standard="近三年不少于3个类似业绩")])
     assert r10_performance.rule.evaluate(ctx)[0].state is State.MUST_FIX
@@ -157,6 +171,14 @@ def test_r17_missing_opening_sheet() -> None:
         sections=[SectionView(id=1, title="投标函", body="我方报价如下。")],
     )
     assert r17_opening_sheet.rule.evaluate(ctx)[0].state is State.MUST_FIX
+
+
+def test_r17_parenthetical_bid_opening_variant_is_recognized() -> None:
+    ctx = _ctx(
+        required_sections=["开标（唱标）一览表"],
+        sections=[SectionView(id=1, title="开标（唱标）一览表", body="报价如下。")],
+    )
+    assert r17_opening_sheet.rule.evaluate(ctx) == []
 
 
 def test_r18_duplicate_titles() -> None:

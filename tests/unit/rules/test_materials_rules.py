@@ -105,6 +105,42 @@ def test_r11_incidental_personnel_word_does_not_demand_chapter() -> None:
     assert r11_personnel.rule.evaluate(ctx) == []
 
 
+def test_r11_personnel_response_in_other_chapter_body() -> None:
+    """标书把人员配置写在「其他评审因素应答」里时，不应误报缺“项目管理机构与人员”章。"""
+    ctx = _ctx(
+        score_items=[
+            ScoreItemView(id=1, factor="履约保障", standard="项目负责人职称 1 分，质量检验人员 1 分"),
+            ScoreItemView(id=2, factor="售后保障团队配置", standard="拟投入本项目售后团队人员，每提供 1 人得 0.5 分"),
+        ],
+        sections=[
+            SectionView(id=1, title="售后服务方案", body="售后服务承诺。" * 10),
+            SectionView(
+                id=2,
+                title="其他评审因素应答",
+                body="我公司已组建由项目经理张建国牵头，技术负责人李文博、质量负责人赵敏构成的项目实施团队。",
+            ),
+        ],
+        personnel=[
+            PersonView(name="张建国", role="项目经理", cert_no="京 123", cert_expiry="2099-12-31"),
+            PersonView(name="李文博", role="技术负责人", cert_no="京 456", cert_expiry="2099-12-31"),
+            PersonView(name="赵敏", role="质量负责人", cert_no="京 789", cert_expiry="2099-12-31"),
+        ],
+    )
+    assert r11_personnel.rule.evaluate(ctx) == []
+
+
+def test_r12_prefers_deviation_table_over_generic_tech_chapter() -> None:
+    ctx = _ctx(
+        sections=[
+            SectionView(id=1, title="施工组织设计与技术方案", body="x" * 60),
+            SectionView(id=2, title="采购需求偏离表", body="（按招标文件格式填写）"),
+        ],
+    )
+    result = r12_technical_deviation.rule.evaluate(ctx)[0]
+    assert result.state is State.UNVERIFIABLE
+    assert result.section_id == 2
+
+
 def test_r12_negative_deviation() -> None:
     ctx = _ctx(
         sections=[SectionView(id=1, title="技术参数响应", body="x" * 60)],

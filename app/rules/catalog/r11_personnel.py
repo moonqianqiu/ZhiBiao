@@ -29,6 +29,26 @@ PERSONNEL_REQ_KEYWORDS = (
     "人员配置",
     "人员配备",
 )
+# 标书不一定单设“项目管理机构与人员”章：人员响应也可能写进“其他评审因素应答”或团队配置表。
+# 正文出现成组的岗位配置时，同样视为已有人员响应，不再误报缺章。
+BODY_ROLE_HINTS = (
+    "项目经理",
+    "项目负责人",
+    "技术负责人",
+    "质量负责人",
+    "安全管理人员",
+    "售后服务负责人",
+    "拟投入人员",
+    "项目管理机构",
+    "项目组织与人员配置",
+    "项目管理人员",
+)
+
+
+def _has_personnel_body(body: str) -> bool:
+    text = body or ""
+    roles = {hint for hint in BODY_ROLE_HINTS if hint in text}
+    return len(roles) >= 2 or "项目组织与人员配置" in text or "项目管理机构" in text
 
 
 class PersonnelCertificateRule:
@@ -54,6 +74,8 @@ class PersonnelCertificateRule:
             ),
             None,
         )
+        if chapter is None:
+            chapter = next((s for s in ctx.sections if _has_personnel_body(s.body)), None)
         if chapter is None:
             return [
                 fix(

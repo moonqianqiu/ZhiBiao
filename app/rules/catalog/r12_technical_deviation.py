@@ -20,6 +20,52 @@ NORMALIZE = {
     "待核": "unknown",
 }
 
+# 偏离表/参数响应表可能叫「技术指标偏离表」「采购需求偏离表」「服务要求响应与偏差表」；
+# 章名只含“技术方案”的施工组织章节不是对照表，优先级要低于这些表格章节。
+_STRONG_TITLE_TERMS = (
+    "偏离表",
+    "偏差表",
+    "响应与偏差",
+    "技术参数",
+    "技术指标",
+    "技术规格",
+    "参数响应",
+    "参数偏离",
+    "采购需求",
+    "需求偏离",
+    "要求响应",
+)
+
+
+def _title_score(title: str) -> int:
+    score = 0
+    if "偏离表" in title or "偏差表" in title:
+        score += 3
+    if any(k in title for k in ("技术参数", "技术指标", "技术规格", "参数响应", "参数偏离")):
+        score += 3
+    if "采购需求" in title or "需求偏离" in title or "要求响应" in title or "响应与偏差" in title:
+        score += 2
+    if "技术" in title or "参数" in title:
+        score += 1
+    return score
+
+
+def _find_chapter(sections: list) -> object | None:
+    candidates = []
+    for index, sec in enumerate(sections):
+        title = (sec.title or "").strip()
+        if not title or "封面" in title or "目录" in title:
+            continue
+        score = _title_score(title)
+        if score == 0:
+            continue
+        if not (any(k in title for k in _STRONG_TITLE_TERMS) or "技术" in title or "参数" in title):
+            continue
+        candidates.append((score, -index, sec))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: (item[0], item[1]))[2]
+
 
 class TechnicalDeviationRule:
     id = "R12"
@@ -27,17 +73,7 @@ class TechnicalDeviationRule:
     severity = "major"
 
     def evaluate(self, ctx: CheckContext) -> list[RuleResult]:
-        chapter = next(
-            (
-                s
-                for s in ctx.sections
-                if s.title
-                and "封面" not in s.title
-                and "目录" not in s.title
-                and ("技术" in s.title or "参数" in s.title)
-            ),
-            None,
-        )
+        chapter = _find_chapter(ctx.sections)
         if chapter is None:
             return [unknown(self.id, "标书没有技术参数章节")]
 
