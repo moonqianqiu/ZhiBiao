@@ -488,6 +488,32 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
             sec["target_words"] = src.target_words
             sec["score_item_ids"] = list(src.score_item_ids)
 
+    # 按投标人属性处理条件声明函（如非残疾人福利性单位写“无此情形”）
+    with SessionLocal() as session:
+        from app.services import bidder_profiles
+
+        bidder = bidder_profiles.profile_for_tender(session, tender_id)
+        if bidder is not None:
+            profile = {key: str(getattr(bidder, key) or "") for key in fill.PROFILE_FIELDS}
+            facts: dict[str, str] = {}
+            for fact in session.scalars(select(TenderFact).where(TenderFact.tender_id == tender_id)):
+                value = (fact.value or "").strip()
+                if not value:
+                    continue
+                unit = (fact.unit or "").strip()
+                if unit and unit not in value:
+                    value = f"{value} {unit}"
+                facts[fact.fact_key] = value
+            for sec in gen_json["sections"]:
+                blocks, changed = fill.apply_declaration_choices(
+                    sec.get("blocks") or [], profile, facts
+                )
+                if changed:
+                    clean = tidy_quoted_blocks(_clean_blocks(blocks))
+                    sec["blocks"] = clean
+                    sec["body"] = blocks_to_text(clean)
+                    sec["word_count"] = len(sec["body"])
+
     # 从采购需求自动提取技术参数，生成对照表并插入偏离表章节
     report(86, "提取技术参数：读取采购需求并生成对照表")
     tech_rows: list[dict] = []
@@ -1070,8 +1096,8 @@ def apply_fills(tender_id: UUID, items: list[dict]) -> dict:
     return {"sections": len(changed_sections), "replaced": replaced, "seqs": changed_sections}
 
 
-def apply_profile_choices(tender_id: UUID) -> dict:
-    """按投标人资料里的单选属性自动勾选声明函（如残疾人福利性单位）。"""
+def apply_profile_choices(tender_id: UUID, *, refresh: bool = True) -> dict:
+    """按投标人资料里的属性自动处理条件声明函（残疾人福利性单位等）。"""
     extract_json = read_artifact(tender_id, "extract")
     outline_json = read_artifact(tender_id, "outline")
     gen = read_artifact(tender_id, "gen")
@@ -1116,7 +1142,8 @@ def apply_profile_choices(tender_id: UUID) -> dict:
             session.flush()
             gen_new = _gen_from_session(session, tender_id)
             _save(tender_id, "gen", gen_new)
-            _refresh_checks(session, tender_id, extract_json, outline_json, gen_new, content_changed=True)
+            if refresh:
+                _refresh_checks(session, tender_id, extract_json, outline_json, gen_new, content_changed=True)
     return {"sections": len(changed_sections), "replaced": replaced, "seqs": changed_sections}
 
 

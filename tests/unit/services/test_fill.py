@@ -250,3 +250,33 @@ def test_merged_enterprise_type_placeholder_is_detected_and_suggested() -> None:
     assert target["field"] == "small_enterprise_type"
     assert target["value"] == "小型企业"
     assert target["confidence"] == "high"
+
+def test_apply_declaration_choices_single_affirmative_template() -> None:
+    from app.services.fill import apply_declaration_choices
+
+    blocks = [
+        {"type": "text", "text": "格式五：残疾人福利性单位证明文件"},
+        {"type": "text", "text": "残疾人福利性单位声明函"},
+        {"type": "text", "text": "本单位郑重声明，根据《财政部民政部中国残疾人联合会关于促进残疾人就业政府采购政策的通知》（财库〔2017〕141 号）的规定，本单位为符合条件"},
+        {"type": "text", "text": "的残疾人福利性单位，且本单位参加______单位的______项目采购活动提供本单位制造的货物。"},
+        {"type": "text", "text": "本单位对上述声明的真实性负责。"},
+        {"type": "text", "text": "单位名称（加盖电子公章）：北京示例环境科技有限公司"},
+        {"type": "text", "text": "日期：2026年12月21日"},
+        {"type": "text", "text": "备注：若有此情形则提供此声明，若无则备注“无此情形”，并按格式要求加盖电子公章。"},
+    ]
+    facts = {"tenderer": "云南省应急管理厅", "project_name": "防汛抗旱物资采购项目"}
+    got, changed = apply_declaration_choices(blocks, {"disabled_welfare_unit": "否"}, facts)
+    texts = [b["text"] for b in got]
+    assert changed > 0
+    assert "无此情形。" in texts
+    assert not any("郑重声明" in t for t in texts)
+    assert any("北京示例环境科技有限公司" in t for t in texts)
+    assert any(t.startswith("日期：") for t in texts)
+    assert not any("____" in t or "______" in t for t in texts)
+
+    yes, yes_changed = apply_declaration_choices(blocks, {"disabled_welfare_unit": "是"}, facts)
+    joined = "\n".join(b["text"] for b in yes)
+    assert yes_changed > 0
+    assert "云南省应急管理厅单位" in joined
+    assert "的防汛抗旱物资采购项目项目" in joined
+    assert "______" not in joined

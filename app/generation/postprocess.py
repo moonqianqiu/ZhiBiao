@@ -17,6 +17,12 @@ _STATUS_OK = "ok"
 
 _CHAPTER_NO = re.compile(r"^\s*第[一二三四五六七八九十百零〇\d]+[章节][^\n]*\n?", re.M)
 _PLACEHOLDER = re.compile(r"(【待填写】|【待补充】|待填写|待补充|XXX|xxx|×××|—{2,}|_{2,}|\*{3,})")
+# 服务方案里“投入车辆共【待填写】辆”这类自造资源数量占位：不编数字，也不留空，
+# 改成按项目需求配置的定性表述；企业事实类占位（证书号、业绩、报价）不在此列。
+_RESOURCE_COUNT_WITH_TOTAL = re.compile(
+    r"共\s*【待填写[^】]*】\s*(?:辆|台|套|名|人|个|处|座|间|项)"
+)
+_RESOURCE_COUNT_BARE = re.compile(r"【待填写[^】]*】\s*(?:辆|台|套|名|人|个|处|座|间|项)")
 _SENTENCE_END = "。！？\n"
 
 
@@ -38,6 +44,13 @@ def _normalize_numbering(body: str) -> tuple[str, bool]:
 
 def _normalize_placeholders(body: str) -> tuple[str, int]:
     return _PLACEHOLDER.subn("【待填写】", body)
+
+
+def rewrite_resource_placeholders(body: str) -> tuple[str, int]:
+    """把“共【待填写】辆 / 【待填写】名人员”等资源数量占位改写为不承诺具体数量的表述。"""
+    out, n1 = _RESOURCE_COUNT_WITH_TOTAL.subn("按项目需求配置", body)
+    out, n2 = _RESOURCE_COUNT_BARE.subn("满足项目需求的", out)
+    return out, n1 + n2
 
 
 def postprocess(
@@ -67,6 +80,10 @@ def postprocess(
     body, replaced = _normalize_placeholders(body)
     if replaced:
         warnings.append(f"{replaced} 处占位符已统一为【待填写】")
+
+    body, resource_fixed = rewrite_resource_placeholders(body)
+    if resource_fixed:
+        warnings.append(f"{resource_fixed} 处资源数量占位已改为按项目需求配置的表述")
 
     if check_banned:
         hits = [w for w in (*cfg.gen_banned_words, *cfg.self_damage_patterns) if w in body]

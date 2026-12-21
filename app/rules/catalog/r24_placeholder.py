@@ -4,9 +4,9 @@
 按“多个章节”聚合成一条：每个章节一条会把检查页刷屏，具体位置由待填清单负责。
 quoted 章节不豁免：照抄的格式页里如果有下划线占位，照样得填。
 
-唯一的例外是签字盖章位：“投标人（盖章）：________” 是留给手签/盖红章的正常版式，
-真实投标件每一处都长这样，判成占位符等于每份标书都报红。这类空位归 R21 管，
-R24 只认非签字行的下划线。
+唯一的例外是签字盖章位：“投标人（盖章）：________”“投标人（企业电子章）：”
+这类留给手签/盖红章/电子章的正常版式，真实投标件每一处都长这样，
+判成占位符等于每份标书都报红。签章行上的空位（下划线、空标签、待填写）归 R21 管。
 """
 
 from __future__ import annotations
@@ -19,23 +19,19 @@ from app.rules.base import RuleResult, fix
 from app.rules.context import CheckContext
 from app.services.placeholders import find_tokens
 
-# 纯空位记号：出现“签字/盖章”字样时不算待填（章位由 R21 判）
-_SIGN_WORDS = re.compile(r"签字|盖章|签章|公章")
-
-
-def _is_blank_mark(token: str) -> bool:
-    return bool(token) and all(ch in "_＿*" for ch in token)
+# 签字/盖章/电子章行上的空位（下划线、空标签、待填写）统一归 R21，不算待填占位符
+_SIGN_WORDS = re.compile(r"签字|签名|盖章|签章|公章|电子章|印章")
 
 
 def _first_placeholder(body: str, patterns: tuple[str, ...]) -> tuple[str, int] | None:
-    """与待填清单共用空位识别；签字行里的纯下划线空位留给 R21。"""
+    """与待填清单共用空位识别；签章行里的空位留给 R21。"""
     for start, end, token, _ in find_tokens(body, patterns):
         line_start = body.rfind("\n", 0, start) + 1
         line_end = body.find("\n", end)
         if line_end < 0:
             line_end = len(body)
         line = body[line_start:line_end]
-        if _is_blank_mark(token) and _SIGN_WORDS.search(line):
+        if _SIGN_WORDS.search(line):
             continue
         return token, start
     return None

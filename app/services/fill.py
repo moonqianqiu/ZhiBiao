@@ -196,8 +196,13 @@ KEYWORDS: tuple[tuple[str, str], ...] = (
     ("统一社会信用代码", "credit_code"),
     ("投标人名称", "company_name"),
     ("投标人全称", "company_name"),
+    ("投标人", "company_name"),
+    ("投标供应商名称", "company_name"),
+    ("投标供应商全称", "company_name"),
+    ("投标供应商", "company_name"),
     ("供应商名称", "company_name"),
     ("供应商全称", "company_name"),
+    ("供应商", "company_name"),
     ("单位名称", "company_name"),
     ("公司名称", "company_name"),
     ("公司（单位）名称", "company_name"),
@@ -619,38 +624,33 @@ def _truthy_choice(value: str) -> bool | None:
     return None
 
 
-def apply_declaration_choices(
-    blocks: list[dict], profile: dict[str, str], facts: dict[str, str]
-) -> tuple[list[dict], int]:
-    """根据投标人企业属性勾选声明函中的单选条款（残疾人福利性单位声明函）。"""
-    is_welfare = _truthy_choice(profile.get("disabled_welfare_unit") or "")
-    if is_welfare is None:
-        return blocks, 0
-    text_blocks = [
-        (i, str(block.get("text") or ""))
-        for i, block in enumerate(blocks)
-        if block.get("type") == "text"
-    ]
-    no_idx = next((i for i, text in text_blocks if "不属于符合条件的残疾人福利性单位" in text), None)
-    yes_idx = next((i for i, text in text_blocks if "属于符合条件的残疾人福利性单位" in text and i != no_idx), None)
-    if no_idx is None or yes_idx is None:
-        return blocks, 0
+_DECL_START_HINTS = ("郑重声明", "根据《财政部", "财库〔2017〕141", "财库[2017]141")
+_DECL_SIGN_LINE = re.compile(
+    r"^(?:单位名称|公司名称|投标人|供应商|日期|盖章|签章|公章|法定代表人|授权代表|签字)"
+    r"[^\n]{0,24}[：:]"
+)
 
+
+def _apply_dual_welfare_choice(
+    blocks: list[dict],
+    no_idx: int,
+    yes_idx: int,
+    is_welfare: bool,
+    facts: dict[str, str],
+) -> tuple[list[dict], int]:
     out = [dict(block) for block in blocks]
     changed = 0
+    tenderer = (facts.get("tenderer") or "").strip()
+    project_name = (facts.get("project_name") or "").strip()
     if is_welfare:
         no_text = out[no_idx]["text"]
-        if no_text.lstrip().startswith("☑"):
-            pass
-        else:
+        if not no_text.lstrip().startswith("☑"):
             new_no = re.sub(r"^[□☐■☑]\s*", "□", no_text.lstrip())
             if new_no != no_text:
                 out[no_idx]["text"] = new_no
                 changed += 1
         yes_text = out[yes_idx]["text"].lstrip()
         new_yes = re.sub(r"^[□☐■☑]\s*", "☑", yes_text)
-        tenderer = (facts.get("tenderer") or "").strip()
-        project_name = (facts.get("project_name") or "").strip()
         if tenderer:
             updated = re.sub(r"[_＿]{2,}\s*单位", f"{tenderer}单位", new_yes, count=1)
             if updated != new_yes:
@@ -693,3 +693,72 @@ def apply_declaration_choices(
         out = [block for i, block in enumerate(out) if i not in dropped]
         changed += len(dropped)
     return out, changed
+
+
+def apply_declaration_choices(
+    blocks: list[dict], profile: dict[str, str], facts: dict[str, str]
+) -> tuple[list[dict], int]:
+    """根据投标人企业属性处理声明函。
+
+    支持两种模板：
+    1. 带“属于 / 不属于”两个勾选分支的残疾人福利性单位声明函；
+    2. 只印肯定声明正文、备注“若无则写无此情形”的模板（如直接从招标格式照录）。
+       资料为否时整段改为“无此情形”并保留落款，资料为是时回填招标人与项目名称。
+    """
+    is_welfare = _truthy_choice(profile.get("disabled_welfare_unit") or "")
+    if is_welfare is None:
+        return blocks, 0
+    text_blocks = [
+        (i, str(block.get("text") or ""))
+        for i, block in enumerate(blocks)
+        if block.get("type") == "text"
+    ]
+    no_idx = next((i for i, text in text_blocks if "不属于符合条件的残疾人福利性单位" in text), None)
+    yes_idx = next(
+        (i for i, text in text_blocks if "属于符合条件的残疾人福利性单位" in text and i != no_idx),
+        None,
+    )
+    if no_idx is not None and yes_idx is not None:
+        return _apply_dual_welfare_choice(blocks, no_idx, yes_idx, is_welfare, facts)
+
+    joined = "\n".join(text for _, text in text_blocks)
+    if (
+        no_idx is None
+        and yes_idx is None
+        and "残疾人福利性单位" in joined
+        and "郑重声明" in joined
+        and ("参加" in joined or "提供本单位" in joined)
+    ):
+        start = next(
+            (i for i, text in text_blocks if any(hint in text for hint in _DECL_START_HINTS)),
+            None,
+        )
+        if start is not None:
+            if is_welfare:
+                out = [dict(block) for block in blocks]
+                changed = 0
+                tenderer = (facts.get("tenderer") or "").strip()
+                project_name = (facts.get("project_name") or "").strip()
+                for i, text in text_blocks:
+                    if i < start:
+                        continue
+                    new_text = text
+                    if tenderer:
+                        new_text = re.sub(r"[_＿]{2,}\s*单位", f"{tenderer}单位", new_text, count=1)
+                    if project_name:
+                        new_text = re.sub(
+                            r"的\s*[_＿]{2,}\s*项目", f"的{project_name}项目", new_text, count=1
+                        )
+                    if new_text != text:
+                        out[i]["text"] = new_text
+                        changed += 1
+                return out, changed
+            head = [dict(block) for block in blocks[:start]]
+            signatures = [
+                dict(block)
+                for block in blocks[start:]
+                if block.get("type") == "text"
+                and _DECL_SIGN_LINE.match(str(block.get("text") or "").strip())
+            ]
+            return [*head, {"type": "text", "text": "无此情形。"}, *signatures], 1
+    return blocks, 0

@@ -147,3 +147,34 @@ def test_underscore_before_example_label_is_one_slot_and_idempotent() -> None:
     replaced = replace_occurrence(text, found[0].pattern, "某普惠活动项目", 0, found[0].offset)
     assert replaced == "清确认、提交、撤回、修改某普惠活动项目投标文件和处理有关事宜。"
     assert find_placeholders([_section([{"type": "text", "text": replaced}])]) == []
+
+def test_empty_electronic_seal_label_classified_as_sign() -> None:
+    sections = [_section([{"type": "text", "text": "投标人（企业电子章）："}])]
+    found = find_placeholders(sections)
+    assert len(found) == 1
+    assert found[0].kind == "sign"
+    assert found[0].pattern == "投标人（企业电子章）："
+
+
+def test_empty_bidder_full_name_label_is_detected() -> None:
+    sections = [_section([{"type": "text", "text": "投标人全称（加盖电子公章）："}])]
+    found = find_placeholders(sections)
+    assert len(found) == 1
+    assert found[0].pattern == "投标人全称（加盖电子公章）："
+    assert found[0].kind == "sign"
+
+
+def test_empty_legal_rep_or_agent_label_with_halfwidth_paren_is_detected() -> None:
+    sections = [
+        _section(
+            [
+                {"type": "text", "text": "投标人(企业电子章)：\n法定代表人或委托代理人(签字或签章)："}
+            ]
+        )
+    ]
+    found = find_placeholders(sections)
+    assert [p.pattern for p in found] == [
+        "投标人(企业电子章)：",
+        "法定代表人或委托代理人(签字或签章)：",
+    ]
+    assert all(p.kind == "sign" for p in found)

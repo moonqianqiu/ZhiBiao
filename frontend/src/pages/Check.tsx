@@ -632,6 +632,43 @@ export default function Check() {
     }
   }
 
+  async function autoFillHigh() {
+    if (!id || applyingFill) return;
+    setApplyingFill(true);
+    setError(null);
+    setNote(null);
+    try {
+      let items = fillPreview.filter((s) => s.confidence === "high");
+      if (!previewReady) {
+        const preview = await api.autofill(id, true, false);
+        setFillPreview(preview.items);
+        setPreviewReady(true);
+        items = preview.items.filter((s) => s.confidence === "high");
+      }
+      if (items.length === 0) {
+        setNote("暂无可自动回填的高置信项，请到待填清单人工补充。");
+        return;
+      }
+      const payload: FillApplyItem[] = items.map((s) => ({
+        section_id: s.section_id,
+        block_index: s.block_index,
+        row: s.row,
+        col: s.col,
+        pattern: s.pattern,
+        occurrence: s.occurrence,
+        offset: s.offset,
+        value: s.value,
+      }));
+      const result = await api.autofillSelected(id, payload);
+      const remaining = await refreshAfterFill();
+      setNote(`已自动回填 ${result.applied} 处高置信项，覆盖 ${result.sections} 章；待填清单还剩 ${remaining} 个空位。`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setApplyingFill(false);
+    }
+  }
+
   const slotTotal = Math.max(todoTotal, todos.length);
   const previewHigh = fillPreview.filter((s) => s.confidence === "high").length;
   const previewMedium = fillPreview.filter((s) => s.confidence === "medium").length;
@@ -1074,10 +1111,27 @@ export default function Check() {
                   <td className="muted pre">
                     {i.suggestion || i.reason || "—"}
                     {i.rule_id === "R24" && i.state !== "pass" && slotTotal > 0 && (
-                      <div>
-                        <button type="button" className="issue-todo-btn" onClick={() => selectTab("todo")}>
-                          去待填清单（{slotTotal}）→
-                        </button>
+                      <div className="r24-actions">
+                        <div className="muted small">
+                          {previewReady
+                            ? `可自动回填 ${previewHigh} 处 · 需人工确认 ${Math.max(slotTotal - previewHigh, 0)} 处`
+                            : "正在分析可自动回填项…"}
+                        </div>
+                        <div>
+                          <button type="button" className="issue-todo-btn" onClick={() => selectTab("todo")}>
+                            去待填清单（{slotTotal}）→
+                          </button>
+                          {previewReady && previewHigh > 0 && (
+                            <button
+                              type="button"
+                              className="ai-fix-btn"
+                              disabled={applyingFill}
+                              onClick={() => void autoFillHigh()}
+                            >
+                              {applyingFill ? "回填中…" : `一键回填可用项（${previewHigh}）`}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
                     {i.state === "must_fix" && RULE_AI_FIXABLE.has(i.rule_id) && (

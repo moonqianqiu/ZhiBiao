@@ -211,6 +211,34 @@ def test_r21_signature_placeholder() -> None:
     assert r21_signature.rule.evaluate(ctx)[0].state is State.MUST_FIX
 
 
+def test_r21_signature_empty_label() -> None:
+    ctx = _ctx(
+        sections=[
+            SectionView(id=1, title="法定代表人授权书", body="投标人（企业电子章）："),
+            SectionView(id=2, title="授权委托书", body="供应商（电子签章）："),
+        ]
+    )
+    results = r21_signature.rule.evaluate(ctx)
+    assert results[0].state is State.MUST_FIX
+    assert len(results[0].locations or []) == 2
+
+
+def test_r21_does_not_match_ordinary_sentence_ending_with_colon() -> None:
+    ctx = _ctx(
+        sections=[SectionView(id=1, title="投标函", body="据此函，签字代表宣布同意如下：")]
+    )
+    assert r21_signature.rule.evaluate(ctx) == []
+
+
+def test_r21_filled_company_name_not_flagged() -> None:
+    ctx = _ctx(
+        sections=[
+            SectionView(id=1, title="投标函", body="投标人全称（加盖电子公章）：北京示例环境科技有限公司")
+        ]
+    )
+    assert r21_signature.rule.evaluate(ctx) == []
+
+
 def test_r21_seal_on_page_clears_placeholder() -> None:
     """扫描件回填时文字层里盖章位当然还是空的，但页面上有章，就不该报“未落实”。"""
     ctx = _ctx(

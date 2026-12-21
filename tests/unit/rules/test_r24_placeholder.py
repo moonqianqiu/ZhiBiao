@@ -44,6 +44,20 @@ def test_signature_blank_not_counted() -> None:
     assert rule.evaluate(ctx) == []
 
 
+def test_signature_empty_label_not_counted() -> None:
+    """“投标人（企业电子章）：”这类空标签归 R21，不算待填占位符。"""
+    ctx = CheckContext(
+        sections=[
+            SectionView(
+                id=1,
+                title="法定代表人授权书",
+                body="投标人（企业电子章）：\n供应商（电子签章）：",
+            ),
+        ]
+    )
+    assert rule.evaluate(ctx) == []
+
+
 def test_blank_after_signature_line_still_counted() -> None:
     """同一章里签字位之外还有真占位符时照报，别因为跳过签字行把整章放过。"""
     ctx = CheckContext(

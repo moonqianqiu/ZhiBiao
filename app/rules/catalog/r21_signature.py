@@ -16,7 +16,20 @@ from app.rules._text import chapter_lister, snippet
 from app.rules.base import RuleResult, State, fix
 from app.rules.context import CheckContext
 
-PATTERN = re.compile(r"(?:签字|盖章|签章)[^\n]{0,24}(?:【待填写[^】]*】|__{2,}|（\s*）|\(\s*\))")
+PATTERN = re.compile(
+    r"(?:签字|签名|盖章|签章|公章|电子章|印章)[^\n]{0,24}"
+    r"(?:【待填写[^】]*】|__{2,}|（\s*）|\(\s*\))"
+)
+# 只有签章标签、后面没有填写内容的空行，如“投标人（企业电子章）：”
+EMPTY_LABEL = re.compile(
+    r"^[ \t]*[^：:\n]{0,16}(?:签字|签名|盖章|签章|公章|电子章|印章)"
+    r"[^\n：:]{0,6}[：:][ \t]*$",
+    re.MULTILINE,
+)
+
+
+def _first_match(body: str) -> re.Match[str] | None:
+    return PATTERN.search(body) or EMPTY_LABEL.search(body)
 
 
 class SignatureRule:
@@ -25,7 +38,7 @@ class SignatureRule:
     severity = "minor"
 
     def evaluate(self, ctx: CheckContext) -> list[RuleResult]:
-        hits = [(sec, m) for sec in ctx.sections if (m := PATTERN.search(sec.body or ""))]
+        hits = [(sec, m) for sec in ctx.sections if (m := _first_match(sec.body or ""))]
         if not hits:
             return []
 

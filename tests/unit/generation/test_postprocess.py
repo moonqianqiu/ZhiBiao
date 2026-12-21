@@ -41,6 +41,15 @@ def test_normalizes_placeholders() -> None:
     assert any("占位符" in w for w in warnings)
 
 
+def test_rewrites_resource_count_placeholder() -> None:
+    body = "我公司拟投入本项目运输车辆共【待填写】辆，车辆类型包括厢式货车；另投入【待填写】名配送人员。"
+    out, warnings, _ = run(body, target=100)
+    assert "【待填写】" not in out
+    assert "按项目需求配置" in out
+    assert "满足项目需求的配送人员" in out
+    assert any("资源数量占位" in w for w in warnings)
+
+
 def test_banned_word_marks_failed() -> None:
     _, warnings, status = run("如不满足将导致废标。", target=100)
     assert status == "failed"

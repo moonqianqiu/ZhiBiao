@@ -999,6 +999,15 @@ class WorkflowRunner:
             log.warning("auto tech params failed: %s", exc)
             tech_note = f"技术参数自动提取失败：{exc}"
 
+        choice_note = ""
+        try:
+            choice_res = pipeline.apply_profile_choices(tender_id, refresh=False)
+            if choice_res.get("replaced"):
+                choice_note = f"按投标人资料处理条件声明函 {choice_res['replaced']} 处（{choice_res['sections']} 章）"
+        except Exception as exc:  # noqa: BLE001 - 声明函处理失败不阻断规则检查
+            log.warning("auto declaration choices failed: %s", exc)
+            choice_note = f"条件声明函自动处理失败：{exc}"
+
         self.report(56, "运行规则检查与合规校验")
         with SessionLocal() as session, session.begin():
             run = session.get(store.WorkflowRun, run_id)
@@ -1012,6 +1021,15 @@ class WorkflowRunner:
                     tech_note,
                     {"note": tech_note},
                     level="warn" if "失败" in tech_note or "未提取" in tech_note else "info",
+                )
+            if choice_note:
+                store.add_event(
+                    session,
+                    run.id,
+                    "declaration_choices_auto",
+                    choice_note,
+                    {"note": choice_note},
+                    level="warn" if "失败" in choice_note else "info",
                 )
             extract = pipeline.read_artifact(tender_id, "extract") or {}
             outline = pipeline.read_artifact(tender_id, "outline") or {}
