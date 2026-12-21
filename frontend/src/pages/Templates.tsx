@@ -420,7 +420,7 @@ export default function Templates() {
                   <div className="tpl-card-actions">
                     <button
                       type="button"
-                      className="button primary-ghost small tpl-preview-btn"
+                      className="button ghost small tpl-preview-btn"
                       onClick={() => void openPreview(item)}
                     >
                       样例预览
