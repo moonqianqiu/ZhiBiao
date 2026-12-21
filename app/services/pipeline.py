@@ -298,8 +298,9 @@ def run_ocr(
     # 扫描页判定要和 /ocr 状态接口用同一份文本：入库文本已去掉页眉页脚，
     # 而原始 PDF 文本层里扫描页常只剩「公开公平公正诚信 + 页码」这类页眉页脚（≥6 个汉字），
     # 直接读原始文本层会把它们判成有文本层，OCR 一启动就报“没有需要 OCR 的扫描页”。
+    # 同时要求页面上确实有大幅图片：空白页、卷首页、只有「附件：」的标题页不算扫描页。
     if db_pages:
-        scanned = ocr.scanned_pages_in_texts(db_pages, cfg)
+        scanned = ocr.scanned_pages_in_pdf(pdf_path, cfg, texts=db_pages)
     else:
         scanned = ocr.scanned_pages_in_pdf(pdf_path, cfg)
     pending = ocr.pending_scanned(scanned, prev)

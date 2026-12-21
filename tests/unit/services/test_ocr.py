@@ -29,12 +29,26 @@ from app.services import documents, knowledge, ocr, pipeline
 from app.services import tenders as tenders_admin
 
 
-def _pdf(path: Path, pages: list[list[str] | None]) -> Path:
-    """pages 里 None 表示纯空白页（没有文本层，模拟扫描页）。"""
+def _scan_png() -> bytes:
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 8, 8), False)
+    pix.clear_with(255)
+    return pix.tobytes("png")
+
+
+def _pdf(
+    path: Path,
+    pages: list[list[str] | None],
+    *,
+    image_pages: set[int] | None = None,
+) -> Path:
+    """pages 里 None 表示整页扫描图（无文本层、有整页图片）。"""
     path.parent.mkdir(parents=True, exist_ok=True)
+    scan_png = _scan_png()
     doc = pymupdf.open()
-    for lines in pages:
+    for idx, lines in enumerate(pages, start=1):
         page = doc.new_page()
+        if lines is None or (image_pages and idx in image_pages):
+            page.insert_image(page.rect, stream=scan_png)
         y = 72
         for line in lines or []:
             page.insert_text((72, y), line, fontname="china-s", fontsize=12)
@@ -98,9 +112,12 @@ def test_scanned_pages_threshold_and_pending() -> None:
         (4, "字" * 25),
         (5, "10 技术方案（格式自拟）"),
     ]
-    assert ocr.scanned_pages_in_texts(pairs, cfg) == [2, 3]
-    assert ocr.is_scanned_text("10 技术方案（格式自拟）", cfg) is False
-    assert ocr.scanned_pages_in_texts([(1, "  "), (2, "短"), (3, "字" * 30)], cfg) == [1, 2]
+    image_pages = {2, 3, 5}
+    assert ocr.scanned_pages_in_texts(pairs, cfg, image_pages=image_pages) == [2, 3]
+    assert ocr.is_thin_text("10 技术方案（格式自拟）", cfg) is False
+    assert ocr.is_scanned_page("", cfg, has_image=True) is True
+    assert ocr.is_scanned_page("", cfg, has_image=False) is False
+    assert ocr.scanned_pages_in_texts([(1, "  "), (2, "短"), (3, "字" * 30)], cfg, image_pages={1, 2}) == [1, 2]
     # 已成功 / 明确识别为空的页不再提示；失败页不在 meta 里，允许重试
     meta = {"pages": [2], "empty": [3], "failed": [{"page": 4, "error": "timeout"}]}
     assert ocr.pending_scanned([2, 3, 4, 5], meta) == [4, 5]
@@ -220,7 +237,44 @@ def test_pdf_page_texts_and_scanned_detection(tmp_path) -> None:
     )
     texts = ocr.pdf_page_texts(pdf)
     assert len(texts) == 3
-    assert ocr.scanned_pages_in_pdf(pdf, cfg) == [2, 3]
+    assert ocr.scanned_pages_in_pdf(pdf, cfg) == [2], "短标题页没有大幅图片，不算扫描页"
+
+
+def test_scanned_detection_ignores_blank_and_divider_pages(tmp_path) -> None:
+    """空白页、卷首页、只有「附件：」的标题页即使没有文本，也不算扫描页。"""
+    cfg = _cfg(ocr_page_min_chars=20)
+    pdf = _pdf(
+        tmp_path / "real-mix.pdf",
+        [
+            ["公开公平公正诚信", "11"],
+            ["附件："],
+            [],
+            ["第一卷"],
+            ["公开公平公正诚信", "68"],
+        ],
+        image_pages={1},
+    )
+    # 模拟入库清洗：去掉页眉页脚后，第 1 页和第 5 页正文为空；只有这两页有整页图片
+    texts = [(1, ""), (2, "附件："), (3, ""), (4, "第一卷"), (5, "")]
+    assert ocr.scanned_pages_in_pdf(pdf, cfg, texts=texts) == [1]
+
+
+def test_page_image_ratio_respects_coverage_threshold(tmp_path) -> None:
+    scan_png = _scan_png()
+    doc = pymupdf.open()
+    page = doc.new_page()
+    assert ocr.page_has_scan_image(page) is False
+    page.insert_image(page.rect, stream=scan_png)
+    assert ocr.page_has_scan_image(page) is True
+    assert ocr.page_image_ratio(page) == pytest.approx(1.0)
+    # 小图标只占页面一小角，不应当作扫描页图片
+    doc2 = pymupdf.open()
+    page2 = doc2.new_page()
+    page2.insert_image(pymupdf.Rect(0, 0, 50, 50), stream=scan_png)
+    assert ocr.page_image_ratio(page2) < ocr.SCAN_IMAGE_MIN_RATIO
+    assert ocr.page_has_scan_image(page2) is False
+    doc.close()
+    doc2.close()
 
 
 # ---- parse 合并 -----------------------------------------------------------------
@@ -333,6 +387,7 @@ def test_pipeline_run_ocr_uses_stored_pages_when_pdf_has_header_only_scan(tmp_pa
     pdf = _pdf(
         tmp_path / "scan-header.pdf",
         [["公开公平公正诚信", "1"], ["公开公平公正诚信", "2"], ["公开公平公正诚信", "3"]],
+        image_pages={1, 2, 3},
     )
     cfg = _cfg(upload_dir=tmp_path / "uploads")
     with SessionLocal() as session, session.begin():

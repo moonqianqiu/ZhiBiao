@@ -362,9 +362,13 @@ def ocr_status(tender_id: UUID, session: Session = Depends(get_session)) -> OcrS
         select(Page.page_no, Page.text).where(Page.tender_id == tender_id).order_by(Page.page_no)
     ).all()
     meta_ocr = (tender.meta or {}).get("ocr") or None
-    pending = ocr.pending_scanned(
-        ocr.scanned_pages_in_texts([(no, text or "") for no, text in rows], cfg), meta_ocr
+    pdf_path = Path(str((tender.meta or {}).get("pdf_path") or ""))
+    scanned = (
+        ocr.scanned_pages_in_pdf(pdf_path, cfg, texts=[(no, text or "") for no, text in rows])
+        if pdf_path.is_file()
+        else []
     )
+    pending = ocr.pending_scanned(scanned, meta_ocr)
     return OcrStatusOut(
         available=ok,
         reason=reason,
@@ -411,7 +415,12 @@ def start_ocr(
         raise HTTPException(status_code=409, detail="还没有解析出页面，等初次解析完成后再试")
     meta_ocr = (tender.meta or {}).get("ocr")
     pending = ocr.pending_scanned(
-        ocr.scanned_pages_in_texts([(no, text or "") for no, text in rows], cfg), meta_ocr
+        ocr.scanned_pages_in_pdf(
+            Path(str((tender.meta or {}).get("pdf_path") or "")),
+            cfg,
+            texts=[(no, text or "") for no, text in rows],
+        ),
+        meta_ocr,
     )
     if not pending:
         raise HTTPException(

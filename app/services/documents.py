@@ -172,6 +172,9 @@ def add_document(
         path.unlink(missing_ok=True)
         raise DocumentParseFailed(f"解析失败：{type(exc).__name__}: {exc}") from exc
 
+    scanned_pages = ocr.scanned_pages_in_pdf(
+        path, settings, texts=[(p.page_no, p.text) for p in parsed.pages]
+    )
     doc = TenderDocument(
         id=doc_id,
         tender_id=tender.id,
@@ -185,8 +188,9 @@ def add_document(
         meta={
             "size": len(data),
             "warnings": parsed.warnings,
-            # 文本层太薄基本就是扫描件：不自动 OCR（页面图片出境），只在界面上提示、等用户手动点
-            "scanned": any(w.startswith("scanned_unsupported") for w in parsed.warnings),
+            # 文本层太薄且有整页图片才算扫描件：不自动 OCR（页面图片出境），
+            # 只在界面上提示、等用户手动点
+            "scanned": bool(scanned_pages),
         },
     )
     session.add(doc)
@@ -259,13 +263,17 @@ def document_sections(session: Session, document_id: UUID) -> list[DocumentSecti
 
 
 def scanned_page_nos(session: Session, document_id: UUID, cfg: Settings | None = None) -> list[int]:
-    """附件里仍没有文本层的页（OCR 写回后就不再算扫描页）。"""
+    """附件里仍没有文本层、且页面确有大幅图片的页（OCR 写回后就不再算扫描页）。"""
+    doc = session.get(TenderDocument, document_id)
+    path = Path(doc.pdf_path or "") if doc is not None else Path()
+    if doc is None or not path.is_file():
+        return []
     rows = session.execute(
         select(DocumentPage.page_no, DocumentPage.text)
         .where(DocumentPage.document_id == document_id)
         .order_by(DocumentPage.page_no)
     ).all()
-    return ocr.scanned_pages_in_texts([(no, text or "") for no, text in rows], cfg)
+    return ocr.scanned_pages_in_pdf(path, cfg, texts=[(no, text or "") for no, text in rows])
 
 
 def ocr_document(

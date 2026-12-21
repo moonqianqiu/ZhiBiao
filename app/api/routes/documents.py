@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -34,9 +35,12 @@ def _doc_out(
     settings = cfg or get_settings()
     meta = doc.meta or {}
     ocr_meta = meta.get("ocr") or None
+    pdf_path = Path(str(doc.pdf_path or ""))
     if doc.doc_type == "main":
         tender = session.get(Tender, doc.tender_id)
         ocr_meta = ((tender.meta or {}).get("ocr") if tender is not None else None) or None
+        if tender is not None and (tender.meta or {}).get("pdf_path"):
+            pdf_path = Path(str((tender.meta or {}).get("pdf_path")))
         rows = session.execute(
             select(Page.page_no, Page.text).where(Page.tender_id == doc.tender_id)
         ).all()
@@ -46,8 +50,15 @@ def _doc_out(
                 DocumentPage.document_id == doc.id
             )
         ).all()
-    scanned = ocr.pending_scanned(
-        ocr.scanned_pages_in_texts([(no, text or "") for no, text in rows], settings), ocr_meta
+    scanned = (
+        ocr.pending_scanned(
+            ocr.scanned_pages_in_pdf(
+                pdf_path, settings, texts=[(no, text or "") for no, text in rows]
+            ),
+            ocr_meta,
+        )
+        if pdf_path.is_file()
+        else []
     )
     return TenderDocumentOut(
         id=doc.id,

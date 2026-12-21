@@ -116,11 +116,17 @@ def clean_ocr_text(raw: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def is_scanned_text(text: str | None, cfg: Settings | None = None) -> bool:
-    """页面文本过短且没有成段中文/英文时，才视为无文本层。
+# 扫描页的图像面积覆盖率下限：低于它多半是空白页、目录线条或小图标，
+# 不能因为清洗掉页眉页脚后没剩几个字就送去做 OCR。
+SCAN_IMAGE_MIN_RATIO = 0.2
+
+
+def is_thin_text(text: str | None, cfg: Settings | None = None) -> bool:
+    """页面可抽取文本是否过少（没有成段中文/英文）。
 
     PDF 里常见的短章节页（如「10 技术方案（格式自拟）」）只有十几个字，
     但文本层是真实存在的，不能按固定字数阈值误判成扫描件。
+    这里只判断文本层；是否算扫描页还要结合页面上有没有大幅图片。
     """
     settings = cfg or get_settings()
     raw = (text or "").strip()
@@ -130,10 +136,47 @@ def is_scanned_text(text: str | None, cfg: Settings | None = None) -> bool:
     return len(letters) < 6
 
 
-def scanned_pages_in_texts(pairs: Iterable[tuple[int, str]], cfg: Settings | None = None) -> list[int]:
-    """哪些页没有文本层：入参是 (页码, 文本)，返回升序页码。"""
+def page_image_ratio(page: pymupdf.Page) -> float:
+    """页面被栅格图片覆盖的面积占比（重叠图片合并计一次，结果封顶 1.0）。"""
+    page_rect = page.rect
+    area = abs(page_rect.get_area())
+    if area <= 0:
+        return 0.0
+    covered = 0.0
+    for info in page.get_image_info(xrefs=True):
+        bbox = info.get("bbox")
+        if not bbox:
+            continue
+        rect = pymupdf.Rect(bbox) & page_rect
+        if not rect.is_empty:
+            covered += abs(rect.get_area())
+    return min(covered, area) / area
+
+
+def page_has_scan_image(page: pymupdf.Page, *, min_ratio: float = SCAN_IMAGE_MIN_RATIO) -> bool:
+    """页面是否有足够大的栅格图片，可视为扫描页的候选。"""
+    return page_image_ratio(page) >= min_ratio
+
+
+def is_scanned_page(text: str | None, cfg: Settings | None = None, *, has_image: bool) -> bool:
+    """文本层过少且页面有大幅图片，才算扫描页。"""
+    return has_image and is_thin_text(text, cfg)
+
+
+def scanned_pages_in_texts(
+    pairs: Iterable[tuple[int, str]],
+    cfg: Settings | None = None,
+    *,
+    image_pages: Iterable[int],
+) -> list[int]:
+    """在给定文本页中筛出扫描页：文本过少且该页在 image_pages 里（有大幅图片）。"""
     settings = cfg or get_settings()
-    return sorted(no for no, text in pairs if is_scanned_text(text, settings))
+    with_image = {int(no) for no in image_pages}
+    return sorted(
+        int(no)
+        for no, text in pairs
+        if int(no) in with_image and is_thin_text(text, settings)
+    )
 
 
 def pdf_page_texts(pdf_path: str | Path) -> list[str]:
@@ -145,8 +188,36 @@ def pdf_page_texts(pdf_path: str | Path) -> list[str]:
         doc.close()
 
 
-def scanned_pages_in_pdf(pdf_path: str | Path, cfg: Settings | None = None) -> list[int]:
-    return scanned_pages_in_texts(enumerate(pdf_page_texts(pdf_path), start=1), cfg)
+def scanned_pages_in_pdf(
+    pdf_path: str | Path,
+    cfg: Settings | None = None,
+    *,
+    texts: Iterable[tuple[int, str]] | None = None,
+) -> list[int]:
+    """PDF 里真正的扫描页：文本过少，且该页确实有大幅栅格图片。
+
+    ``texts`` 可传入入库后的清洗页文本；PDF 文本层里扫描页常只剩页眉页脚
+    （如「公开公平公正诚信」+ 页码），用清洗后的文本才能识别出这些页；
+    但空白页、卷首页、只有「附件：」的标题页没有大幅图片，不能再算扫描页。
+    """
+    settings = cfg or get_settings()
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        pairs = (
+            [(int(no), text or "") for no, text in texts]
+            if texts is not None
+            else [(i, page.get_text("text", flags=TEXT_FLAGS) or "") for i, page in enumerate(doc, start=1)]
+        )
+        image_pages: set[int] = set()
+        for no, text in pairs:
+            no = int(no)
+            if no in image_pages or not is_thin_text(text, settings):
+                continue
+            if 1 <= no <= doc.page_count and page_has_scan_image(doc[no - 1]):
+                image_pages.add(no)
+        return scanned_pages_in_texts(pairs, settings, image_pages=image_pages)
+    finally:
+        doc.close()
 
 
 def processed_pages(meta_ocr: dict[str, Any] | None) -> set[int]:

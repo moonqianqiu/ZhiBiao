@@ -303,11 +303,6 @@ def save_document(
         pdf_texts, segments = _extract_pdf_pages(data)
     else:
         segments = extract_segments(filename, data)
-    scanned_pages = (
-        ocr.scanned_pages_in_texts(list(enumerate(pdf_texts, start=1)), cfg)
-        if pdf_texts is not None
-        else []
-    )
     chunk_rows: list[dict] = []
     for segment in segments:
         chunk_rows.extend(chunk_segment(segment))
@@ -322,6 +317,13 @@ def save_document(
     doc_id = uuid4()
     path = cfg.knowledge_dir / f"{doc_id}{ext}"
     path.write_bytes(data)
+    scanned_pages = (
+        ocr.scanned_pages_in_pdf(
+            path, cfg, texts=list(enumerate(pdf_texts, start=1))
+        )
+        if pdf_texts is not None
+        else []
+    )
 
     meta: dict[str, Any] = {
         "pages": len({c["page"] for c in chunk_rows if c["page"] is not None}),
@@ -472,7 +474,9 @@ def ocr_document(
 
     texts = _pdf_texts(path.read_bytes())
     prev = (doc.meta or {}).get("ocr") or {}
-    scanned = ocr.scanned_pages_in_texts(list(enumerate(texts, start=1)), settings)
+    scanned = ocr.scanned_pages_in_pdf(
+        path, settings, texts=list(enumerate(texts, start=1))
+    )
     pending = ocr.pending_scanned(scanned, prev)
     limit = max(int(settings.ocr_max_pages), 1)
     targets = pending[:limit]
