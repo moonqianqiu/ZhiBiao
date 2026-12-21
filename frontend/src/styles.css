@@ -1543,6 +1543,207 @@ button.ghost:hover {
 .donut-center strong { font-size: 24px; font-variant-numeric: tabular-nums; }
 .donut-center span { font-size: 11px; color: var(--muted); }
 
+/* ---- 问题总览 ---- */
+.problem-overview {
+  padding: 18px 20px;
+}
+.overview-head {
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.overview-head h2 {
+  margin: 0 0 4px;
+}
+.overview-head p {
+  margin: 0;
+  line-height: 1.6;
+}
+.overview-gate {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.overview-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 18px;
+}
+@media (max-width: 900px) {
+  .overview-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .overview-cards { grid-template-columns: minmax(0, 1fr); }
+}
+.overview-card {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: #fbfcff;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+.overview-card:hover {
+  border-color: #bfd0f7;
+  box-shadow: 0 8px 18px -14px rgba(47, 92, 255, 0.45);
+  transform: translateY(-1px);
+}
+.overview-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.overview-card small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.overview-card strong {
+  font-size: 24px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.overview-card em {
+  font-style: normal;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.overview-card.ok {
+  border-color: #cbe7db;
+  background: #f7fcf9;
+}
+.overview-card.ok strong { color: var(--ok); }
+.overview-card.bad {
+  border-color: #f3c8c2;
+  background: #fff8f7;
+}
+.overview-card.bad strong { color: var(--bad); }
+.overview-card.warn {
+  border-color: #f2d9b5;
+  background: #fffbf4;
+}
+.overview-card.warn strong { color: var(--warn); }
+.overview-card.info {
+  border-color: #cfdcff;
+  background: #f7f9ff;
+}
+.overview-card.info strong { color: var(--accent); }
+.overview-card.muted strong { color: var(--muted); }
+.overview-list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 4px 0 10px;
+}
+.overview-list-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.overview-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.overview-item {
+  border: 1px solid var(--line);
+  border-left: 4px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fff;
+}
+.overview-item.bad {
+  border-left-color: var(--bad);
+  background: #fffafa;
+}
+.overview-item.warn {
+  border-left-color: var(--warn);
+  background: #fffdf8;
+}
+.overview-item.info {
+  border-left-color: var(--accent);
+  background: #f7f9ff;
+}
+.overview-item.muted {
+  border-left-color: #cbd5e1;
+  background: #fafbfc;
+}
+.ov-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ov-source {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #4b5563;
+  white-space: nowrap;
+}
+.ov-item-title {
+  font-size: 13.5px;
+  line-height: 1.55;
+  flex: 1;
+  min-width: 220px;
+}
+.ov-item-detail {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #4b5563;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+.ov-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.ov-meta-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ov-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #2f6feb;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.link-button:hover {
+  text-decoration: underline;
+}
+#issues-detail,
+#anonymity-detail {
+  scroll-margin-top: 16px;
+}
+
 /* ---- 大纲结构 ---- */
 .structure-panel { padding-bottom: 16px; }
 
@@ -3714,6 +3915,11 @@ button.ghost:hover {
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 10px;
+}
+.dup-list-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .dup-list h3 {
   margin: 0;

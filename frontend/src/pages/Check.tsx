@@ -14,9 +14,7 @@ import {
   type TechParamItem,
 } from "../api";
 import AnonymityPanel from "../components/AnonymityPanel";
-import Donut from "../components/Donut";
 import FillPreviewModal from "../components/FillPreviewModal";
-import { IconAlert, IconCheck, IconHelp, IconShield } from "../components/Icons";
 import PlaceholderWorkbench from "../components/PlaceholderWorkbench";
 import SourcePageLink from "../components/SourcePageLink";
 import TenderHeader from "../components/TenderHeader";
@@ -42,20 +40,22 @@ function isCheckTab(value: string | null): value is CheckTab {
   return CHECK_TABS.some((t) => t.key === value);
 }
 
-const RULE_FAMILIES: Array<{ name: string; from: number; to: number }> = [
-  { name: "完整性", from: 1, to: 3 },
-  { name: "一致性", from: 4, to: 8 },
-  { name: "资格", from: 9, to: 11 },
-  { name: "响应", from: 12, to: 14 },
-  { name: "报价", from: 15, to: 17 },
-  { name: "格式", from: 18, to: 21 },
-  { name: "文本", from: 22, to: 24 },
-];
+type OverviewTone = "bad" | "warn" | "info" | "muted";
 
-function ruleNumber(ruleId: string) {
-  const n = Number(ruleId.replace(/\D/g, ""));
-  return Number.isFinite(n) ? n : 0;
-}
+type OverviewEntry = {
+  key: string;
+  source: string;
+  title: string;
+  detail?: string;
+  meta?: string;
+  level?: string;
+  tone: OverviewTone;
+  rank: number;
+  filter?: Filter;
+  rowId?: string;
+  href?: string;
+  scrollTarget?: string;
+};
 
 export default function Check() {
   const { id } = useParams();
@@ -142,6 +142,7 @@ export default function Check() {
   async function loadAnonymity() {
     if (!id) return;
     setAnonLoading(true);
+    setAnon(null);
     try {
       setAnon(await api.anonymity(id));
     } catch (e) {
@@ -274,19 +275,113 @@ export default function Check() {
   const unvN = stats?.unverifiable ?? 0;
   const ruleTotal = stats?.total ?? passN + mustN + unvN;
   const issueBadge = mustN + findings.length;
-  const familyRows = RULE_FAMILIES.map((f) => {
-    const rows = items.filter((i) => {
-      const n = ruleNumber(i.rule_id);
-      return n >= f.from && n <= f.to;
+
+  const anonItems = (anon?.items ?? []).filter((item) => item.key !== "duplicates");
+  const anonActive = anonItems.filter((item) => item.risk !== "pass");
+  const anonHigh = anonActive.filter((item) => item.risk === "high").length;
+  const anonAttention = anonActive.filter((item) => item.risk === "medium" || item.risk === "low").length;
+  const duplicates = anon?.duplicates ?? [];
+  const duplicateStats = { content: 0, format: 0, template: 0, exact: 0, similar: 0 };
+  for (const group of duplicates) {
+    const category = group.category || "content";
+    if (category === "format") duplicateStats.format += 1;
+    else if (category === "template") duplicateStats.template += 1;
+    else duplicateStats.content += 1;
+    if (group.kind === "exact") duplicateStats.exact += 1;
+    else duplicateStats.similar += 1;
+  }
+
+  const overviewEntries: OverviewEntry[] = [];
+  for (const issue of items) {
+    if (issue.state === "pass") continue;
+    const locations = issue.locations ?? [];
+    const meta = locations.length
+      ? locations.length === 1
+        ? secLabel(locations[0].section_id)
+        : `${secLabel(locations[0].section_id)} 等 ${locations.length} 处`
+      : issue.page
+        ? `第 ${issue.page} 页`
+        : "";
+    overviewEntries.push({
+      key: `rule-${issue.id}`,
+      source: issue.rule_id,
+      title: issue.message,
+      detail: issue.suggestion || issue.reason || "",
+      meta,
+      level: STATE_TEXT[issue.state] ?? issue.state,
+      tone: issue.state === "must_fix" ? "bad" : "warn",
+      rank: issue.state === "must_fix" ? 0 : 2,
+      filter: "all",
+      rowId: `issue-row-${issue.id}`,
     });
-    return {
-      ...f,
-      total: rows.length,
-      pass: rows.filter((r) => r.state === "pass").length,
-      must: rows.filter((r) => r.state === "must_fix").length,
-      unv: rows.filter((r) => r.state === "unverifiable").length,
-    };
+  }
+  findings.forEach((finding, idx) => {
+    const sec = sections.find((s) => s.seq === finding.section_seq);
+    const meta: string[] = [];
+    if (finding.category) meta.push(finding.category);
+    if (finding.quote) meta.push(`原文：“${finding.quote}”`);
+    overviewEntries.push({
+      key: `ai-${finding.section_seq}-${idx}`,
+      source: "AI 审查",
+      title: `第 ${finding.section_seq} 章${sec ? `《${sec.title}》` : ""}：${finding.issue}`,
+      detail: finding.suggestion ? `建议：${finding.suggestion}` : "",
+      meta: meta.join(" · "),
+      level: `${SEV_TEXT[finding.severity] ?? finding.severity}风险${review?.stale ? " · 已过期" : ""}`,
+      tone: finding.severity === "high" ? "bad" : finding.severity === "medium" ? "warn" : "info",
+      rank: finding.severity === "high" ? 0 : finding.severity === "medium" ? 1 : 2,
+      filter: "all",
+      rowId: `ai-row-${idx}`,
+      href: id && sec ? `/tenders/${id}/outline?section=${sec.id}` : undefined,
+    });
   });
+  for (const item of anonActive) {
+    const loc = item.locations?.[0];
+    const snippet = loc?.snippet
+      ? `${loc.where}：${loc.snippet.slice(0, 80)}${loc.snippet.length > 80 ? "…" : ""}`
+      : loc?.where || "";
+    overviewEntries.push({
+      key: `anon-${item.key}`,
+      source: "暗标自检",
+      title: `${item.label}${item.count > 0 ? `（${item.count} 处）` : ""}`,
+      detail: [item.message, item.suggestion ? `建议：${item.suggestion}` : ""].filter(Boolean).join("\n"),
+      meta: snippet,
+      level: item.risk === "high" ? "高风险" : item.risk === "medium" ? "中风险" : "提醒",
+      tone: item.risk === "high" ? "bad" : item.risk === "medium" ? "warn" : "info",
+      rank: item.risk === "high" ? 0 : item.risk === "medium" ? 1 : 2,
+      href: id && loc?.section_id ? `/tenders/${id}/outline?section=${loc.section_id}` : undefined,
+      scrollTarget: "anonymity-detail",
+    });
+  }
+  duplicates.forEach((group, idx) => {
+    const loc = group.locations?.[0];
+    const category = group.category || "content";
+    const categoryLabel =
+      group.category_label || (category === "format" ? "格式章重复" : category === "template" ? "模板说明重复" : "正文实质重复");
+    const kindLabel = group.kind === "exact" ? "完全重复" : "高相似";
+    const similar = group.kind === "similar" ? ` · 相似度 ${Math.round((group.similarity || 0) * 100)}%` : "";
+    overviewEntries.push({
+      key: `dup-${group.id || idx}`,
+      source: "内部重复",
+      title: `${categoryLabel} · ${kindLabel}（出现 ${group.count} 次${similar}）`,
+      detail: group.preview || "",
+      meta: loc ? `${loc.where}${group.locations.length > 1 ? ` 等 ${group.locations.length} 处` : ""}` : "",
+      level: kindLabel,
+      tone: category === "content" ? "warn" : category === "format" ? "info" : "muted",
+      rank: category === "content" ? 1 : 2,
+      href: id && loc?.section_id ? `/tenders/${id}/outline?section=${loc.section_id}` : undefined,
+      scrollTarget: "anonymity-detail",
+    });
+  });
+  overviewEntries.sort((a, b) => a.rank - b.rank);
+
+  function scrollToId(target: string) {
+    window.setTimeout(() => document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
+  }
+
+  function openDetails(rowId: string, nextFilter: Filter) {
+    setFilter(nextFilter);
+    scrollToId(rowId);
+  }
 
   async function saveQuote() {
     if (!id) return;
@@ -389,6 +484,47 @@ export default function Check() {
   const previewLow = fillPreview.filter((s) => s.confidence === "low").length;
   const previewManual = Math.max(slotTotal - fillPreview.length, 0);
   const barPct = (n: number) => `${slotTotal > 0 ? Math.min(100, (n / slotTotal) * 100) : 0}%`;
+  const anonPassed = anonItems.filter((item) => item.risk === "pass");
+  const anonReady = !!anon && !anon.not_ready && !anon.error;
+  const reviewCardTone =
+    reviewLoading || !review?.at
+      ? "muted"
+      : review.stale
+        ? "warn"
+        : reviewCounts.high
+          ? "bad"
+          : findings.length
+            ? "warn"
+            : "ok";
+  const reviewSummary = reviewLoading
+    ? "正在读取审查结果"
+    : !review?.at
+      ? "还没有运行独立审查"
+      : review.stale
+        ? `高 ${reviewCounts.high} · 中 ${reviewCounts.medium} · 低 ${reviewCounts.low}（正文已修改，已过期）`
+        : findings.length
+          ? `高 ${reviewCounts.high} · 中 ${reviewCounts.medium} · 低 ${reviewCounts.low}`
+          : "未发现明显问题";
+  const anonCardTone = !anonReady ? "muted" : anonHigh ? "bad" : anonAttention ? "warn" : "ok";
+  const anonSummary =
+    anonLoading || !anon
+      ? "正在读取暗标自检结果"
+      : !anonReady
+        ? anon.not_ready
+          ? "还没有生成章节"
+          : anon.error
+            ? "自检未跑通"
+            : "暗标自检未就绪"
+        : `高风险 ${anonHigh} · 提醒 ${anonAttention} · 通过 ${anonPassed.length} 项`;
+  const dupCardTone = !anonReady ? "muted" : duplicates.length ? (duplicateStats.content ? "warn" : "info") : "ok";
+  const dupSummary =
+    anonLoading || !anon
+      ? "正在读取内部重复扫描结果"
+      : !anonReady
+        ? "内部重复未扫描"
+        : duplicates.length
+          ? `正文 ${duplicateStats.content} · 格式章 ${duplicateStats.format} · 模板说明 ${duplicateStats.template}；完全 ${duplicateStats.exact} · 高相似 ${duplicateStats.similar}`
+          : "未发现重复或高相似段落";
 
   return (
     <div className="page">
@@ -396,79 +532,6 @@ export default function Check() {
 
       {error && <div className="alert bad">{error}</div>}
       {note && <div className="alert info">{note}</div>}
-
-      <div className="stat-row">
-        <div className="stat">
-          <div className="stat-top">
-            <span>通过</span>
-            <span className="stat-ico ok">
-              <IconCheck width={16} height={16} />
-            </span>
-          </div>
-          <strong className="ok-text">{stats?.pass_ ?? "—"}</strong>
-          <small>规则未发现问题</small>
-        </div>
-        <div className="stat">
-          <div className="stat-top">
-            <span>必须修</span>
-            <span className="stat-ico bad">
-              <IconAlert width={16} height={16} />
-            </span>
-          </div>
-          <strong className="bad-text">{stats?.must_fix ?? "—"}</strong>
-          <small>建议导出前处理</small>
-        </div>
-        <div className="stat">
-          <div className="stat-top">
-            <span>无法核验</span>
-            <span className="stat-ico warn">
-              <IconHelp width={16} height={16} />
-            </span>
-          </div>
-          <strong className="warn-text">{stats?.unverifiable ?? "—"}</strong>
-          <small>缺少足够信息</small>
-        </div>
-        <div className="stat">
-          <div className="stat-top">
-            <span>交付闸门</span>
-            <span className={`stat-ico ${canExport ? "ok" : "bad"}`}>
-              <IconShield width={16} height={16} />
-            </span>
-          </div>
-          <strong className={canExport ? "ok-text" : "bad-text"}>
-            {canExport ? "允许导出" : "禁止导出"}
-          </strong>
-          <small>
-            {canExport
-              ? stats?.must_fix
-                ? `没有 blocker，但还有 ${stats.must_fix} 条必须修建议处理`
-                : "没有 blocker 级问题"
-              : "存在 blocker，先修再导"}
-          </small>
-        </div>
-        <div className="stat">
-          <div className="stat-top">
-            <span>AI 审查</span>
-            <span className={`stat-ico ${reviewCounts.high ? "bad" : "warn"}`}>
-              <IconHelp width={16} height={16} />
-            </span>
-          </div>
-          <strong className={reviewCounts.high ? "bad-text" : "ok-text"}>
-            {reviewLoading ? "…" : review?.at ? findings.length : "—"}
-          </strong>
-          <small>
-            {reviewLoading
-              ? "正在读取审查结果"
-              : !review?.at
-                ? "还没有运行独立审查"
-                : review.stale
-                  ? "正文已修改，建议重新审查"
-                  : findings.length
-                    ? `高 ${reviewCounts.high} · 中 ${reviewCounts.medium} · 低 ${reviewCounts.low}`
-                    : "未发现明显问题"}
-          </small>
-        </div>
-      </div>
 
       <nav className="subtab-bar" aria-label="检查分区">
         {CHECK_TABS.map((t) => {
@@ -498,61 +561,136 @@ export default function Check() {
 
       {tab === "issues" && (
         <>
-      <section className="panel check-overview">
-        <div className="co-left">
-          <Donut
-            size={120}
-            thickness={12}
-            center={String(ruleTotal)}
-            sub="条规则"
-            segments={[
-              { value: passN, color: "#12805c" },
-              { value: mustN, color: "#c0392b" },
-              { value: unvN, color: "#b45309" },
-            ]}
-          />
-          <div className="co-legend">
-            <h3>检查总览</h3>
-            <div className="legend-list">
-              <span><i className="dot ok" /> 通过 <b>{passN}</b></span>
-              <span><i className="dot bad" /> 必须修 <b>{mustN}</b></span>
-              <span><i className="dot warn" /> 无法核验 <b>{unvN}</b></span>
-            </div>
+      <section className="panel problem-overview">
+        <header className="panel-head overview-head">
+          <div>
+            <h2>问题总览</h2>
+            <p className="muted small">
+              统一汇总规则检查、AI 独立审查、暗标与内部重复；问题全部展开，下方保留完整定位与处理操作。
+            </p>
           </div>
+          <div className="overview-gate">
+            {review?.stale && !reviewLoading && <span className="badge warn">AI 审查已过期</span>}
+            <span className={`badge ${canExport ? "ok" : "bad"}`}>
+              {canExport ? "交付闸门：允许导出" : "交付闸门：禁止导出"}
+            </span>
+            {canExport && mustN > 0 && (
+              <span className="muted small">还有 {mustN} 条必须修，建议导出前处理</span>
+            )}
+            {!canExport && <span className="muted small">存在 blocker，先修再导</span>}
+          </div>
+        </header>
+
+        <div className="overview-cards">
+          <button type="button" className="overview-card ok" onClick={() => openDetails("issues-detail", "pass")}>
+            <small>规则通过</small>
+            <strong>{stats?.pass_ ?? "—"}</strong>
+            <em>共 {ruleTotal} 条规则</em>
+          </button>
+          <button type="button" className="overview-card bad" onClick={() => openDetails("issues-detail", "must_fix")}>
+            <small>规则必须修</small>
+            <strong>{stats?.must_fix ?? "—"}</strong>
+            <em>建议导出前处理</em>
+          </button>
+          <button
+            type="button"
+            className="overview-card warn"
+            onClick={() => openDetails("issues-detail", "unverifiable")}
+          >
+            <small>无法核验</small>
+            <strong>{stats?.unverifiable ?? "—"}</strong>
+            <em>缺少足够信息</em>
+          </button>
+          <button type="button" className={`overview-card ${reviewCardTone}`} onClick={() => openDetails("issues-detail", "ai")}>
+            <small>AI 独立审查</small>
+            <strong>{reviewLoading ? "…" : review?.at ? findings.length : "—"}</strong>
+            <em>{reviewSummary}</em>
+          </button>
+          <button type="button" className={`overview-card ${anonCardTone}`} onClick={() => scrollToId("anonymity-detail")}>
+            <small>暗标风险</small>
+            <strong>{anonReady ? anonActive.length : "—"}</strong>
+            <em>{anonSummary}</em>
+          </button>
+          <button type="button" className={`overview-card ${dupCardTone}`} onClick={() => scrollToId("anonymity-detail")}>
+            <small>内部重复段落</small>
+            <strong>{anonReady ? duplicates.length : "—"}</strong>
+            <em>{dupSummary}</em>
+          </button>
         </div>
-        <div className="co-families">
-          <h4>规则族分布</h4>
-          {familyRows.map((f) => (
-            <div className="family-row" key={f.name}>
-              <span className="family-name">{f.name}</span>
-              <div className="kind-bar">
-                {f.pass > 0 && (
-                  <span className="seg pass" style={{ width: `${(f.pass / Math.max(f.total, 1)) * 100}%` }} />
-                )}
-                {f.must > 0 && (
-                  <span className="seg must" style={{ width: `${(f.must / Math.max(f.total, 1)) * 100}%` }} />
-                )}
-                {f.unv > 0 && (
-                  <span className="seg unv" style={{ width: `${(f.unv / Math.max(f.total, 1)) * 100}%` }} />
-                )}
-              </div>
-              <span className="family-count">
-                {f.must > 0 ? <em className="bad-text">{f.must} 修</em> : null}
-                {f.unv > 0 ? <em className="warn-text">{f.unv} 待核</em> : null}
-                {f.must === 0 && f.unv === 0 ? <em className="ok-text">{f.pass} 通过</em> : null}
-              </span>
-            </div>
-          ))}
+
+        <div className="overview-list-head">
+          <h3>问题明细（{overviewEntries.length} 条，全部展开）</h3>
+          {anon?.ignored?.total ? <span className="muted small">另有 {anon.ignored.total} 项已忽略</span> : null}
         </div>
+        {overviewEntries.length === 0 ? (
+          <p className="empty">当前没有需要处理的问题；已通过项可在下方明细查看。</p>
+        ) : (
+          <ul className="overview-list">
+            {overviewEntries.map((entry) => (
+              <li key={entry.key} className={`overview-item ${entry.tone}`}>
+                <div className="ov-item-top">
+                  <span className="ov-source">{entry.source}</span>
+                  {entry.level && (
+                    <span
+                      className={`badge ${
+                        entry.tone === "bad"
+                          ? "bad"
+                          : entry.tone === "warn"
+                            ? "warn"
+                            : entry.tone === "info"
+                              ? "info"
+                              : "muted"
+                      }`}
+                    >
+                      {entry.level}
+                    </span>
+                  )}
+                  <strong className="ov-item-title">{entry.title}</strong>
+                </div>
+                {entry.detail && <p className="ov-item-detail">{entry.detail}</p>}
+                {(entry.meta || entry.href || entry.rowId || entry.scrollTarget) && (
+                  <div className="ov-item-meta">
+                    <span className="ov-meta-text">{entry.meta}</span>
+                    <span className="ov-item-actions">
+                      {entry.href && id && (
+                        <Link className="small" to={entry.href}>
+                          去这一章 →
+                        </Link>
+                      )}
+                      {entry.rowId && entry.filter && (
+                        <button
+                          type="button"
+                          className="link-button"
+                          onClick={() => openDetails(entry.rowId!, entry.filter!)}
+                        >
+                          查看明细 ↓
+                        </button>
+                      )}
+                      {entry.scrollTarget && (
+                        <button type="button" className="link-button" onClick={() => scrollToId(entry.scrollTarget!)}>
+                          查看明细 ↓
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
-      <AnonymityPanel
-        report={anon}
-        loading={anonLoading}
-        onRescan={() => void loadAnonymity()}
-        tenderId={id}
-        onReportChange={setAnon}
-      />
+      <div id="anonymity-detail">
+        <AnonymityPanel
+          report={anon}
+          loading={anonLoading}
+          onRescan={() => void loadAnonymity()}
+          tenderId={id}
+          onReportChange={setAnon}
+          showStats={false}
+          showDuplicateSummary={false}
+        />
+      </div>
 
       <section className="panel review-control">
         <header className="panel-head review-head">
@@ -613,7 +751,7 @@ export default function Check() {
         ) : null}
       </section>
 
-      <section className="panel">
+      <section className="panel" id="issues-detail">
         <header className="panel-head">
           <div className="segmented">
             {(
@@ -652,7 +790,7 @@ export default function Check() {
               {filteredFindings.map((f, idx) => {
                 const sec = sections.find((s) => s.seq === f.section_seq);
                 return (
-                  <tr key={`ai-${f.section_seq}-${idx}`} className={`review-row ${f.severity}`}>
+                  <tr key={`ai-${f.section_seq}-${idx}`} id={`ai-row-${idx}`} className={`review-row ${f.severity}`}>
                     <td>
                       <span className="badge info">AI</span>
                       <div className="muted small">{f.category}</div>
@@ -683,7 +821,7 @@ export default function Check() {
                 );
               })}
               {filteredRules.map((i) => (
-                <tr key={i.id} className={i.state}>
+                <tr key={i.id} id={`issue-row-${i.id}`} className={i.state}>
                   <td className="mono">{i.rule_id}</td>
                   <td>
                     <span className={`badge ${i.state === "pass" ? "ok" : i.state === "must_fix" ? "bad" : "warn"}`}>

@@ -156,6 +156,8 @@ export default function AnonymityPanel({
   title = "暗标元数据与内部重复自检",
   tenderId,
   onReportChange,
+  showStats = true,
+  showDuplicateSummary = true,
 }: {
   report: AnonymityReport | null;
   loading?: boolean;
@@ -163,6 +165,8 @@ export default function AnonymityPanel({
   title?: string;
   tenderId?: string;
   onReportChange?: (next: AnonymityReport) => void;
+  showStats?: boolean;
+  showDuplicateSummary?: boolean;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -274,8 +278,9 @@ export default function AnonymityPanel({
   const items = [...(report.items || [])].sort(
     (a, b) => (RISK_ORDER[a.risk] ?? 9) - (RISK_ORDER[b.risk] ?? 9),
   );
-  const activeItems = items.filter((item) => item.risk !== "pass");
-  const passedItems = items.filter((item) => item.risk === "pass");
+  const detailItems = showDuplicateSummary ? items : items.filter((item) => item.key !== "duplicates");
+  const activeItems = detailItems.filter((item) => item.risk !== "pass");
+  const passedItems = detailItems.filter((item) => item.risk === "pass");
   const stats = report.stats || {
     high: 0,
     medium: 0,
@@ -286,6 +291,15 @@ export default function AnonymityPanel({
     truncated: false,
   };
   const duplicates = report.duplicates || [];
+  const dupCats = { content: 0, format: 0, template: 0 };
+  let exactCount = 0;
+  for (const group of duplicates) {
+    const category = group.category || "content";
+    if (category === "format") dupCats.format += 1;
+    else if (category === "template") dupCats.template += 1;
+    else dupCats.content += 1;
+    if (group.kind === "exact") exactCount += 1;
+  }
   const ignored = report.ignored || { items: [], duplicates: [], total: 0 };
   const ignoredTotal = ignored.total || ignored.items.length + ignored.duplicates.length;
   const mode = report.mode;
@@ -358,28 +372,30 @@ export default function AnonymityPanel({
 
       {actionError && <div className="alert bad">{actionError}</div>}
 
-      <div className="anon-stats">
-        <div className={`anon-stat ${stats.high ? "bad" : "ok"}`}>
-          <small>高风险项</small>
-          <strong>{stats.high}</strong>
-          <em>身份 / 隐藏文字</em>
+      {showStats && (
+        <div className="anon-stats">
+          <div className={`anon-stat ${stats.high ? "bad" : "ok"}`}>
+            <small>高风险项</small>
+            <strong>{stats.high}</strong>
+            <em>身份 / 隐藏文字</em>
+          </div>
+          <div className={`anon-stat ${attentionCount ? "warn" : "ok"}`}>
+            <small>提醒 / 关注</small>
+            <strong>{attentionCount}</strong>
+            <em>中风险 + 低优先级</em>
+          </div>
+          <div className="anon-stat">
+            <small>重复段落组</small>
+            <strong>{stats.duplicate_groups}</strong>
+            <em>同文档内部比对</em>
+          </div>
+          <div className="anon-stat ok">
+            <small>通过项</small>
+            <strong>{stats.pass}</strong>
+            <em>共 {report.items.length} 项检查</em>
+          </div>
         </div>
-        <div className={`anon-stat ${attentionCount ? "warn" : "ok"}`}>
-          <small>提醒 / 关注</small>
-          <strong>{attentionCount}</strong>
-          <em>中风险 + 低优先级</em>
-        </div>
-        <div className="anon-stat">
-          <small>重复段落组</small>
-          <strong>{stats.duplicate_groups}</strong>
-          <em>同文档内部比对</em>
-        </div>
-        <div className="anon-stat ok">
-          <small>通过项</small>
-          <strong>{stats.pass}</strong>
-          <em>共 {report.items.length} 项检查</em>
-        </div>
-      </div>
+      )}
 
       <div className="anon-grid">
         {activeItems.map((item) => (
@@ -406,9 +422,15 @@ export default function AnonymityPanel({
       )}
 
       {duplicates.length > 0 && (
-        <div className="dup-list">
+        <div className="dup-list" id="duplicates-detail">
           <div className="dup-list-head">
-            <h3>内部重复段落（{duplicates.length} 组）</h3>
+            <div>
+              <h3>内部重复段落（{duplicates.length} 组）</h3>
+              <span className="muted small">
+                正文实质 {dupCats.content} · 格式章 {dupCats.format} · 模板说明 {dupCats.template}；
+                完全重复 {exactCount} · 高相似 {duplicates.length - exactCount}
+              </span>
+            </div>
             {tenderId && (
               <button
                 type="button"
