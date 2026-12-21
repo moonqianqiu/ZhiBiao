@@ -377,7 +377,9 @@ class WorkflowRunner:
         outline = pipeline.read_artifact(tender_id, "outline") or {}
         parse = pipeline.read_artifact(tender_id, "parse") or {}
         with SessionLocal() as session:
-            bidder = session.scalar(select(BidderProfile).limit(1))
+            from app.services import bidder_profiles
+
+            bidder = bidder_profiles.profile_for_tender(session, tender_id)
             bidder_text = context.bidder_block(bidder)
         return extract, outline, parse, bidder_text, ""
 
@@ -1660,7 +1662,9 @@ class WorkflowRunner:
         # apply_fills 会顺带规整拆行占位，规整后可能合并出新的可填槽位；补扫直到不再变化。
         for _ in range(3):
             with SessionLocal() as session:
-                bidder = session.scalar(select(BidderProfile).limit(1))
+                from app.services import bidder_profiles
+
+                bidder = bidder_profiles.profile_for_tender(session, tender_id)
                 profile = (
                     {key: str(getattr(bidder, key) or "") for key in fill.PROFILE_FIELDS}
                     if bidder is not None
@@ -1735,7 +1739,9 @@ class WorkflowRunner:
             full_auto = run.mode == "full" and bool(getattr(self.cfg, "agent_full_auto_defer_residual", True))
         missing_fields: list[str] = []
         with SessionLocal() as session:
-            bidder = session.scalar(select(BidderProfile).limit(1))
+            from app.services import bidder_profiles
+
+            bidder = bidder_profiles.profile_for_tender(session, tender_id)
             rows = list(session.scalars(select(Section).where(Section.tender_id == tender_id).order_by(Section.seq)))
             findings = list(session.scalars(select(AgentFinding).where(AgentFinding.run_id == run_id)))
         if bidder is not None:

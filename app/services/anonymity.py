@@ -805,16 +805,24 @@ def scan_docx(
     }
 
 
-def company_names(session) -> list[str]:
-    """取投标人资料里的公司名称；没填就只做结构扫描。"""
+def company_names(session, tender=None) -> list[str]:
+    """取投标人资料里的公司名称；项目内优先取其绑定的资料，未指定项目时合并全部资料。"""
     from sqlalchemy import select
 
     from app.core.models import BidderProfile
+    from app.services import bidder_profiles
 
-    row = session.scalar(select(BidderProfile).order_by(BidderProfile.id).limit(1))
-    if row is None:
-        return []
-    return [row.company_name.strip()] if (row.company_name or "").strip() else []
+    if tender is not None:
+        row = bidder_profiles.profile_for_tender(session, tender)
+        rows = [row] if row is not None else []
+    else:
+        rows = list(session.scalars(select(BidderProfile).order_by(BidderProfile.id)))
+    names: list[str] = []
+    for row in rows:
+        name = (row.company_name or "").strip()
+        if name and name not in names:
+            names.append(name)
+    return names
 
 
 # 样品 / 包装 / 演示等实物要求里也会出现“不得出现投标人名称”，那是实物标识要求，不是标书暗标
@@ -1117,7 +1125,7 @@ def scan_tender(session, tender_id) -> dict[str, Any]:
         data = out.read_bytes()
     report = scan_docx(
         data,
-        company_names=company_names(session),
+        company_names=company_names(session, tender=tender),
         bid_mode=mode_info["effective"],
     )
     sections = session.scalars(

@@ -14,13 +14,15 @@ from app.services.auth import actor_from_user, reset_actor, resolve_session, set
 
 PUBLIC_API = {
     "/api/health",
-    "/api/docs",
     "/api/auth/status",
     "/api/auth/login",
     "/api/auth/bootstrap",
     "/api/auth/logout",
 }
 READ_METHODS = {"GET", "HEAD", "OPTIONS"}
+ADMIN_ONLY_PATHS = ("/docs", "/api/docs", "/openapi.json", "/swagger-ui")
+ADMIN_ONLY_API = ("/api/users", "/api/audit", "/api/usage", "/api/openapi.json")
+VIEWER_FORBIDDEN_API = ("/api/bidder", "/api/templates", "/api/knowledge", "/api/tenders/recycle-bin")
 
 
 def _cookie_token(headers: list[tuple[bytes, bytes]]) -> str | None:
@@ -39,6 +41,10 @@ def _cookie_token(headers: list[tuple[bytes, bytes]]) -> str | None:
     return None
 
 
+def _match(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(prefix.rstrip("/") + "/")
+
+
 class AuthMiddleware:
     """纯 ASGI 中间件：不改业务路由签名，按当前请求注入 actor 并做角色闸门。"""
 
@@ -52,7 +58,9 @@ class AuthMiddleware:
 
         path = scope.get("path") or ""
         method = (scope.get("method") or "GET").upper()
-        if not path.startswith("/api/") or path in PUBLIC_API or method == "OPTIONS":
+        is_api = path.startswith("/api/")
+        is_docs = any(_match(path, p) for p in ADMIN_ONLY_PATHS)
+        if (not is_api and not is_docs) or path in PUBLIC_API or method == "OPTIONS":
             await self.app(scope, receive, send)
             return
 
@@ -73,8 +81,14 @@ class AuthMiddleware:
             _, user = resolved
             actor = actor_from_user(user)
 
-        if path.startswith("/api/users") and not actor.is_admin:
-            await self._deny(scope, receive, send, 403, "forbidden", "只有管理员可以管理用户")
+        if is_docs and not actor.is_admin:
+            await self._deny(scope, receive, send, 403, "forbidden", "只有管理员可以查看 API 文档")
+            return
+        if any(_match(path, p) for p in ADMIN_ONLY_API) and not actor.is_admin:
+            await self._deny(scope, receive, send, 403, "forbidden", "只有管理员可以访问该功能")
+            return
+        if actor.is_viewer and any(_match(path, p) for p in VIEWER_FORBIDDEN_API):
+            await self._deny(scope, receive, send, 403, "forbidden", "只读账号不能访问该功能")
             return
         if actor.is_viewer and method not in READ_METHODS and path != "/api/auth/password":
             await self._deny(scope, receive, send, 403, "read_only", "只读账号不能执行写入操作")

@@ -93,8 +93,10 @@ def clear_artifacts(tender_id: UUID) -> None:
     shutil.rmtree(PROJECT_ROOT / "data" / "artifacts" / str(tender_id), ignore_errors=True)
 
 
-def _materials(session) -> dict:
-    profile = session.get(BidderProfile, 1)
+def _materials(session, tender_id: UUID | None = None) -> dict:
+    from app.services import bidder_profiles
+
+    profile = bidder_profiles.profile_for_tender(session, tender_id) if tender_id else session.get(BidderProfile, 1)
     extra = (profile.extra or {}) if profile is not None else {}
     perf = extra.get("performances")
     people = extra.get("personnel")
@@ -376,7 +378,7 @@ def run_full(tender_id: UUID, pdf_path: Path, cfg: Settings, report: Report = _n
     # ⑤ check --------------------------------------------------------------
     report(90, "规则检查：24 条三态")
     with SessionLocal() as session:
-        materials = _materials(session)
+        materials = _materials(session, tender_id)
         tender_row = session.get(Tender, tender_id)
         quote = (tender_row.meta or {}).get("quote") if tender_row is not None else None
         tech_params = _tech_params(tender_row)
@@ -457,7 +459,7 @@ def _refresh_checks(
 ):
     tender = session.get(Tender, tender_id)
     quote = (tender.meta or {}).get("quote") if tender is not None else None
-    materials = _materials(session)
+    materials = _materials(session, tender_id)
     tech_params = _tech_params(tender)
     export_check = (tender.meta or {}).get("export_check") if tender is not None else None
     ai_review = (tender.meta or {}).get("ai_review") if tender is not None else None
@@ -752,8 +754,8 @@ def set_tech_params(tender_id: UUID, items: list[dict]) -> dict:
         return {"items": clean, "stats": report.stats}
 
 
-def set_materials(performances: list[dict], personnel: list[dict]) -> dict:
-    """保存全局业绩/人员素材，并重算所有已有产物的项目检查。"""
+def set_materials(performances: list[dict], personnel: list[dict], *, profile_id: int = 1) -> dict:
+    """保存某份投标人资料的业绩/人员素材，并重算所有已有产物的项目检查。"""
     def clean_rows(rows: list[dict], keys: tuple[str, ...]) -> list[dict]:
         out = []
         for raw in rows or []:
@@ -775,9 +777,9 @@ def set_materials(performances: list[dict], personnel: list[dict]) -> dict:
         )
         if active is not None:
             raise RuntimeError("有任务在跑，等它结束再改素材库")
-        profile = session.get(BidderProfile, 1)
+        profile = session.get(BidderProfile, profile_id)
         if profile is None:
-            profile = BidderProfile(id=1)
+            profile = BidderProfile(id=profile_id, name="默认投标人资料")
             session.add(profile)
         profile.extra = {
             **(profile.extra or {}),
@@ -900,7 +902,9 @@ def apply_profile_choices(tender_id: UUID) -> dict:
     if not (extract_json and outline_json and gen):
         return {"sections": 0, "replaced": 0, "seqs": []}
     with SessionLocal() as session, session.begin():
-        bidder = session.scalar(select(BidderProfile).limit(1))
+        from app.services import bidder_profiles
+
+        bidder = bidder_profiles.profile_for_tender(session, tender_id)
         if bidder is None:
             return {"sections": 0, "replaced": 0, "seqs": []}
         profile = {key: str(getattr(bidder, key) or "") for key in fill.PROFILE_FIELDS}
@@ -1407,7 +1411,9 @@ def build_export_payload(tender_id: UUID) -> tuple[dict, dict[str, object]]:
 
         bid_mode = resolve_anonymity_mode(session, tender)["effective"]
         meta_extra = dict(tender.meta or {})
-        bidder = session.get(BidderProfile, 1)
+        from app.services import bidder_profiles
+
+        bidder = bidder_profiles.profile_for_tender(session, tender)
         profile: dict[str, str] = {}
         stamps: list[dict[str, object]] = []
         materials: dict[str, list] = {"performances": [], "personnel": []}

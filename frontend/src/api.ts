@@ -70,6 +70,9 @@ export interface BidTemplate {
   category: string;
   bid_mode: TemplateMode;
   is_default: boolean;
+  owner_id?: string;
+  owner_name?: string;
+  can_edit?: boolean;
   readonly?: boolean;
   notes?: string[];
   filename: string;
@@ -103,6 +106,8 @@ export interface Tender {
   created_at: string | null;
   owner_id?: string | null;
   owner_name?: string;
+  bidder_profile_id?: number | null;
+  bidder_profile_name?: string;
   counts: TenderCounts;
   can_export: boolean;
   job: Job | null;
@@ -376,7 +381,23 @@ export interface Stamp {
   created_at: string;
 }
 
+export interface BidderProfileSummary {
+  id: number;
+  name: string;
+  company_name: string;
+  owner_id?: string | null;
+  owner_name: string;
+  can_edit: boolean;
+  bound_projects: number;
+  updated_at?: string | null;
+}
+
 export interface BidderProfile {
+  id?: number;
+  name?: string;
+  owner_id?: string | null;
+  owner_name?: string;
+  can_edit?: boolean;
   company_name: string;
   credit_code: string;
   legal_rep: string;
@@ -1306,10 +1327,13 @@ export const api = {
     put<Quote>(`/tenders/${id}/quote`, { total, items }),
   rerun: (id: string) => post<Job>(`/tenders/${id}/rerun`, { kind: "full" }),
   rerunExtract: (id: string, module: string) => post<Job>(`/tenders/${id}/extract/${module}`),
-  upload: (file: File, mode: "auto" | "assist" = "assist") => {
+  upload: (file: File, mode: "auto" | "assist" = "assist", bidderProfileId?: number) => {
     const data = new FormData();
     data.append("file", file);
     data.append("mode", mode);
+    if (bidderProfileId !== undefined && bidderProfileId !== null) {
+      data.append("bidder_profile_id", String(bidderProfileId));
+    }
     return upload<{ tender: Tender; job: Job }>("/tenders", data);
   },
   workflowOverview: (tenderId: string) =>
@@ -1371,28 +1395,39 @@ export const api = {
     post<FillResult>(`/tenders/${id}/autofill`, { dry_run: dryRun, high_only: highOnly }),
   autofillSelected: (id: string, items: FillApplyItem[]) =>
     post<FillResult>(`/tenders/${id}/autofill`, { dry_run: false, items }),
-  bidder: () => get<BidderProfile>("/bidder"),
-  materials: () => get<Materials>("/bidder/materials"),
-  saveMaterials: (m: Materials) =>
-    put<Materials>("/bidder/materials", {
+  bidderProfiles: () => get<BidderProfileSummary[]>("/bidder/profiles"),
+  createBidderProfile: (input: { name?: string; company_name?: string; copy_from?: number }) =>
+    post<BidderProfile>("/bidder/profiles", input),
+  copyBidderProfile: (id: number, name?: string) =>
+    post<BidderProfile>(`/bidder/profiles/${id}/copy`, name ? { name } : {}),
+  renameBidderProfile: (id: number, name: string) =>
+    patch<BidderProfile>(`/bidder/profiles/${id}`, { name }),
+  deleteBidderProfile: (id: number) => del<{ ok: boolean }>(`/bidder/profiles/${id}`),
+  bidder: (profileId?: number) => get<BidderProfile>(`/bidder${qs({ profile_id: profileId })}`),
+  materials: (profileId?: number) =>
+    get<Materials>(`/bidder/materials${qs({ profile_id: profileId })}`),
+  saveMaterials: (m: Materials, profileId?: number) =>
+    put<Materials>(`/bidder/materials${qs({ profile_id: profileId })}`, {
       performances: m.performances,
       personnel: m.personnel,
     }),
   techParams: (id: string) => get<TechParams>(`/tenders/${id}/tech-params`),
   saveTechParams: (id: string, items: TechParamItem[]) =>
     put<TechParams>(`/tenders/${id}/tech-params`, { items }),
-  saveBidder: (profile: BidderProfile) => put<BidderProfile>("/bidder", profile),
-  uploadStamp: (kind: string, file: File, name = "", heightCm?: number) => {
+  saveBidder: (profile: BidderProfile, profileId?: number) =>
+    put<BidderProfile>(`/bidder${qs({ profile_id: profileId })}`, profile),
+  uploadStamp: (kind: string, file: File, name = "", heightCm?: number, profileId?: number) => {
     const data = new FormData();
     data.append("file", file);
     data.append("kind", kind);
     if (name) data.append("name", name);
     if (heightCm) data.append("height_cm", String(heightCm));
-    return upload<Stamp[]>("/bidder/stamps", data);
+    return upload<Stamp[]>(`/bidder/stamps${qs({ profile_id: profileId })}`, data);
   },
-  deleteStamp: (id: string) => del<Stamp[]>(`/bidder/stamps/${id}`),
-  stampImageUrl: (stamp: Stamp) =>
-    `${BASE}/bidder/stamps/${stamp.id}/image?v=${encodeURIComponent(stamp.created_at || stamp.id)}`,
+  deleteStamp: (id: string, profileId?: number) =>
+    del<Stamp[]>(`/bidder/stamps/${id}${qs({ profile_id: profileId })}`),
+  stampImageUrl: (stamp: Stamp, profileId?: number) =>
+    `${BASE}/bidder/stamps/${stamp.id}/image${qs({ profile_id: profileId, v: stamp.created_at || stamp.id })}`,
   exportUrl: (id: string, toc = false, verify = false, checklist = true) =>
     `${BASE}/tenders/${id}/export${qs({ toc, verify, checklist })}`,
   exportJob: (id: string, toc = false, verify = false, checklist = true) =>
@@ -1457,6 +1492,8 @@ export const api = {
     return upload<BidTemplate>(`/templates/${id}/file`, data);
   },
   deleteLibraryTemplate: (id: string) => del<{ deleted: boolean; id: string }>(`/templates/${id}`),
+  copyLibraryTemplate: (id: string, name?: string) =>
+    post<BidTemplate>(`/templates/${id}/copy`, name ? { name } : {}),
   previewTemplate: (id: string) => get<TemplatePreview>(`/templates/${id}/preview`),
   selectTemplate: (tenderId: string, templateId: string) =>
     put<Tender>(`/tenders/${tenderId}/template`, { template_id: templateId }),

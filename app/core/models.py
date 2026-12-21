@@ -38,6 +38,10 @@ class Tender(Base):
     owner_id: Mapped[UUID | None] = mapped_column(
         PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # 本项目使用的投标人资料；为空的历史项目回退到默认资料（兼容旧数据）。
+    bidder_profile_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bidder_profiles.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # 非空表示项目在回收站：列表/详情都不再返回，产物文件原样留着，彻底删除时才清盘。
     deleted_at: Mapped[datetime | None] = mapped_column(
@@ -158,6 +162,11 @@ class BidderProfile(Base):
     __tablename__ = "bidder_profiles"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # 资料名称与归属：所有人可见；仅创建者（或管理员）可修改/删除，副本归复制者。
+    name: Mapped[str] = mapped_column(Text, default="", server_default="")
+    owner_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     company_name: Mapped[str] = mapped_column(Text, default="")
     credit_code: Mapped[str] = mapped_column(Text, default="")
     legal_rep: Mapped[str] = mapped_column(Text, default="")

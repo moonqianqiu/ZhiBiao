@@ -117,15 +117,17 @@ def _read_section(tender_id: UUID, seq: int) -> dict[str, Any] | None:
         return {"seq": row.seq, "title": row.title, "strategy": row.strategy, "body": body[:3000]}
 
 
-def _bidder_profile() -> dict[str, Any]:
+def _bidder_profile(tender_id: UUID) -> dict[str, Any]:
     with SessionLocal() as session:
-        bidder = session.scalar(select(BidderProfile).limit(1))
+        from app.services import bidder_profiles
+
+        bidder = bidder_profiles.profile_for_tender(session, tender_id)
         if bidder is None:
             return {}
         fields = (
             "company_name", "credit_code", "legal_rep", "authorized_rep", "registered_capital",
-            "established_date", "address", "phone", "email", "business_scope", "qualifications",
-            "personnel", "performances", "assets", "finance",
+            "established_at", "address", "phone", "email", "business_scope", "qualification",
+            "extra",
         )
         out: dict[str, Any] = {}
         for key in fields:
@@ -165,7 +167,7 @@ def execute_tool_call(tender_id: UUID, call: dict[str, Any], current_seq: int | 
             seq = int(args.get("seq") or 0)
             result = _read_section(tender_id, seq) or {"error": f"未找到第 {seq} 章"}
         elif name == "get_bidder_profile":
-            result = _bidder_profile()
+            result = _bidder_profile(tender_id)
         elif name == "list_rule_issues":
             result = _list_rule_issues(tender_id, str(args.get("rule_id") or ""))
         else:

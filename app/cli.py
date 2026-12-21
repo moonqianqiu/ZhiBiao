@@ -206,7 +206,9 @@ def cmd_load(args: argparse.Namespace) -> int:
         id_to_seq = {s["id"]: s["seq"] for s in outline.get("sections", [])}
         section_map = {oid: db_ids[seq] for oid, seq in id_to_seq.items() if seq in db_ids}
 
-        profile = session.get(BidderProfile, 1)
+        from app.services import bidder_profiles
+
+        profile = bidder_profiles.profile_for_tender(session, tender)
         report = run_checks(
             build_context(
                 extract,

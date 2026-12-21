@@ -312,6 +312,8 @@ def create_library_template(
     category: str = "",
     bid_mode: str = "both",
     is_default: bool = False,
+    owner_id: str = "",
+    owner_name: str = "",
 ) -> dict[str, Any]:
     doc = _validate_doc(data)
     mode = _normalize_mode(bid_mode)
@@ -323,11 +325,13 @@ def create_library_template(
     _atomic_write(path, data)
 
     items = _load_index()
-    # 第一份模板自动设为默认，方便新建项目直接有推荐
-    make_default = bool(is_default) or not items
+    # 同一个人的第一份模板自动设为默认，方便新建项目直接有推荐
+    mine = [e for e in items if str(e.get("owner_id") or "") == owner_id]
+    make_default = bool(is_default) or not mine
     if make_default:
         for item in items:
-            item["is_default"] = False
+            if str(item.get("owner_id") or "") == owner_id:
+                item["is_default"] = False
     now = _now()
     entry = {
         "id": template_id,
@@ -335,11 +339,48 @@ def create_library_template(
         "category": (category or "").strip()[:30],
         "bid_mode": mode,
         "is_default": make_default,
+        "owner_id": owner_id,
+        "owner_name": owner_name,
         "filename": (filename or "").strip()[:120] or f"{template_id}.docx",
         "size": len(data),
         "created_at": now,
         "updated_at": now,
         "summary": _analyze_doc(doc),
+    }
+    items.append(entry)
+    _save_index(items)
+    return entry
+
+
+def copy_library_template(
+    template_id: str,
+    *,
+    owner_id: str,
+    owner_name: str = "",
+    name: str | None = None,
+) -> dict[str, Any] | None:
+    """复制一份模板归当前用户所有：样式文件独立拷贝，副本可自由修改，不影响原模板。"""
+    source = get_library_template(template_id)
+    if source is None:
+        return None
+    src_path = library_template_path(str(source.get("id")))
+    if not src_path.is_file():
+        raise RuntimeError("原模板文件已丢失，无法复制")
+    new_id = uuid4().hex[:12]
+    dst_path = library_template_path(new_id)
+    _atomic_write(dst_path, src_path.read_bytes())
+    items = _load_index()
+    now = _now()
+    base_name = (name or "").strip() or f"{str(source.get('name') or '模板')}（副本）"
+    entry = {
+        **source,
+        "id": new_id,
+        "name": base_name[:60],
+        "is_default": False,
+        "owner_id": owner_id,
+        "owner_name": owner_name,
+        "created_at": now,
+        "updated_at": now,
     }
     items.append(entry)
     _save_index(items)
@@ -373,8 +414,9 @@ def update_library_template(
         target["bid_mode"] = _normalize_mode(bid_mode)
     if is_default is not None:
         if is_default:
+            owner_key = str(target.get("owner_id") or "")
             for item in items:
-                if item.get("id") != template_id:
+                if item.get("id") != template_id and str(item.get("owner_id") or "") == owner_key:
                     item["is_default"] = False
         target["is_default"] = bool(is_default)
     target["updated_at"] = _now()
@@ -502,7 +544,10 @@ def resolve_project_template(
 
     if selected in ("", "auto"):
         entries = _load_index()
-        default = next((e for e in entries if e.get("is_default")), None)
+        owner_key = str(tender.owner_id or "") if getattr(tender, "owner_id", None) else ""
+        mine = [e for e in entries if owner_key and str(e.get("owner_id") or "") == owner_key]
+        default = next((e for e in mine if e.get("is_default")), None)
+        default = default or next((e for e in entries if e.get("is_default")), None)
         if default is None:
             return {
                 "path": None,
@@ -516,7 +561,7 @@ def resolve_project_template(
             }
         if not _compatible(default, effective):
             # 默认模板不适用于当前模式（如暗标遇到明标默认模板）：优先从模板库挑兼容模板，
-            # 暗标模板优先于通用模板，都没有文件可用时才回退内置版式。
+            # 优先本人模板，其次公开模板；暗标模板优先于通用模板，都没有文件可用时才回退内置版式。
             candidates: list[dict[str, Any]] = []
             for entry in entries:
                 if entry is default or not _compatible(entry, effective):
@@ -524,8 +569,12 @@ def resolve_project_template(
                 if not library_template_path(str(entry.get("id"))).is_file():
                     continue
                 candidates.append(entry)
-            if effective == "dark":
-                candidates.sort(key=lambda e: 0 if e.get("bid_mode") == "dark" else 1)
+            candidates.sort(
+                key=lambda e: (
+                    0 if owner_key and str(e.get("owner_id") or "") == owner_key else 1,
+                    0 if e.get("bid_mode") == "dark" else 1,
+                )
+            )
             if candidates:
                 picked = candidates[0]
                 mode_label = "暗标模板" if picked.get("bid_mode") == "dark" else "通用模板"

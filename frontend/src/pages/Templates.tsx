@@ -203,6 +203,21 @@ export default function Templates() {
     }
   }
 
+  async function copyItem(item: BidTemplate) {
+    setBusy(`copy:${item.id}`);
+    setError(null);
+    setNote(null);
+    try {
+      const entry = await api.copyLibraryTemplate(item.id);
+      setNote(`已复制为你的模板《${entry.name}》，可自由编辑、更换文件或设为默认。`);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function remove(item: BidTemplate) {
     if (!window.confirm(`确定删除模板《${item.name}》？已选它的项目会回退到内置版式。`)) return;
     setBusy(`delete:${item.id}`);
@@ -332,7 +347,7 @@ export default function Templates() {
           <div>
             <h2>自定义模板（{items.length}）</h2>
             <p className="muted small">
-              解析摘要完全在本地完成，不调用外部 AI、不上传模板内容；暗标模板请确认页眉页脚不含公司名或 Logo。
+              解析摘要完全在本地完成，不调用外部 AI、不上传模板内容；自定义模板对所有用户公开可选，只有创建者或管理员能修改/删除，他人的模板可复制为我的模板后再改。暗标模板请确认页眉页脚不含公司名或 Logo。
             </p>
           </div>
         </header>
@@ -363,6 +378,9 @@ export default function Templates() {
                         <span className={`tpl-badge mode-${item.bid_mode}`}>{MODE_LABEL[item.bid_mode]}</span>
                         {item.is_default && <span className="tpl-badge default">默认</span>}
                         {item.category && <span className="tpl-badge subtle">{item.category}</span>}
+                        <span className={`tpl-badge owner-badge${item.can_edit ? " mine" : ""}`}>
+                          {item.can_edit ? "我的模板" : `只读 · ${item.owner_name || "他人"}`}
+                        </span>
                       </div>
                     </div>
                     <span className="muted small">{fmtSize(item.size)}</span>
@@ -371,6 +389,7 @@ export default function Templates() {
                   <div className="tpl-meta-line muted small">
                     <span className="mono">{item.filename}</span>
                     <span>更新于 {fmtTime(item.updated_at)}</span>
+                    {item.owner_name ? <span>归属：{item.owner_name}</span> : null}
                   </div>
 
                   <dl className="tpl-spec-grid">
@@ -429,34 +448,46 @@ export default function Templates() {
                       type="button"
                       className="button ghost small"
                       disabled={!!busy}
-                      onClick={() => void toggleDefault(item)}
+                      onClick={() => void copyItem(item)}
                     >
-                      {item.is_default ? "取消默认" : "设为默认"}
+                      {item.can_edit ? "复制一份" : "复制为我的模板"}
                     </button>
-                    <button
-                      type="button"
-                      className="button ghost small"
-                      disabled={!!busy}
-                      onClick={() => startEdit(item)}
-                    >
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      className="button ghost small"
-                      disabled={!!busy}
-                      onClick={() => triggerReplace(item)}
-                    >
-                      更换文件
-                    </button>
-                    <button
-                      type="button"
-                      className="button ghost small danger-text"
-                      disabled={!!busy}
-                      onClick={() => void remove(item)}
-                    >
-                      删除
-                    </button>
+                    {item.can_edit && (
+                      <>
+                        <button
+                          type="button"
+                          className="button ghost small"
+                          disabled={!!busy}
+                          onClick={() => void toggleDefault(item)}
+                        >
+                          {item.is_default ? "取消默认" : "设为默认"}
+                        </button>
+                        <button
+                          type="button"
+                          className="button ghost small"
+                          disabled={!!busy}
+                          onClick={() => startEdit(item)}
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          className="button ghost small"
+                          disabled={!!busy}
+                          onClick={() => triggerReplace(item)}
+                        >
+                          更换文件
+                        </button>
+                        <button
+                          type="button"
+                          className="button ghost small danger-text"
+                          disabled={!!busy}
+                          onClick={() => void remove(item)}
+                        >
+                          删除
+                        </button>
+                      </>
+                    )}
                   </div>
                 </article>
               );

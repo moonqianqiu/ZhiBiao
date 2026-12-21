@@ -98,9 +98,11 @@ def _decision_text(tender_id: UUID) -> str:
     return context.decision_block(decisions, conflicts)
 
 
-def _bidder_text() -> str:
+def _bidder_text(tender_id: UUID) -> str:
     with SessionLocal() as session:
-        bidder = session.scalar(select(BidderProfile).limit(1))
+        from app.services import bidder_profiles
+
+        bidder = bidder_profiles.profile_for_tender(session, tender_id)
         return context.bidder_block(bidder)
 
 
@@ -188,7 +190,7 @@ def propose_assist_fix(
     llm = LLMClient(cfg)
     if not llm.available:
         raise AssistFixError("LLM 未配置：请检查 .env 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL", 503)
-    bidder_text = _bidder_text()
+    bidder_text = _bidder_text(tender_id)
     decision_text = _decision_text(tender_id)
     finding_payload = [
         {

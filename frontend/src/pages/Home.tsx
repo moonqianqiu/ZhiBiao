@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type Tender } from "../api";
 import { STATUS_TEXT, STATUS_TONE, fmtTime } from "../format";
-import { IconChart, IconDoc, IconShield, IconUsers } from "../components/Icons";
+import { IconChart, IconDoc, IconLayers, IconShield, IconUsers } from "../components/Icons";
+import { useRole } from "../auth";
 
 const FEATURES = [
   {
@@ -11,6 +12,9 @@ const FEATURES = [
     title: "标书生成",
     desc: "上传招标 PDF，选择 AI 辅助或全 AI 自动写标，集中管理全部写标项目。",
     action: "进入标书生成",
+    viewerDesc: "查看标书生成项目，进入项目只读查看，下载已有成品。",
+    viewerAction: "查看标书项目",
+    roles: ["admin", "editor", "viewer"],
   },
   {
     to: "/generate?tab=bidcheck",
@@ -18,13 +22,25 @@ const FEATURES = [
     title: "标书体检",
     desc: "对已有 .docx 标书按同一套 24 条规则复核，可对照招标文件定位问题页码。",
     action: "体检已有标书",
+    viewerDesc: "只读查看已有标书体检记录与问题清单。",
+    viewerAction: "查看体检记录",
+    roles: ["admin", "editor", "viewer"],
   },
   {
     to: "/bidder",
     icon: <IconUsers width={20} height={20} />,
     title: "投标人资料",
     desc: "维护企业信息、业绩人员、盖章模板与企业素材库，供写标和导出引用。",
-    action: "维护资料",
+    action: "管理资料",
+    roles: ["admin", "editor"],
+  },
+  {
+    to: "/templates",
+    icon: <IconLayers width={20} height={20} />,
+    title: "模板管理",
+    desc: "维护公司版式模板，可查看、复制并选用公开模板生成自己的标书。",
+    action: "管理模板",
+    roles: ["admin", "editor"],
   },
   {
     to: "/monitor",
@@ -32,10 +48,13 @@ const FEATURES = [
     title: "用量与审计",
     desc: "查看模型调用与 token 消耗，追溯上传、编辑、导出等关键操作记录。",
     action: "查看看板",
+    roles: ["admin"],
   },
 ];
 
 export default function Home() {
+  const { user, isViewer } = useRole();
+  const features = FEATURES.filter((item) => item.roles.includes(user.role));
   const [tenders, setTenders] = useState<Tender[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,12 +82,15 @@ export default function Home() {
           </p>
           <div className="home-actions">
             <Link className="button primary" to="/generate">
-              开始写标
+              {isViewer ? "查看标书项目" : "开始写标"}
             </Link>
             <Link className="button ghost" to="/generate?tab=bidcheck">
-              体检已有标书
+              {isViewer ? "查看体检记录" : "体检已有标书"}
             </Link>
           </div>
+          {isViewer && (
+            <p className="muted small home-readonly-note">当前为只读访客：可查看项目与已有成品，不能新建、修改或导出。</p>
+          )}
         </div>
         <div className="home-stats" aria-label="项目概览">
           <div className="home-stat">
@@ -89,14 +111,16 @@ export default function Home() {
       {error && <div className="alert bad">{error}</div>}
 
       <section className="home-features" aria-label="功能入口">
-        {FEATURES.map((item) => (
+        {features.map((item) => (
           <Link to={item.to} className="home-feature" key={item.title}>
             <span className="home-feature-icon" aria-hidden="true">
               {item.icon}
             </span>
             <strong>{item.title}</strong>
-            <p>{item.desc}</p>
-            <span className="home-feature-link">{item.action} →</span>
+            <p>{isViewer && item.viewerDesc ? item.viewerDesc : item.desc}</p>
+            <span className="home-feature-link">
+              {isViewer && item.viewerAction ? item.viewerAction : item.action} →
+            </span>
           </Link>
         ))}
       </section>
@@ -113,10 +137,12 @@ export default function Home() {
         </header>
         {recent.length === 0 ? (
           <div className="home-empty">
-            <p className="empty">还没有标书项目。</p>
-            <Link className="button primary small" to="/generate">
-              新建标书项目
-            </Link>
+            <p className="empty">{isViewer ? "暂无可查看的标书项目。" : "还没有标书项目。"}</p>
+            {!isViewer && (
+              <Link className="button primary small" to="/generate">
+                新建标书项目
+              </Link>
+            )}
           </div>
         ) : (
           <div className="home-recent-list">

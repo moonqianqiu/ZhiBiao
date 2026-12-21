@@ -42,6 +42,8 @@ class TenderOut(BaseModel):
     created_at: datetime | None = None
     owner_id: UUID | None = None
     owner_name: str = ""
+    bidder_profile_id: int | None = None
+    bidder_profile_name: str = ""
     counts: TenderCounts
     can_export: bool = False
     job: JobOut | None = None
@@ -65,6 +67,10 @@ class TemplateUpdateIn(BaseModel):
     category: str | None = None
     bid_mode: str | None = None
     is_default: bool | None = None
+
+
+class TemplateCopyIn(BaseModel):
+    name: str | None = None
 
 
 class UploadOut(BaseModel):
@@ -311,9 +317,35 @@ class StampOut(BaseModel):
     created_at: str = ""
 
 
+class BidderProfileSummary(BaseModel):
+    id: int
+    name: str = ""
+    company_name: str = ""
+    owner_id: UUID | None = None
+    owner_name: str = ""
+    can_edit: bool = False
+    bound_projects: int = 0
+    updated_at: datetime | None = None
+
+
+class BidderProfileCreateIn(BaseModel):
+    name: str = ""
+    company_name: str = ""
+    copy_from: int | None = None
+
+
+class BidderProfileRenameIn(BaseModel):
+    name: str
+
+
 class BidderProfileOut(BidderProfileIn):
     model_config = ConfigDict(from_attributes=True)
 
+    id: int = 0
+    name: str = ""
+    owner_id: UUID | None = None
+    owner_name: str = ""
+    can_edit: bool = False
     stamps: list[StampOut] = []
     updated_at: datetime | None = None
 

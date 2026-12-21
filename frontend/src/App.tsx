@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useParams } from "react-router-dom";
 import type { AuthStatus } from "./api";
 import { api } from "./api";
+import { AuthProvider } from "./auth";
 import {
   IconChart,
   IconCode,
@@ -26,6 +27,7 @@ import Outline from "./pages/Outline";
 import Recycle from "./pages/Recycle";
 import Templates from "./pages/Templates";
 import Users from "./pages/Users";
+import ViewerTender from "./pages/ViewerTender";
 import Workflow from "./pages/Workflow";
 
 const navClass = ({ isActive }: { isActive: boolean }) => (isActive ? "nav-item active" : "nav-item");
@@ -142,10 +144,14 @@ export default function App() {
   }
 
   const user = auth.user;
+  const isAdmin = user.role === "admin";
+  const isViewer = user.role === "viewer";
+  const canManageProfile = !isViewer;
 
   return (
-    <BrowserRouter>
-      <div className="shell">
+    <AuthProvider value={user}>
+      <BrowserRouter>
+        <div className="shell">
         <header className="topbar">
           <Link to="/" className="brand">
             <span className="brand-mark" aria-hidden="true">
@@ -166,43 +172,53 @@ export default function App() {
                 <IconDoc width={16} height={16} />
                 <span>标书生成</span>
               </NavLink>
-              <NavLink to="/bidder" className={navClass}>
-                <IconUsers width={16} height={16} />
-                <span>投标人资料</span>
-              </NavLink>
-              <NavLink to="/templates" className={navClass}>
-                <IconLayers width={16} height={16} />
-                <span>模板管理</span>
-              </NavLink>
-              <NavLink to="/monitor" className={navClass}>
-                <IconChart width={16} height={16} />
-                <span>用量与审计</span>
-              </NavLink>
-              <NavLink to="/recycle" className={navClass}>
-                <IconTrash width={16} height={16} />
-                <span>回收站</span>
-              </NavLink>
-              {user.role === "admin" && (
-                <NavLink to="/users" className={navClass}>
-                  <IconUser width={16} height={16} />
-                  <span>用户管理</span>
+              {canManageProfile && (
+                <>
+                  <NavLink to="/bidder" className={navClass}>
+                    <IconUsers width={16} height={16} />
+                    <span>投标人资料</span>
+                  </NavLink>
+                  <NavLink to="/templates" className={navClass}>
+                    <IconLayers width={16} height={16} />
+                    <span>模板管理</span>
+                  </NavLink>
+                </>
+              )}
+              {isAdmin && (
+                <>
+                  <NavLink to="/monitor" className={navClass}>
+                    <IconChart width={16} height={16} />
+                    <span>用量与审计</span>
+                  </NavLink>
+                  <NavLink to="/users" className={navClass}>
+                    <IconUser width={16} height={16} />
+                    <span>用户管理</span>
+                  </NavLink>
+                </>
+              )}
+              {canManageProfile && (
+                <NavLink to="/recycle" className={navClass}>
+                  <IconTrash width={16} height={16} />
+                  <span>回收站</span>
                 </NavLink>
               )}
             </nav>
-            <a
-              className="docs-entry"
-              href="/docs"
-              target="_blank"
-              rel="noreferrer"
-              title="查看后端 REST 接口文档（新窗口打开）"
-            >
-              <IconCode width={18} height={18} />
-              <span className="docs-entry-text">
-                <strong>API 文档</strong>
-                <small>开发接口</small>
-              </span>
-              <IconExternal width={14} height={14} className="docs-entry-arrow" />
-            </a>
+            {isAdmin && (
+              <a
+                className="docs-entry"
+                href="/docs"
+                target="_blank"
+                rel="noreferrer"
+                title="查看后端 REST 接口文档（新窗口打开）"
+              >
+                <IconCode width={18} height={18} />
+                <span className="docs-entry-text">
+                  <strong>API 文档</strong>
+                  <small>开发接口</small>
+                </span>
+                <IconExternal width={14} height={14} className="docs-entry-arrow" />
+              </a>
+            )}
             <div className="user-menu" title={`${user.display_name || user.username}（${user.role_label}）`}>
               <span className="user-avatar" aria-hidden="true">
                 {(user.display_name || user.username).slice(0, 1).toUpperCase()}
@@ -226,24 +242,24 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/generate" element={<Generate />} />
-            <Route path="/bidder" element={<Bidder />} />
-            <Route path="/templates" element={<Templates />} />
+            <Route path="/bidder" element={canManageProfile ? <Bidder /> : <Navigate to="/" replace />} />
+            <Route path="/templates" element={canManageProfile ? <Templates /> : <Navigate to="/" replace />} />
             <Route path="/bidcheck" element={<Navigate to="/generate?tab=bidcheck" replace />} />
-            <Route path="/materials" element={<Navigate to="/bidder?tab=performances" replace />} />
-            <Route path="/monitor" element={<Monitor />} />
-            <Route path="/recycle" element={<Recycle />} />
+            <Route path="/materials" element={canManageProfile ? <Navigate to="/bidder?tab=performances" replace /> : <Navigate to="/" replace />} />
+            <Route path="/monitor" element={isAdmin ? <Monitor /> : <Navigate to="/" replace />} />
+            <Route path="/recycle" element={canManageProfile ? <Recycle /> : <Navigate to="/" replace />} />
             <Route
               path="/users"
-              element={user.role === "admin" ? <Users currentUser={user} /> : <Navigate to="/" replace />}
+              element={isAdmin ? <Users currentUser={user} /> : <Navigate to="/" replace />}
             />
             <Route path="/tenders/:id" element={<TenderRedirect to="overview" />} />
-            <Route path="/tenders/:id/overview" element={<Decision />} />
+            <Route path="/tenders/:id/overview" element={isViewer ? <ViewerTender /> : <Decision />} />
             <Route path="/tenders/:id/decision" element={<TenderRedirect to="overview" />} />
-            <Route path="/tenders/:id/facts" element={<Facts />} />
-            <Route path="/tenders/:id/outline" element={<Outline />} />
-            <Route path="/tenders/:id/workflow" element={<Workflow />} />
-            <Route path="/tenders/:id/check" element={<Check />} />
-            <Route path="/tenders/:id/export" element={<ExportPage />} />
+            <Route path="/tenders/:id/facts" element={isViewer ? <ViewerTender /> : <Facts />} />
+            <Route path="/tenders/:id/outline" element={isViewer ? <ViewerTender /> : <Outline />} />
+            <Route path="/tenders/:id/workflow" element={isViewer ? <ViewerTender /> : <Workflow />} />
+            <Route path="/tenders/:id/check" element={isViewer ? <ViewerTender /> : <Check />} />
+            <Route path="/tenders/:id/export" element={isViewer ? <ViewerTender /> : <ExportPage />} />
             <Route path="/tenders/:id/documents" element={<TenderRedirect to="facts?tab=documents" />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
@@ -319,7 +335,8 @@ export default function App() {
             </div>
           </div>
         )}
-      </div>
-    </BrowserRouter>
+        </div>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }

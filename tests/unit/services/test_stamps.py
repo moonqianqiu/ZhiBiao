@@ -12,8 +12,19 @@ from fastapi import HTTPException, UploadFile
 from app.api.routes import bidder
 from app.core.db import SessionLocal
 from app.core.models import BidderProfile
+from app.services import auth as auth_service
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake-png-body"
+
+
+@pytest.fixture(autouse=True)
+def _admin_actor():
+    """路由函数直接调用时没有中间件注入身份，这里显式给管理员上下文。"""
+    token = auth_service.set_actor(
+        auth_service.Actor(id=None, username="admin", display_name="系统管理员", role="admin")
+    )
+    yield
+    auth_service.reset_actor(token)
 
 
 def _upload(data: bytes, filename: str, **fields) -> UploadFile:

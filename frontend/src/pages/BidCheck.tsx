@@ -4,12 +4,14 @@ import AnonymityPanel from "../components/AnonymityPanel";
 import DuplicatePanel from "../components/DuplicatePanel";
 import Donut from "../components/Donut";
 import { STATE_TEXT, fmtTime } from "../format";
+import { useRole } from "../auth";
 
 type Filter = "all" | "must_fix" | "unverifiable";
 
 const TONE: Record<string, string> = { pass: "ok", must_fix: "bad", unverifiable: "warn" };
 
 export default function BidCheck({ embedded = false }: { embedded?: boolean } = {}) {
+  const { isViewer } = useRole();
   const [docs, setDocs] = useState<BidDoc[]>([]);
   const [tenders, setTenders] = useState<Tender[]>([]);
   const [tenderId, setTenderId] = useState("");
@@ -102,6 +104,7 @@ export default function BidCheck({ embedded = false }: { embedded?: boolean } = 
         </section>
       )}
 
+      {!isViewer && (
       <section className="panel">
         <div
           className={`dropzone ${dragging ? "dragging" : ""}`}
@@ -156,6 +159,10 @@ export default function BidCheck({ embedded = false }: { embedded?: boolean } = 
           <p className="muted">语义匹配不可用：{semanticReason}</p>
         )}
       </section>
+      )}
+      {isViewer && (
+        <div className="alert info">只读访客：可查看已有标书体检记录与问题清单，不能上传、删除或修改。</div>
+      )}
 
       {error && <div className="alert bad">{error}</div>}
 
@@ -198,15 +205,17 @@ export default function BidCheck({ embedded = false }: { embedded?: boolean } = 
                     <td className="num warn-text">{Number(d.stats.unverifiable ?? 0)}</td>
                     <td className="muted">{fmtTime(d.created_at)}</td>
                     <td>
-                      <button
-                        className="ghost"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void remove(d);
-                        }}
-                      >
-                        删除
-                      </button>
+                      {!isViewer && (
+                        <button
+                          className="ghost"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void remove(d);
+                          }}
+                        >
+                          删除
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -329,14 +338,14 @@ export default function BidCheck({ embedded = false }: { embedded?: boolean } = 
               <AnonymityPanel
                 title="暗标元数据自检（上传时已扫描）"
                 report={anonReport}
-                tenderId={current.tender_id ?? undefined}
-                onReportChange={updateAnonReport}
+                tenderId={isViewer ? undefined : current.tender_id ?? undefined}
+                onReportChange={isViewer ? undefined : updateAnonReport}
               />
               <DuplicatePanel
                 title="内部重复段落（上传时已扫描）"
                 report={anonReport}
-                tenderId={current.tender_id ?? undefined}
-                onReportChange={updateAnonReport}
+                tenderId={isViewer ? undefined : current.tender_id ?? undefined}
+                onReportChange={isViewer ? undefined : updateAnonReport}
               />
             </>
           ) : null}

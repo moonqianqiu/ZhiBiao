@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.core.models import BidderProfile, Tender
-from app.services import pipeline
+from app.services import bidder_profiles, pipeline
 
 # 采购标的 -> 业务/业绩名称中应出现的关键词（用于适用性风险提示）
 SUBJECT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -89,7 +89,7 @@ def build_checklist(session: Session, tender_id: UUID) -> dict[str, Any]:
     tender = session.get(Tender, tender_id)
     if tender is None:
         return {"items": [], "counts": {}, "blocking": [], "ready": True, "summary": "招标文件不存在", "subject": ""}
-    bidder = session.get(BidderProfile, 1)
+    bidder = bidder_profiles.profile_for_tender(session, tender)
     extract = pipeline.read_artifact(tender_id, "extract") or {}
     facts = [f for f in extract.get("facts") or [] if isinstance(f, dict)]
     fact_text = " ".join(

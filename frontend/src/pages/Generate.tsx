@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, type Tender } from "../api";
+import { api, type BidderProfileSummary, type Tender } from "../api";
 import { STATUS_TEXT, STATUS_TONE, fmtTime } from "../format";
 import Pipeline from "../components/Pipeline";
 import { useJob } from "../useJob";
+import { useRole } from "../auth";
 import BidCheck from "./BidCheck";
 
 type GenerateTab = "write" | "bidcheck";
 
 export default function Generate() {
+  const { isViewer, isAdmin } = useRole();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab: GenerateTab = searchParams.get("tab") === "bidcheck" ? "bidcheck" : "write";
   const [tenders, setTenders] = useState<Tender[]>([]);
@@ -18,6 +20,8 @@ export default function Generate() {
   const [dragging, setDragging] = useState(false);
   const [mode, setMode] = useState<"assist" | "auto">("assist");
   const [lastTenderId, setLastTenderId] = useState<string | null>(null);
+  const [profiles, setProfiles] = useState<BidderProfileSummary[]>([]);
+  const [profileId, setProfileId] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const job = useJob(jobId, () => {
     setJobId(null);
@@ -43,8 +47,24 @@ export default function Generate() {
     }
   }
 
+  async function loadProfiles() {
+    if (isViewer) return;
+    try {
+      const list = await api.bidderProfiles();
+      setProfiles(list);
+      const selectable = isAdmin ? list : list.filter((p) => p.can_edit);
+      setProfileId((prev) => {
+        if (prev !== null && selectable.some((p) => p.id === prev)) return prev;
+        return selectable[0]?.id ?? null;
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   useEffect(() => {
     void load();
+    void loadProfiles();
   }, []);
 
   function switchTab(next: GenerateTab) {
@@ -66,14 +86,19 @@ export default function Generate() {
 
   async function upload(file?: File | null) {
     if (!file) return;
+    if (isViewer) return;
     if (!file.name.toLowerCase().endsWith(".pdf")) {
       setError("只支持 PDF 招标文件");
+      return;
+    }
+    if (profileId === null) {
+      setError("请先到「投标人资料」新建或复制一份自己的资料，再上传招标文件");
       return;
     }
     setError(null);
     setUploading(true);
     try {
-      const { tender, job: nextJob } = await api.upload(file, mode);
+      const { tender, job: nextJob } = await api.upload(file, mode, profileId);
       setJobId(nextJob.id);
       setLastTenderId(tender.id);
       setTenders((prev) => [tender, ...prev.filter((t) => t.id !== tender.id)]);
@@ -120,6 +145,17 @@ export default function Generate() {
         <BidCheck embedded />
       ) : (
         <>
+          {isViewer ? (
+            <section className="panel readonly-banner">
+              <div>
+                <strong>只读访客模式</strong>
+                <p className="muted small">你可以查看标书生成项目、只读查看项目内容，并下载已有成品；上传、删除、编辑与 AI 处理均已隐藏。</p>
+              </div>
+              <Link className="button ghost small" to="/generate?tab=bidcheck">
+                查看标书体检
+              </Link>
+            </section>
+          ) : (
           <section className="hero home-hero generate-hero">
             <div>
               <p className="eyebrow">招标文件 → 标书草稿 → 合规体检</p>
@@ -152,6 +188,26 @@ export default function Generate() {
                   <small>自动写初稿 + 自动处理审查与修复循环</small>
                 </button>
               </div>
+              <div className="upload-profile-row">
+                <label htmlFor="generate-bidder-profile">使用的投标人资料</label>
+                <select
+                  id="generate-bidder-profile"
+                  value={profileId ?? ""}
+                  onChange={(e) => setProfileId(e.target.value ? Number(e.target.value) : null)}
+                >
+                  {(isAdmin ? profiles : profiles.filter((p) => p.can_edit)).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}（{p.company_name || "未填公司名"}{p.owner_name ? ` · ${p.owner_name}` : ""}）
+                    </option>
+                  ))}
+                  {profiles.filter((p) => isAdmin || p.can_edit).length === 0 && (
+                    <option value="">你名下还没有资料</option>
+                  )}
+                </select>
+                <small className="muted">
+                  项目会绑定这份资料；编辑者只能选自己名下的资料，要用他人的请先到「投标人资料」复制一份。
+                </small>
+              </div>
               <div
                 className={`dropzone ${dragging ? "dragging" : ""}`}
                 onDragOver={(e) => {
@@ -182,10 +238,11 @@ export default function Generate() {
               </div>
             </div>
           </section>
+          )}
 
           {error && <div className="alert bad">{error}</div>}
 
-          {job && (
+          {job && !isViewer && (
             <div className="alert info job-banner">
               <div className="job-line">
                 <span>{job.kind === "workflow" ? "AI 自动写标流程运行中" : "正在处理"}</span>
@@ -229,7 +286,7 @@ export default function Generate() {
             </header>
 
             {tenders.length === 0 ? (
-              <p className="empty">还没有项目，先上传一份招标 PDF。</p>
+              <p className="empty">{isViewer ? "暂无可查看的标书项目。" : "还没有项目，先上传一份招标 PDF。"}</p>
             ) : (
               <table className="table">
                 <thead>
@@ -250,10 +307,14 @@ export default function Generate() {
                     return (
                       <tr key={t.id}>
                         <td>
-                          <Link to={`/tenders/${t.id}/facts`} className="file">
+                          <Link to={`/tenders/${t.id}/overview`} className="file">
                             {t.filename}
                           </Link>
-                          <div className="muted small">{t.counts.pages || "—"} 页</div>
+                          <div className="muted small">
+                            {t.counts.pages || "—"} 页
+                            {t.bidder_profile_name ? ` · 资料：${t.bidder_profile_name}` : ""}
+                            {isAdmin && t.owner_name ? ` · 归属：${t.owner_name}` : ""}
+                          </div>
                         </td>
                         <td>
                           <span className={`badge ${STATUS_TONE[t.status] ?? "muted"}`}>
@@ -276,23 +337,39 @@ export default function Generate() {
                         </td>
                         <td className="muted">{fmtTime(t.created_at)}</td>
                         <td className="actions">
-                          {activeJob && (
+                          {isViewer ? (
                             <>
-                              <button className="link" onClick={() => setJobId(activeJob.id)}>
-                                进度
-                              </button>
-                              <button className="link" onClick={() => void stopJob(activeJob.id)}>
-                                停止
-                              </button>
+                              {t.counts.sections > 0 && (
+                                <Link to={`/tenders/${t.id}/overview`}>只读查看</Link>
+                              )}
+                              {t.last_export?.file && (
+                                <a href={api.exportDownloadUrl(t.id, t.last_export.file)} target="_blank" rel="noreferrer">
+                                  下载成品
+                                </a>
+                              )}
+                              {t.counts.sections === 0 && !t.last_export?.file && <span className="muted">—</span>}
                             </>
-                          )}
-                          {t.counts.sections > 0 && (
-                            <Link to={`/tenders/${t.id}/facts`}>进入</Link>
-                          )}
-                          {!activeJob && (
-                            <button className="link danger" onClick={() => void remove(t.id, t.filename)}>
-                              删除
-                            </button>
+                          ) : (
+                            <>
+                              {activeJob && (
+                                <>
+                                  <button className="link" onClick={() => setJobId(activeJob.id)}>
+                                    进度
+                                  </button>
+                                  <button className="link" onClick={() => void stopJob(activeJob.id)}>
+                                    停止
+                                  </button>
+                                </>
+                              )}
+                              {t.counts.sections > 0 && (
+                                <Link to={`/tenders/${t.id}/overview`}>进入</Link>
+                              )}
+                              {!activeJob && (
+                                <button className="link danger" onClick={() => void remove(t.id, t.filename)}>
+                                  删除
+                                </button>
+                              )}
+                            </>
                           )}
                         </td>
                       </tr>

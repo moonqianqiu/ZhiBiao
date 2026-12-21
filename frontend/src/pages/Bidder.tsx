@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type BidderProfile, type Materials, type PerformanceItem, type PersonItem } from "../api";
+import { api, type BidderProfile, type BidderProfileSummary, type Materials, type PerformanceItem, type PersonItem } from "../api";
 import Donut from "../components/Donut";
 import { IconBook, IconFolder, IconLayers, IconSpark, IconStamp, IconUsers } from "../components/Icons";
 import { fmtTime } from "../format";
@@ -282,6 +282,9 @@ function certStatus(expiry: string): { label: string; cls: string } {
 }
 
 export default function Bidder() {
+  const [profiles, setProfiles] = useState<BidderProfileSummary[]>([]);
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const [profileBusy, setProfileBusy] = useState(false);
   const [profile, setProfile] = useState<BidderProfile>(EMPTY_PROFILE);
   const [materials, setMaterials] = useState<Materials>({ performances: [], personnel: [] });
   const [loading, setLoading] = useState(true);
@@ -299,23 +302,138 @@ export default function Bidder() {
       ? tabParam
       : "profile";
 
+  const activeProfile = profiles.find((p) => p.id === activeId) ?? null;
+  const canEdit = activeProfile ? activeProfile.can_edit : false;
+
+  async function refreshProfiles(preferId?: number | null): Promise<BidderProfileSummary[]> {
+    const list = await api.bidderProfiles();
+    setProfiles(list);
+    setActiveId((prev) => {
+      const target = preferId !== undefined ? preferId : prev;
+      if (target !== null && target !== undefined && list.some((p) => p.id === target)) return target;
+      return list[0]?.id ?? null;
+    });
+    if (list.length === 0) {
+      setProfile(EMPTY_PROFILE);
+      setMaterials({ performances: [], personnel: [] });
+      setLoading(false);
+    }
+    return list;
+  }
+
+  async function loadProfile(id: number) {
+    setLoading(true);
+    setError(null);
+    setProfileDirty(false);
+    setMaterialsDirty(false);
+    try {
+      const [p, m] = await Promise.all([api.bidder(id), api.materials(id)]);
+      setProfile({ ...EMPTY_PROFILE, ...p, stamps: p.stamps ?? [], extra: p.extra ?? {} });
+      setMaterials({ performances: m.performances ?? [], personnel: m.personnel ?? [] });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   useEffect(() => {
     let alive = true;
     api.knowledgeDocs()
       .then((list) => alive && setKnowledgeCount(list.length))
       .catch(() => undefined);
-    Promise.all([api.bidder(), api.materials()])
-      .then(([p, m]) => {
+    api
+      .bidderProfiles()
+      .then((list) => {
         if (!alive) return;
-        setProfile({ ...EMPTY_PROFILE, ...p, stamps: p.stamps ?? [], extra: p.extra ?? {} });
-        setMaterials({ performances: m.performances ?? [], personnel: m.personnel ?? [] });
+        setProfiles(list);
+        setActiveId(list[0]?.id ?? null);
+        if (list.length === 0) setLoading(false);
       })
-      .catch((e) => alive && setError((e as Error).message))
-      .finally(() => alive && setLoading(false));
+      .catch((e) => {
+        if (alive) {
+          setError((e as Error).message);
+          setLoading(false);
+        }
+      });
     return () => {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (activeId === null) return;
+    void loadProfile(activeId);
+  }, [activeId]);
+
+  async function createProfile() {
+    const name = window.prompt("新投标人资料名称（例如：XX 项目专用 / 经销商主体）", "新投标人资料");
+    if (!name || !name.trim()) return;
+    setProfileBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const created = await api.createBidderProfile({ name: name.trim() });
+      await refreshProfiles(created.id ?? null);
+      setNote("已新建一份空白投标人资料，可开始填写。");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function copyCurrent() {
+    if (activeId === null) return;
+    setProfileBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      const copied = await api.copyBidderProfile(activeId);
+      await refreshProfiles(copied.id ?? null);
+      setNote("已复制为你的独立资料，副本可自由修改，不影响原资料。");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function renameCurrent() {
+    if (activeId === null || !activeProfile) return;
+    const name = window.prompt("修改资料名称", activeProfile.name);
+    if (!name || !name.trim() || name.trim() === activeProfile.name) return;
+    setProfileBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      await api.renameBidderProfile(activeId, name.trim());
+      await refreshProfiles(activeId);
+      setProfile((p) => ({ ...p, name: name.trim() }));
+      setNote("资料名称已更新。");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function deleteCurrent() {
+    if (activeId === null || !activeProfile) return;
+    if (!window.confirm(`删除资料「${activeProfile.name}」？\n只删除这份资料及其印章图片，不影响其他资料。`)) return;
+    setProfileBusy(true);
+    setError(null);
+    setNote(null);
+    try {
+      await api.deleteBidderProfile(activeId);
+      setNote("资料已删除。");
+      await refreshProfiles(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setProfileBusy(false);
+    }
+  }
 
   const completeness = useMemo(() => {
     const isFilled = (f: FieldDef) => String(profile[f.key] ?? "").trim().length > 0;
@@ -378,7 +496,7 @@ export default function Bidder() {
     setError(null);
     setNote(null);
     try {
-      const stamps = await api.uploadStamp(kind, file);
+      const stamps = await api.uploadStamp(kind, file, "", undefined, activeId ?? undefined);
       setProfile((p) => ({ ...p, stamps }));
       setNote("盖章模板已保存，导出时自动套用到对应落款。");
     } catch (e) {
@@ -393,7 +511,7 @@ export default function Bidder() {
     setError(null);
     setNote(null);
     try {
-      const stamps = await api.deleteStamp(id);
+      const stamps = await api.deleteStamp(id, activeId ?? undefined);
       setProfile((p) => ({ ...p, stamps }));
       setNote("盖章模板已移除。");
     } catch (e) {
@@ -404,6 +522,10 @@ export default function Bidder() {
   }
 
   async function save() {
+    if (!canEdit) {
+      setError("这是他人的投标人资料，只能查看；如需修改请先点「复制为我的资料」。");
+      return;
+    }
     if (saving) return;
     if (!profileDirty && !materialsDirty) {
       setNote("当前没有需要保存的修改。");
@@ -416,14 +538,14 @@ export default function Bidder() {
     const notes: string[] = [];
     try {
       if (profileDirty) {
-        const saved = await api.saveBidder({ ...profile, extra: profile.extra ?? {} });
+        const saved = await api.saveBidder({ ...profile, extra: profile.extra ?? {} }, activeId ?? undefined);
         setProfile({ ...EMPTY_PROFILE, ...saved, stamps: saved.stamps ?? [], extra: saved.extra ?? profile.extra ?? {} });
         setProfileDirty(false);
         profileSaved = true;
         notes.push("基本信息已保存");
       }
       if (materialsDirty) {
-        const saved = await api.saveMaterials(materials);
+        const saved = await api.saveMaterials(materials, activeId ?? undefined);
         setMaterials({
           performances: saved.performances ?? [],
           personnel: saved.personnel ?? [],
@@ -454,13 +576,89 @@ export default function Bidder() {
           <p className="eyebrow">企业资料库 · 全项目复用</p>
           <h1>投标人资料</h1>
         </div>
-        <div className="bidder-save-box">
-          <span className={`dirty-chip${dirty ? " on" : ""}`}>{dirty ? "有未保存修改" : "已同步"}</span>
-          <button className="primary" disabled={saving || loading} onClick={() => void save()}>
-            {saving ? "保存中…" : materialsDirty ? "保存并重算" : "保存修改"}
+        {activeProfile ? (
+          canEdit ? (
+            <div className="bidder-save-box">
+              <span className={`dirty-chip${dirty ? " on" : ""}`}>{dirty ? "有未保存修改" : "已同步"}</span>
+              <button className="primary" disabled={saving || loading} onClick={() => void save()}>
+                {saving ? "保存中…" : materialsDirty ? "保存并重算" : "保存修改"}
+              </button>
+            </div>
+          ) : (
+            <span className="readonly-chip">只读资料 · 仅可查看与复制</span>
+          )
+        ) : (
+          <span className="muted small">尚无资料</span>
+        )}
+      </header>
+
+      <section className="panel profile-library">
+        <div className="profile-library-head">
+          <div>
+            <h2>资料列表</h2>
+            <p className="muted small">可保留多份资料，按项目或主体分别维护；每份资料独立归属创建者。</p>
+          </div>
+          <button className="ghost small" disabled={profileBusy} onClick={() => void createProfile()}>
+            ＋ 新建资料
           </button>
         </div>
-      </header>
+        {profiles.length === 0 ? (
+          <p className="empty">还没有投标人资料，点击右上角「新建资料」开始填写。</p>
+        ) : (
+          <div className="profile-list" role="tablist" aria-label="投标人资料列表">
+            {profiles.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="tab"
+                aria-selected={p.id === activeId}
+                className={`profile-item${p.id === activeId ? " active" : ""}${p.can_edit ? "" : " readonly"}`}
+                onClick={() => {
+                  if (p.id === activeId) return;
+                  if ((profileDirty || materialsDirty) && !window.confirm("当前资料有未保存修改，切换会丢失这些修改，继续？")) return;
+                  setActiveId(p.id);
+                }}
+              >
+                <span className="profile-item-top">
+                  <strong>{p.name}</strong>
+                  <span className={`mini-tag${p.can_edit ? " mine" : ""}`}>
+                    {p.can_edit ? (p.owner_name ? `我的 · ${p.owner_name}` : "我的") : p.owner_name || "他人"}
+                  </span>
+                </span>
+                <small>{p.company_name || "未填公司名称"}</small>
+                <small className="muted">已绑定 {p.bound_projects} 个项目</small>
+              </button>
+            ))}
+          </div>
+        )}
+        {activeProfile && (
+          <div className="profile-active-actions">
+            <div className="profile-meta muted small">
+              当前资料：<strong>{activeProfile.name}</strong>
+              {activeProfile.owner_name ? ` · 归属 ${activeProfile.owner_name}` : ""}
+              {activeProfile.bound_projects > 0 ? ` · 已绑定 ${activeProfile.bound_projects} 个项目` : " · 尚未绑定项目"}
+            </div>
+            <div className="profile-action-buttons">
+              <button type="button" className="ghost small" disabled={profileBusy} onClick={() => void copyCurrent()}>
+                {canEdit ? "复制一份" : "复制为我的资料"}
+              </button>
+              {canEdit && (
+                <>
+                  <button type="button" className="ghost small" disabled={profileBusy} onClick={() => void renameCurrent()}>
+                    重命名
+                  </button>
+                  <button type="button" className="ghost small danger" disabled={profileBusy} onClick={() => void deleteCurrent()}>
+                    删除
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        <p className="profile-tip muted small">
+          所有编辑者可查看并复制他人的投标人资料，但只有创建者本人或管理员能修改/删除；上传项目时编辑者只能绑定自己名下的资料，要用他人的请先复制一份。
+        </p>
+      </section>
 
       {error && <div className="alert bad">{error}</div>}
       {note && <div className="alert info">{note}</div>}
@@ -563,7 +761,11 @@ export default function Bidder() {
         ))}
       </div>
 
-      {loading ? (
+      {tab === "knowledge" ? (
+        <KnowledgeTab onCountChange={setKnowledgeCount} />
+      ) : (
+        <fieldset className="bidder-fieldset" disabled={!canEdit || loading}>
+          {loading ? (
         <section className="panel">
           <p className="empty">加载中…</p>
         </section>
@@ -784,7 +986,7 @@ export default function Bidder() {
                 <div className={`stamp-card${stamp ? " has" : ""}`} key={item.kind}>
                   <div className="stamp-preview">
                     {stamp ? (
-                      <img src={api.stampImageUrl(stamp)} alt={stamp.name || item.label} />
+                      <img src={api.stampImageUrl(stamp, activeId ?? undefined)} alt={stamp.name || item.label} />
                     ) : (
                       <IconStamp width={34} height={34} />
                     )}
@@ -826,8 +1028,6 @@ export default function Bidder() {
             导出标书时按落款文字自动加入同段，不改动正文文字。建议使用透明底图片。
           </p>
         </section>
-      ) : tab === "knowledge" ? (
-        <KnowledgeTab onCountChange={setKnowledgeCount} />
       ) : (
         <section className="panel">
           <header className="panel-head">
@@ -972,6 +1172,8 @@ export default function Bidder() {
             </div>
           )}
         </section>
+          )}
+        </fieldset>
       )}
     </div>
   );

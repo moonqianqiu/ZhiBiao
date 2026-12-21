@@ -81,6 +81,7 @@ from app.services import (
     assist_fix,
     audit,
     bidder_checklist,
+    bidder_profiles,
     auth as auth_service,
     checkreport,
     decision,
@@ -132,6 +133,7 @@ def _tender_out(session: Session, tender: Tender) -> TenderOut:
     job = _latest_job(session, tender.id)
     owner = session.get(User, tender.owner_id) if tender.owner_id else None
     tpl = resolve_project_template(session, tender)
+    profile_row = bidder_profiles.profile_for_tender(session, tender)
     return TenderOut(
         id=tender.id,
         filename=tender.filename,
@@ -140,6 +142,8 @@ def _tender_out(session: Session, tender: Tender) -> TenderOut:
         created_at=tender.created_at,
         owner_id=tender.owner_id,
         owner_name=(owner.display_name or owner.username) if owner else "",
+        bidder_profile_id=profile_row.id if profile_row else tender.bidder_profile_id,
+        bidder_profile_name=(profile_row.name or profile_row.company_name) if profile_row else "",
         counts=_counts(session, tender.id),
         can_export=bool((tender.meta or {}).get("can_export")),
         job=JobOut.model_validate(job) if job else None,
@@ -163,11 +167,19 @@ _get_any_tender = get_any_tender_or_404
 async def upload_tender(
     file: UploadFile = File(...),
     mode: str = Form("assist"),
+    bidder_profile_id: int | None = Form(None),
     session: Session = Depends(get_session),
 ) -> UploadOut:
     mode = (mode or "assist").strip().lower()
     if mode not in ("auto", "assist"):
         raise HTTPException(status_code=400, detail="mode 只能是 auto（全 AI 自动写标）或 assist（AI 辅助写标）")
+    actor = auth_service.current_actor()
+    try:
+        bind_profile = bidder_profiles.resolve_profile_for_bind(session, actor, bidder_profile_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     filename = file.filename or "未命名.pdf"
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="只支持 PDF")
@@ -207,6 +219,7 @@ async def upload_tender(
         ocr.clear_cache(ocr.tender_cache_path(tender.id, cfg))
         tender.page_count = 0
         tender.status = "uploaded"
+        tender.bidder_profile_id = bind_profile.id
         meta = {
             k: v
             for k, v in (tender.meta or {}).items()
@@ -214,13 +227,13 @@ async def upload_tender(
         }
         tender.meta = {**meta, "pdf_path": str(path), "size": len(data)}
     else:
-        actor = auth_service.current_actor()
         tender = Tender(
             id=uuid4(),
             filename=filename,
             status="uploaded",
             meta={},
             owner_id=actor.id if actor and actor.id else None,
+            bidder_profile_id=bind_profile.id,
         )
         path = cfg.upload_dir / f"{tender.id}.pdf"
         path.write_bytes(data)
@@ -920,7 +933,7 @@ def autofill(
     if active is not None:
         raise HTTPException(status_code=409, detail="有任务在跑，等它结束再回填")
 
-    profile_row = session.get(BidderProfile, 1)
+    profile_row = bidder_profiles.profile_for_tender(session, tender)
     profile = (
         {key: getattr(profile_row, key) or "" for key in fill.PROFILE_FIELDS}
         if profile_row is not None

@@ -2,6 +2,7 @@
 
 所有模板只在本地解析（页面/纸张/边距/字体/页眉页脚），
 不会调用外部 AI，也不会把模板内容发到第三方。
+模板归属个人：所有人可查看/选用，仅创建者或管理员可改删，非本人想改先复制。
 """
 
 from __future__ import annotations
@@ -9,11 +10,13 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from app.api.schemas import TemplateUpdateIn
+from app.api.schemas import TemplateCopyIn, TemplateUpdateIn
 from app.core.db import get_session
+from app.core.models import User
 from app.export.template_store import (
     MODE_LABELS,
     builtin_template_info,
+    copy_library_template,
     create_library_template,
     delete_library_template,
     get_library_template,
@@ -21,10 +24,47 @@ from app.export.template_store import (
     replace_library_template_file,
     update_library_template,
 )
-from app.services import audit
+from app.services import audit, auth as auth_service
 from app.services.template_preview import render_template_preview
 
 router = APIRouter(prefix="/templates", tags=["templates"])
+
+
+def _actor():
+    actor = auth_service.current_actor()
+    if actor is None:
+        raise HTTPException(status_code=401, detail="未登录")
+    return actor
+
+
+def _owner_name(session: Session, actor, owner_id: str, fallback: str = "") -> str:
+    if fallback:
+        return fallback
+    if not owner_id:
+        return "历史模板"
+    if str(owner_id) == str(actor.id):
+        return actor.display_name or actor.username
+    try:
+        user = session.get(User, owner_id)
+    except Exception:  # noqa: BLE001
+        user = None
+    return (user.display_name or user.username) if user else ""
+
+
+def _can_edit(actor, entry: dict) -> bool:
+    if actor.is_admin:
+        return True
+    owner_id = str(entry.get("owner_id") or "")
+    return bool(owner_id) and owner_id == str(actor.id)
+
+
+def _decorate(session: Session, entry: dict, actor) -> dict:
+    item = dict(entry)
+    owner_id = str(item.get("owner_id") or "")
+    item["owner_id"] = owner_id
+    item["owner_name"] = _owner_name(session, actor, owner_id, str(item.get("owner_name") or ""))
+    item["can_edit"] = _can_edit(actor, item)
+    return item
 
 
 def _check_name(filename: str) -> str:
@@ -35,8 +75,9 @@ def _check_name(filename: str) -> str:
 
 
 @router.get("")
-def list_templates() -> dict:
-    items = list_library_templates()
+def list_templates(session: Session = Depends(get_session)) -> dict:
+    actor = _actor()
+    items = [_decorate(session, entry, actor) for entry in list_library_templates()]
     return {
         "items": items,
         "total": len(items),
@@ -54,6 +95,7 @@ async def create_template(
     is_default: bool = Form(False),
     session: Session = Depends(get_session),
 ) -> dict:
+    actor = _actor()
     filename = _check_name(file.filename or "")
     data = await file.read()
     try:
@@ -64,6 +106,8 @@ async def create_template(
             category=category,
             bid_mode=bid_mode,
             is_default=is_default,
+            owner_id=str(actor.id),
+            owner_name=actor.display_name or actor.username,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -75,12 +119,44 @@ async def create_template(
         detail={"name": entry["name"], "bid_mode": entry["bid_mode"], "size": entry["size"]},
     )
     session.commit()
-    return entry
+    return _decorate(session, entry, actor)
+
+
+@router.post("/{template_id}/copy")
+def copy_template(
+    template_id: str,
+    body: TemplateCopyIn | None = None,
+    session: Session = Depends(get_session),
+) -> dict:
+    actor = _actor()
+    if get_library_template(template_id) is None:
+        raise HTTPException(status_code=404, detail="模板不存在，可能已被删除")
+    try:
+        entry = copy_library_template(
+            template_id,
+            owner_id=str(actor.id),
+            owner_name=actor.display_name or actor.username,
+            name=(body.name if body else None) or None,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if entry is None:
+        raise HTTPException(status_code=404, detail="模板不存在，可能已被删除")
+    audit.record(
+        session,
+        "template.library.copy",
+        object_type="template",
+        object_id=entry["id"],
+        detail={"source": template_id, "name": entry["name"]},
+    )
+    session.commit()
+    return _decorate(session, entry, actor)
 
 
 @router.get("/{template_id}/preview")
 def preview_template(template_id: str) -> dict:
     """生成样例预览：按模板样式导出一份小样，渲染成逐页 PNG（本地缓存）。"""
+    _actor()
     try:
         return render_template_preview(template_id)
     except LookupError as exc:
@@ -89,14 +165,23 @@ def preview_template(template_id: str) -> dict:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
+def _get_editable(template_id: str, session: Session, actor) -> dict:
+    entry = get_library_template(template_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="模板不存在，可能已被删除")
+    if not _can_edit(actor, entry):
+        raise HTTPException(status_code=403, detail="只能修改自己创建的模板；他人的模板请先复制为我的模板")
+    return entry
+
+
 @router.patch("/{template_id}")
 def edit_template(
     template_id: str,
     body: TemplateUpdateIn,
     session: Session = Depends(get_session),
 ) -> dict:
-    if get_library_template(template_id) is None:
-        raise HTTPException(status_code=404, detail="模板不存在，可能已被删除")
+    actor = _actor()
+    _get_editable(template_id, session, actor)
     try:
         entry = update_library_template(
             template_id,
@@ -117,7 +202,7 @@ def edit_template(
         detail={"name": entry["name"], "bid_mode": entry["bid_mode"], "is_default": entry["is_default"]},
     )
     session.commit()
-    return entry
+    return _decorate(session, entry, actor)
 
 
 @router.post("/{template_id}/file")
@@ -126,8 +211,8 @@ async def replace_template_file(
     file: UploadFile = File(...),
     session: Session = Depends(get_session),
 ) -> dict:
-    if get_library_template(template_id) is None:
-        raise HTTPException(status_code=404, detail="模板不存在，可能已被删除")
+    actor = _actor()
+    _get_editable(template_id, session, actor)
     filename = _check_name(file.filename or "")
     data = await file.read()
     try:
@@ -144,11 +229,13 @@ async def replace_template_file(
         detail={"filename": filename, "size": entry["size"]},
     )
     session.commit()
-    return entry
+    return _decorate(session, entry, actor)
 
 
 @router.delete("/{template_id}")
 def remove_template(template_id: str, session: Session = Depends(get_session)) -> dict:
+    actor = _actor()
+    _get_editable(template_id, session, actor)
     if not delete_library_template(template_id):
         raise HTTPException(status_code=404, detail="模板不存在，可能已被删除")
     audit.record(

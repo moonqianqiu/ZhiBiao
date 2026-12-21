@@ -342,7 +342,14 @@ def test_clear_usage_and_audit_api() -> None:
                     role="viewer",
                     display_name="清理访客",
                 )
-                users = [editor, viewer]
+                admin_user = auth_service.create_user(
+                    session,
+                    username=f"clean_admin_{suffix}",
+                    password="Password123",
+                    role="admin",
+                    display_name="清理管理员",
+                )
+                users = [admin_user, editor, viewer]
                 tender = Tender(
                     filename=f"clean_{suffix}.pdf", status="ready", meta={}, owner_id=editor.id
                 )
@@ -398,21 +405,25 @@ def test_clear_usage_and_audit_api() -> None:
             assert resp.status_code == 200, resp.text
             return client
 
+        c_admin = logged_in(f"clean_admin_{suffix}")
         c_editor = logged_in(f"clean_editor_{suffix}")
         c_viewer = logged_in(f"clean_viewer_{suffix}")
 
-        # 只读角色不能清理
-        assert c_viewer.delete("/api/usage", params={"tender_id": str(tender_ids[0])}).status_code == 403
-        assert c_viewer.delete("/api/audit", params={"action": action_name}).status_code == 403
+        # 用量与审计仅管理员可见：viewer 与 editor 均不能查看或清理
+        for client in (c_viewer, c_editor):
+            assert client.get("/api/audit", params={"action": action_name}).status_code == 403
+            assert client.get("/api/usage/summary").status_code == 403
+            assert client.delete("/api/usage", params={"tender_id": str(tender_ids[0])}).status_code == 403
+            assert client.delete("/api/audit", params={"action": action_name}).status_code == 403
 
         # 按动作筛选清理审计日志：只删目标动作，并追加一条 audit.clear 留痕
-        before = c_editor.get("/api/audit", params={"action": action_name}).json()
+        before = c_admin.get("/api/audit", params={"action": action_name}).json()
         assert before["total"] == 2
-        resp = c_editor.delete("/api/audit", params={"action": action_name})
+        resp = c_admin.delete("/api/audit", params={"action": action_name})
         assert resp.status_code == 200, resp.text
         assert resp.json()["deleted"] == 2
-        assert c_editor.get("/api/audit", params={"action": action_name}).json()["total"] == 0
-        clear_rows = c_editor.get("/api/audit", params={"action": "audit.clear", "limit": 50}).json()["items"]
+        assert c_admin.get("/api/audit", params={"action": action_name}).json()["total"] == 0
+        clear_rows = c_admin.get("/api/audit", params={"action": "audit.clear", "limit": 50}).json()["items"]
         matched = next(
             row
             for row in clear_rows
@@ -420,15 +431,15 @@ def test_clear_usage_and_audit_api() -> None:
             and row["detail"].get("filters", {}).get("action") == action_name
         )
         assert matched["actor_id"] == str(users[0].id)
-        assert matched["actor_name"] == "清理编辑"
+        assert matched["actor_name"] == "清理管理员"
 
         # 按项目清理用量记录：只删目标项目的 Run，并追加 usage.clear 留痕
-        resp = c_editor.delete("/api/usage", params={"tender_id": str(tender_ids[0])})
+        resp = c_admin.delete("/api/usage", params={"tender_id": str(tender_ids[0])})
         assert resp.status_code == 200, resp.text
         assert resp.json()["deleted"] == 2
         with SessionLocal() as session:
             assert session.query(Run).filter(Run.tender_id == tender_ids[0]).count() == 0
-        usage_rows = c_editor.get("/api/audit", params={"action": "usage.clear", "limit": 50}).json()["items"]
+        usage_rows = c_admin.get("/api/audit", params={"action": "usage.clear", "limit": 50}).json()["items"]
         assert any(
             row["tender_id"] == str(tender_ids[0]) and row["detail"].get("deleted") == 2
             for row in usage_rows
