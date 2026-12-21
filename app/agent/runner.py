@@ -1,7 +1,6 @@
-"""工作流主控：代码状态机驱动 准备 → 写作 → 检查 → 独立审查 → 自动修复 → 复核 → 定稿。
+"""工作流主控：准备 → 写作 → 检查 → 独立审查 → 主 Agent 动态调度（修复/续轮/待人工/定稿）。
 
-子 Agent 只负责单次写作/审查/修复；流程推进、重试、预算、中断与恢复都在这里。
-"""
+子 Agent 在受控预算内可调用只读工具核对台账与章节；流程推进、自动续轮、预算、中断与恢复都在这里。"""
 
 from __future__ import annotations
 
@@ -14,7 +13,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.agent import context, fix, review, rule_findings, store, write
+from app.agent import context, fix, orchestrator, review, rule_findings, store, write
 from app.config import Settings, get_settings
 from app.core import repo
 from app.core.db import SessionLocal
@@ -53,6 +52,7 @@ PHASE_LABELS = {
     "reviewing": "独立审查",
     "fixing": "自动修复",
     "rechecking": "复核与验证",
+    "routing": "主 Agent 动态调度",
     "finalizing": "定稿检查",
 }
 
@@ -198,6 +198,8 @@ class WorkflowRunner:
                     self._phase_fixing(run_id, usage)
                 elif phase == "rechecking":
                     self._phase_rechecking(run_id, usage)
+                elif phase == "routing":
+                    self._phase_routing(run_id)
                 elif phase == "finalizing":
                     self._phase_finalizing(run_id)
                 else:
@@ -249,6 +251,7 @@ class WorkflowRunner:
             "reviewing": 62,
             "fixing": 76,
             "rechecking": 88,
+            "routing": 90,
             "finalizing": 96,
         }
         self.report(pct_map.get(phase, 50), PHASE_LABELS.get(phase, "AI 流程运行中"))
@@ -1022,84 +1025,146 @@ class WorkflowRunner:
         self._route_after_review(run_id)
 
     def _route_after_review(self, run_id: UUID) -> None:
+        """把调度权交给主 Agent：进入 routing 阶段，由 orchestrator 根据台账事实选择下一步。"""
+        self._set_phase(run_id, "routing", None)
+
+    def _phase_routing(self, run_id: UUID) -> None:
         with SessionLocal() as session, session.begin():
             run = session.get(store.WorkflowRun, run_id)
             if run is None:
                 return
-            findings = list(session.scalars(select(AgentFinding).where(AgentFinding.run_id == run_id)))
-            max_attempts = int(self.cfg.agent_max_fix_attempts_per_finding)
-            open_fixable = [
-                f
-                for f in findings
-                if f.status in ("open", "fixing") and f.auto_fixable and f.attempts < min(f.max_attempts, max_attempts)
-            ]
-            needs_user = [
-                f for f in findings if f.status == "needs_user" and f.severity in ("high", "medium")
-            ]
-            # 高/中风险被策略判定不可自动修的，已经处于 needs_user
-            if open_fixable:
-                if int(run.iteration or 0) >= int(run.max_iterations or self.cfg.agent_max_iterations):
-                    store.raise_interrupt(
-                        session,
-                        run,
-                        kind="max_iterations",
-                        title="已达到最大自动修复轮次",
-                        message=f"已完成 {run.iteration} 轮修复，仍有 {len(open_fixable)} 条可自动修复问题未收敛。可追加轮次继续，或转人工处理。",
-                        payload={
-                            "iteration": run.iteration,
-                            "open_findings": [
-                                {"id": str(f.id), "section_seq": f.section_seq, "severity": f.severity, "issue": f.issue}
-                                for f in open_fixable[:12]
-                            ],
-                        },
-                        options=[
-                            {"action": "continue", "label": "再跑一轮"},
-                            {"action": "cancel", "label": "停止并保留当前稿"},
-                        ],
+            decision = orchestrator.decide_next_action(session, run, self.cfg)
+            orchestrator.log_decision(session, run, decision)
+            state = dict(run.state or {})
+            if decision.action == "extend_rounds":
+                run.max_iterations = int(decision.payload.get("new_limit") or run.max_iterations or 1)
+                state["round_changed"] = False
+                state["no_progress_rounds"] = 0
+                state["before_fix_fps"] = sorted(
+                    f.fingerprint
+                    for f in session.scalars(
+                        select(AgentFinding).where(
+                            AgentFinding.run_id == run.id,
+                            AgentFinding.status.in_(("open", "fixing")),
+                            AgentFinding.auto_fixable.is_(True),
+                        )
                     )
-                    store.sync_meta(session, run)
-                    return
-                state = dict(run.state or {})
-                state["before_fix_fps"] = sorted(f.fingerprint for f in open_fixable)
+                )
                 state["fix_round_seqs"] = []
-                run.state = state
                 run.phase = "fixing"
                 state["current_phase"] = "fixing"
                 run.state = state
                 store.add_event(
                     session,
                     run.id,
-                    "phase_changed",
-                    f"第 {run.iteration} 轮：{len(open_fixable)} 条问题可自动修复，交给修复子 Agent",
-                    {"to": "fixing", "iteration": run.iteration, "count": len(open_fixable)},
+                    "rounds_extended",
+                    f"主 Agent 自动追加轮次：上限提高到 {run.max_iterations}（有实际修复进展）",
+                    {"iteration": run.iteration, "max_iterations": run.max_iterations, **decision.payload},
                 )
                 store.sync_meta(session, run)
                 return
-            if needs_user:
+            if decision.action == "fix" and decision.phase:
+                state["round_changed"] = False
+                state["before_fix_fps"] = sorted(
+                    f.fingerprint
+                    for f in session.scalars(
+                        select(AgentFinding).where(
+                            AgentFinding.run_id == run.id,
+                            AgentFinding.status.in_(("open", "fixing")),
+                            AgentFinding.auto_fixable.is_(True),
+                        )
+                    )
+                )
+                state["fix_round_seqs"] = []
+                run.phase = decision.phase
+                state["current_phase"] = decision.phase
+                run.state = state
+                store.add_event(
+                    session,
+                    run.id,
+                    "phase_changed",
+                    f"第 {run.iteration} 轮：{decision.reason}",
+                    {"to": decision.phase, "decision": decision.action, "payload": decision.payload},
+                )
+                store.sync_meta(session, run)
+                return
+            if decision.action == "finalize" and decision.phase:
+                run.phase = decision.phase
+                state["current_phase"] = decision.phase
+                run.state = state
+                store.add_event(
+                    session,
+                    run.id,
+                    "phase_changed",
+                    decision.reason,
+                    {"to": decision.phase, "decision": decision.action, "payload": decision.payload},
+                )
+                store.sync_meta(session, run)
+                return
+            if decision.action == "pause_no_progress":
                 store.raise_interrupt(
                     session,
                     run,
-                    kind="finding_needs_user",
-                    title="有需要你确认或人工处理的问题",
-                    message=f"共有 {len(needs_user)} 条中/高风险问题不适合自动修改（含规则问题与审查建议），请逐条「接受不改」或按建议补资料/手动修改后再继续。",
-                    payload={
-                        "findings": [
-                            {"id": str(f.id), "section_seq": f.section_seq, "severity": f.severity, "category": f.category, "issue": f.issue, "suggestion": f.suggestion}
-                            for f in needs_user
-                        ]
-                    },
+                    kind="no_progress",
+                    title="连续多轮修复没有明显进展",
+                    message=f"已连续 {decision.payload.get('no_progress_rounds', 0)} 轮没有消除同一批问题，继续重试大概率无效，建议人工看一下或接受现状。",
+                    payload=decision.payload,
                     options=[
-                        {"action": "continue", "label": "已处理，重新审查并继续"},
+                        {"action": "continue", "label": "忽略未修问题并继续"},
                         {"action": "cancel", "label": "停止并保留当前稿"},
                     ],
                 )
                 store.sync_meta(session, run)
                 return
-            run.phase = "finalizing"
-            state = dict(run.state or {})
-            state["current_phase"] = "finalizing"
-            run.state = state
-            store.add_event(session, run.id, "phase_changed", "审查与修复收敛，进入定稿检查", {"to": "finalizing"})
+            if decision.action == "pause_max_iterations":
+                store.raise_interrupt(
+                    session,
+                    run,
+                    kind="max_iterations",
+                    title="已达到最大自动修复轮次",
+                    message=f"{decision.reason}。可追加轮次继续，或转人工处理。",
+                    payload=decision.payload,
+                    options=[
+                        {"action": "continue", "label": "再跑几轮"},
+                        {"action": "cancel", "label": "停止并保留当前稿"},
+                    ],
+                )
+                store.sync_meta(session, run)
+                return
+            # ask_user：把待人工问题交给用户确认
+            needs_user = list(
+                session.scalars(
+                    select(AgentFinding).where(
+                        AgentFinding.run_id == run.id,
+                        AgentFinding.status == "needs_user",
+                        AgentFinding.severity.in_(("high", "medium")),
+                    )
+                )
+            )
+            store.raise_interrupt(
+                session,
+                run,
+                kind="finding_needs_user",
+                title="有需要你确认或人工处理的问题",
+                message=f"共有 {len(needs_user)} 条中/高风险问题不适合自动修改（含规则问题与审查建议），请逐条「接受不改」或按建议补资料/手动修改后再继续。",
+                payload={
+                    "findings": [
+                        {
+                            "id": str(f.id),
+                            "section_seq": f.section_seq,
+                            "severity": f.severity,
+                            "category": f.category,
+                            "issue": f.issue,
+                            "suggestion": f.suggestion,
+                        }
+                        for f in needs_user
+                    ]
+                },
+                options=[
+                    {"action": "continue", "label": "已处理，重新审查并继续"},
+                    {"action": "cancel", "label": "停止并保留当前稿"},
+                ],
+            )
             store.sync_meta(session, run)
 
     # ------------------------------------------------------------------ fixing
@@ -1232,7 +1297,12 @@ class WorkflowRunner:
                         session,
                         run.id,
                         "fix_applied",
-                        f"第 {seq} 章自动修复已应用：{result.get('summary') or '完成'}",
+                        f"第 {seq} 章自动修复已应用：{result.get('summary') or '完成'}"
+                        + (
+                            "（核对工具：" + "、".join(str(x.get("name") or "") for x in (result.get("tool_trace") or [])) + "）"
+                            if result.get("tool_trace")
+                            else ""
+                        ),
                         {
                             "seq": seq,
                             "section_id": section_id,
@@ -1241,6 +1311,7 @@ class WorkflowRunner:
                             "before_version": result.get("before_version"),
                             "after_version": result.get("after_version"),
                             "patches": result.get("patches"),
+                            "tool_trace": result.get("tool_trace") or [],
                         },
                     )
                     store.add_memory(
@@ -1301,6 +1372,13 @@ class WorkflowRunner:
             ]
             stale_notes = [n for n in failed_notes if "版本已变化" in n]
         if applied_any:
+            with SessionLocal() as session, session.begin():
+                run = session.get(store.WorkflowRun, run_id)
+                if run is not None:
+                    state = dict(run.state or {})
+                    state["round_changed"] = True
+                    run.state = state
+                    store.sync_meta(session, run)
             self._set_phase(
                 run_id,
                 "rechecking",

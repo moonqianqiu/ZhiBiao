@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agent import tools
 from app.agent.context import fix_context_block
 from app.config import Settings
 from app.core.db import SessionLocal
@@ -189,10 +190,14 @@ def _run_fix_llm(
     bidder_text: str,
     decision_text: str,
     prior: str,
+    tender_id: UUID | None = None,
 ) -> dict[str, Any]:
     client = llm or LLMClient(cfg, on_usage=usage)
     client.stage = "workflow:fix"
     system = PROMPT_PATH.read_text(encoding="utf-8")
+    steps = max(0, int(getattr(cfg, "agent_max_tool_steps", 3) or 3))
+    if tender_id is not None and steps:
+        system = system + "\n\n" + tools.TOOL_GUIDE.replace("{steps}", str(steps))
     ctx = fix_context_block(
         extract=extract,
         outline=outline,
@@ -209,8 +214,30 @@ def _run_fix_llm(
         f"{json.dumps(finding_payload, ensure_ascii=False, indent=2)}\n\n"
         f"{prior_block}请输出严格 JSON 修复结果。"
     )
+    trace: list[dict[str, Any]] = []
     try:
-        return client.call_json(system, user)
+        for step in range(steps + 1):
+            data = client.call_json(system, user)
+            calls = tools.extract_tool_calls(data) if tender_id is not None and steps else []
+            if not calls:
+                if trace:
+                    data["_tool_trace"] = trace
+                return data
+            if step >= steps:
+                return {
+                    "finding_ids": [str(x.get("id")) for x in finding_payload if x.get("id")],
+                    "action": "cannot_fix",
+                    "summary": "工具调用步数已用完，模型仍未给出修复补丁",
+                    "reason_code": "other",
+                    "_tool_trace": trace,
+                }
+            observation, records = tools.execute_tool_calls(tender_id, calls, current_seq=section_seq)
+            trace.extend(records)
+            user += (
+                f"\n\n【工具调用结果 {step + 1}】\n{observation}\n\n"
+                "请基于工具结果继续；如信息已足够，请直接输出严格 JSON 修复结果，不要再次调用工具。"
+            )
+        return {"action": "cannot_fix", "summary": "修复子 Agent 未返回结果", "_tool_trace": trace}
     except LLMUnavailable as exc:
         raise RuntimeError(f"修复模型调用失败：{exc}") from exc
 
@@ -509,8 +536,14 @@ def fix_findings_group(
         bidder_text=bidder_text,
         decision_text=decision_text,
         prior=prior,
+        tender_id=tender_id,
     )
     elapsed_ms = int((time.perf_counter() - started) * 1000)
+    trace_summary = [
+        {"name": r.get("name"), "args": r.get("args")}
+        for r in (raw.get("_tool_trace") or [])
+        if isinstance(r, dict)
+    ]
 
     finding_id_set = {str(f.id) for f in findings}
     returned_ids = [str(x) for x in (raw.get("finding_ids") or []) if str(x) in finding_id_set]
@@ -539,6 +572,7 @@ def fix_findings_group(
             "summary": summary or "模型判断无法自动修复",
             "reason_code": raw.get("reason_code") or "other",
             "elapsed_ms": elapsed_ms,
+            "tool_trace": trace_summary,
         }
 
     evidence_text = _evidence_text(current_body, extract, bidder_text, decision_text)
@@ -569,9 +603,10 @@ def fix_findings_group(
             "reason": rejection,
             "summary": summary,
             "elapsed_ms": elapsed_ms,
+            "tool_trace": trace_summary,
         }
 
-    return _apply_fix(
+    result = _apply_fix(
         tender_id=tender_id,
         section_id=section_id,
         section_seq=section_seq,
@@ -589,6 +624,8 @@ def fix_findings_group(
         outline=outline,
         elapsed_ms=elapsed_ms,
     )
+    result["tool_trace"] = trace_summary
+    return result
 
 
 def rollback_attempt(tender_id: UUID, attempt_id: UUID) -> dict[str, Any]:

@@ -1089,6 +1089,7 @@ export interface AgentFinding {
   suggestion: string;
   evidence_refs: unknown[];
   source: string;
+  rule_id?: string | null;
   auto_fixable: boolean;
   requires_user_input: boolean;
   status: string;

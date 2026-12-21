@@ -439,7 +439,7 @@ export default function Check() {
       filter: "all",
       rowId: `ai-row-${idx}`,
       href: id && sec ? `/tenders/${id}/outline?section=${sec.id}` : undefined,
-      assist: review?.stale
+      assist: review?.stale || !sec || sec.strategy !== "llm"
         ? undefined
         : {
             source_type: "review",
@@ -952,7 +952,7 @@ export default function Check() {
                     </td>
                     <td className="muted pre">
                       {f.suggestion || "—"}
-                      {!review?.stale && id && (
+                      {!review?.stale && id && sec?.strategy === "llm" && (
                         <div>
                           <button
                             type="button"
@@ -973,6 +973,11 @@ export default function Check() {
                           >
                             {assistBusy === `ai-${f.section_seq}-${idx}` ? "AI 生成中…" : "AI 修复"}
                           </button>
+                        </div>
+                      )}
+                      {!review?.stale && id && sec && sec.strategy !== "llm" && (
+                        <div className="muted small" title="固定模板/原文照录章节由程序生成，AI 只改写模型章节">
+                          固定章，仅人工修改
                         </div>
                       )}
                     </td>

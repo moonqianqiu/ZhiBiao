@@ -142,7 +142,10 @@ class Settings(BaseSettings):
 
     # Agent 自动化写标工作流与上下文预算
     agent_workflow_enabled: bool = True
-    agent_max_iterations: int = 3
+    agent_max_iterations: int = 5
+    agent_iteration_step: int = 1
+    agent_hard_max_iterations: int = 12
+    agent_max_tool_steps: int = 3
     agent_max_fix_attempts_per_finding: int = 2
     agent_max_tokens_per_run: int = 300000
     agent_max_wall_seconds: int = 1800

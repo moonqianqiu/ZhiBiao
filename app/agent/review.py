@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agent import store
+from app.agent import store, tools
 from app.agent.context import decision_block, review_context_block
 from app.config import Settings
 from app.core.db import SessionLocal
@@ -251,6 +251,9 @@ def review_sections(
     if not llm.available:
         raise RuntimeError("LLM 未配置：请检查 .env 的 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL")
     system = PROMPT_PATH.read_text(encoding="utf-8")
+    tool_steps = max(0, int(getattr(cfg, "agent_max_tool_steps", 3) or 3))
+    if tool_steps:
+        system = system + "\n\n" + tools.TOOL_GUIDE.replace("{steps}", str(tool_steps))
     context = review_context_block(
         extract,
         bidder_text,
@@ -317,7 +320,21 @@ def review_sections(
             f"这一批最多输出 {per_batch} 条 findings，按严重度从高到低。"
         )
         try:
-            raw = llm.call_json(system, user)
+            batch_user = user
+            raw: dict[str, Any] = {}
+            for step in range(tool_steps + 1):
+                raw = llm.call_json(system, batch_user)
+                calls = tools.extract_tool_calls(raw) if tool_steps else []
+                if not calls:
+                    break
+                if step >= tool_steps:
+                    raw = {"findings": [], "_tool_exhausted": True}
+                    break
+                observation, _records = tools.execute_tool_calls(tender_id, calls)
+                batch_user += (
+                    f"\n\n【工具调用结果 {step + 1}】\n{observation}\n\n"
+                    "请基于工具结果继续审查；信息足够后直接输出 {\"findings\":[...]} 最终 JSON，不要再次调用工具。"
+                )
         except LLMUnavailable as exc:
             raise RuntimeError(f"独立审查调用失败：{exc}") from exc
         cleaned = normalize_findings(raw, bodies, max_findings=per_batch)

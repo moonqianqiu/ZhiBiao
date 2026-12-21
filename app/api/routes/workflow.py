@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
 
@@ -107,6 +108,7 @@ def _finding_out(
         "suggestion": f.suggestion,
         "evidence_refs": f.evidence_refs or [],
         "source": f.source,
+        "rule_id": (re.search(r"R\d{2}", f.category or "") or [None])[0] if (f.source or "") == "rule" else None,
         "auto_fixable": f.auto_fixable,
         "requires_user_input": f.requires_user_input,
         "status": f.status,

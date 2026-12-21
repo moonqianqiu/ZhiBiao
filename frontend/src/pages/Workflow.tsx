@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   api,
   type AgentFinding,
+  type AssistFixProposal,
+  type AssistFixProposalIn,
   type FixAttempt,
   type WorkflowFindingsOut,
   type WorkflowInterrupt,
@@ -21,6 +23,7 @@ const FULL_PHASES: Array<[string, string]> = [
   ["reviewing", "独立审查"],
   ["fixing", "自动修复"],
   ["rechecking", "复核验证"],
+  ["routing", "主 Agent 调度"],
   ["finalizing", "定稿"],
 ];
 
@@ -30,6 +33,7 @@ const IMPROVE_PHASES: Array<[string, string]> = [
   ["reviewing", "独立审查"],
   ["fixing", "自动修复"],
   ["rechecking", "复核验证"],
+  ["routing", "主 Agent 调度"],
   ["finalizing", "定稿"],
 ];
 
@@ -139,6 +143,78 @@ export default function Workflow() {
   const [quoteItems, setQuoteItems] = useState("");
   const [quoteBusy, setQuoteBusy] = useState(false);
   const [quoteSaved, setQuoteSaved] = useState(false);
+  const [assistProposal, setAssistProposal] = useState<AssistFixProposal | null>(null);
+  const [assistBusy, setAssistBusy] = useState<string | null>(null);
+  const [assistError, setAssistError] = useState<string | null>(null);
+
+  async function startAiFix(finding: AgentFinding) {
+    if (!id || assistBusy) return;
+    const key = `assist-${finding.id}`;
+    setAssistBusy(key);
+    setAssistError(null);
+    try {
+      const payload: AssistFixProposalIn =
+        finding.source === "rule"
+          ? { source_type: "rule", rule_id: finding.rule_id || undefined, finding_id: finding.id }
+          : {
+              source_type: "review",
+              finding_id: finding.id,
+              section_seq: finding.section_seq,
+              quote: finding.quote,
+              issue: finding.issue,
+            };
+      const proposal = await api.createAssistFix(id, payload);
+      setAssistProposal(proposal);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAssistBusy(null);
+    }
+  }
+
+  async function applyAssist() {
+    if (!id || !assistProposal || assistBusy) return;
+    setAssistBusy("apply");
+    setAssistError(null);
+    try {
+      const next = await api.applyAssistFix(id, assistProposal.id);
+      setAssistProposal(next);
+      await load(true);
+    } catch (e) {
+      setAssistError((e as Error).message);
+    } finally {
+      setAssistBusy(null);
+    }
+  }
+
+  async function discardAssist() {
+    if (!id || !assistProposal || assistBusy) return;
+    setAssistBusy("discard");
+    try {
+      if (assistProposal.status === "pending") await api.discardAssistFix(id, assistProposal.id);
+    } catch {
+      /* 忽略放弃失败 */
+    } finally {
+      setAssistProposal(null);
+      setAssistError(null);
+      setAssistBusy(null);
+    }
+  }
+
+  async function rollbackAssist() {
+    if (!id || !assistProposal || assistBusy) return;
+    setAssistBusy("rollback");
+    setAssistError(null);
+    try {
+      const next = await api.rollbackAssistFix(id, assistProposal.id);
+      setAssistProposal(next);
+      await load(true);
+    } catch (e) {
+      setAssistError((e as Error).message);
+    } finally {
+      setAssistBusy(null);
+    }
+  }
 
   useEffect(() => {
     if (!id) return;
@@ -873,6 +949,17 @@ export default function Workflow() {
                       </div>
 
                       <div className="wf-finding-actions">
+                        {!["verified", "fixed", "wont_fix", "accepted"].includes(finding.status) &&
+                          (finding.source !== "rule" || finding.rule_id) && (
+                            <button
+                              type="button"
+                              className="ai-fix-btn"
+                              disabled={Boolean(assistBusy) || Boolean(busy)}
+                              onClick={() => void startAiFix(finding)}
+                            >
+                              {assistBusy === `assist-${finding.id}` ? "AI 生成中…" : "AI 修复"}
+                            </button>
+                          )}
                         {!["verified", "fixed", "wont_fix", "accepted"].includes(finding.status) && (
                           <button
                             className="button ghost small"
@@ -1058,6 +1145,107 @@ export default function Workflow() {
           </section>
         </aside>
       </div>
+
+      {assistProposal && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && assistBusy !== "apply") void discardAssist();
+          }}
+        >
+          <div className="modal-card assist-modal" role="dialog" aria-modal="true" aria-label="AI 辅助修复预览">
+            <div className="modal-head">
+              <div>
+                <p className="eyebrow">AI 辅助修复 · 修改预览</p>
+                <h3>
+                  第 {assistProposal.section_seq} 章《{assistProposal.section_title}》
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="ghost small"
+                disabled={assistBusy === "apply"}
+                onClick={() => void discardAssist()}
+              >
+                关闭
+              </button>
+            </div>
+            <div className="assist-issue">
+              <div className="assist-issue-head">
+                <span className="badge info">{assistProposal.category}</span>
+                <strong>{assistProposal.issue_title}</strong>
+              </div>
+              <p>{assistProposal.issue_detail}</p>
+              {assistProposal.issue_suggestion && (
+                <p className="muted small">处理建议：{assistProposal.issue_suggestion}</p>
+              )}
+              {assistProposal.summary && (
+                <p className="assist-summary">
+                  <strong>AI 修改说明：</strong>
+                  {assistProposal.summary}
+                </p>
+              )}
+            </div>
+            {assistError && <div className="alert bad">{assistError}</div>}
+            <div className="assist-diff">
+              {assistProposal.patches.length > 0 ? (
+                assistProposal.patches.map((patch, idx) => (
+                  <div className="assist-diff-block" key={idx}>
+                    <div className="assist-diff-label">修改前</div>
+                    <p className="assist-diff-del">{patch.old_text}</p>
+                    <div className="assist-diff-label add">修改后</div>
+                    <p className="assist-diff-add">{patch.new_text}</p>
+                  </div>
+                ))
+              ) : (
+                <div className="assist-diff-block">
+                  <div className="assist-diff-label">修改后正文</div>
+                  <p className="assist-diff-add">{assistProposal.proposed_body}</p>
+                </div>
+              )}
+            </div>
+            {assistProposal.status === "pending" && (
+              <div className="assist-modal-actions">
+                <button
+                  type="button"
+                  className="button ghost"
+                  disabled={!!assistBusy}
+                  onClick={() => void discardAssist()}
+                >
+                  放弃
+                </button>
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={!!assistBusy}
+                  onClick={() => void applyAssist()}
+                >
+                  {assistBusy === "apply" ? "正在应用并重检…" : "应用修改并重检"}
+                </button>
+              </div>
+            )}
+            {assistProposal.status === "applied" && (
+              <div className="assist-applied-box">
+                <span>已应用到第 {assistProposal.section_seq} 章，规则检查已刷新，流程可继续复核。</span>
+                <button
+                  type="button"
+                  className="button ghost small"
+                  disabled={!!assistBusy}
+                  onClick={() => void rollbackAssist()}
+                >
+                  {assistBusy === "rollback" ? "回滚中…" : "撤销本次修复"}
+                </button>
+              </div>
+            )}
+            {assistProposal.status === "rolled_back" && (
+              <div className="assist-applied-box">
+                <span>本次修复已撤销，正文已恢复到修改前版本。</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

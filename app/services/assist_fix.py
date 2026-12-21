@@ -213,6 +213,7 @@ def propose_assist_fix(
         bidder_text=bidder_text,
         decision_text=decision_text,
         prior="",
+        tender_id=tender_id,
     )
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     action = str(raw.get("action") or "").strip()
