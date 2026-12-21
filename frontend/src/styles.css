@@ -3917,20 +3917,22 @@ button.ghost:hover {
 .source-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
-  background: rgba(15, 23, 42, 0.42);
+  z-index: 200;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(3px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
 }
 .source-modal {
-  width: min(880px, 100%);
-  max-height: 86vh;
+  width: min(980px, 100%);
+  max-height: 90vh;
   background: #fff;
+  color: #1f2937;
   border-radius: 16px;
   border: 1px solid var(--line);
-  box-shadow: 0 24px 60px -18px rgba(15, 23, 42, 0.45);
+  box-shadow: 0 28px 70px -18px rgba(15, 23, 42, 0.55);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3938,29 +3940,57 @@ button.ghost:hover {
   text-align: left;
   direction: ltr;
 }
-.source-modal-head,
-.source-modal-foot {
-  padding: 14px 18px;
+.source-modal-head {
+  flex: none;
+  padding: 14px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   border-bottom: 1px solid var(--line);
+  background: #f8fafc;
+}
+.source-modal-head strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 16px;
+  color: #0f172a;
+}
+.source-modal-head .eyebrow {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.5px;
+}
+.source-modal-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
 }
 .source-modal-foot {
-  border-bottom: 0;
+  flex: none;
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   border-top: 1px solid var(--line);
   background: #fafbfe;
 }
 .source-page-text {
+  flex: 1;
+  min-height: 0;
   margin: 0;
-  padding: 18px 22px;
+  padding: 20px 24px 28px;
   white-space: pre-wrap;
-  overflow: auto;
+  overflow-y: auto;
   line-height: 1.9;
   font-size: 14px;
   color: #273142;
   text-align: left;
+  background: #fff;
 }
 .source-page-text mark {
   background: #ffe38a;
@@ -7659,4 +7689,102 @@ button.ghost.small.tpl-preview-btn:hover:not(:disabled) {
   .viewer-reader { grid-template-columns: 1fr; }
   .viewer-section-list { max-height: 220px; border-right: 0; border-bottom: 1px solid var(--line, #e2e8f0); }
   .viewer-section-article { max-height: none; }
+}
+
+/* ── 项目总览：投标截止时间修改/补充 ──────────────────────────────────── */
+.countdown-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.countdown-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.countdown-edit-btn:hover {
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.16);
+}
+.fact-edit-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(3px);
+}
+.fact-edit-modal {
+  width: min(520px, 100%);
+  background: #fff;
+  color: #1f2937;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 16px;
+  box-shadow: 0 28px 70px -18px rgba(15, 23, 42, 0.55);
+  overflow: hidden;
+  text-align: left;
+}
+.fact-edit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+  background: #f8fafc;
+}
+.fact-edit-head .eyebrow { margin: 0; font-size: 11px; color: var(--muted, #64748b); }
+.fact-edit-head h3 { margin: 2px 0 0; font-size: 17px; color: #0f172a; }
+.fact-edit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+}
+.fact-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+.fact-edit-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 400;
+  color: #0f172a;
+  background: #fff;
+}
+.fact-edit-field input:focus {
+  outline: none;
+  border-color: var(--accent, #2f5cff);
+  box-shadow: 0 0 0 3px rgba(47, 92, 255, 0.14);
+}
+.fact-edit-hint { margin: 0; line-height: 1.65; }
+.fact-edit-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line, #e2e8f0);
+  background: #fafbfe;
 }

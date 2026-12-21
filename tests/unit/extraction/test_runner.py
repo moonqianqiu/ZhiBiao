@@ -80,6 +80,55 @@ def test_score_kind_is_parsed_and_invalid_falls_back_to_score():
     assert by_factor == {"施工组织设计": "score", "形式评审": "veto", "评标程序": "rule", "怪东西": "score"}
 
 
+def test_deadline_repair_prefers_dated_clause_over_rebid_sentence():
+    parsed = ParsedTender(
+        source="fake",
+        page_count=2,
+        pages=[
+            ParsedPage(page_no=1, text="8.1 重新招标\n（1）投标截止时间止，投标人少于3 个的，招标人将重新招标。"),
+            ParsedPage(page_no=2, text="4.2.1 投标截止时间 2023-11-14 13:30:00\n4.2.3 投标文件是否退还"),
+        ],
+        sections=[ParsedSection(seq=1, title="投标人须知", start_page=1, end_page=2)],
+    )
+    payload = {
+        "facts": [
+            {
+                "fact_key": "deadline",
+                "value": "投标截止时间止，投标人少于3个的，招标人将重新招标",
+                "page": 1,
+                "source_quote": "投标截止时间止，投标人少于3 个的，招标人将重新招标",
+            }
+        ]
+    }
+    r = extract_all(parsed, FakeLLM(payload), CFG, modules=("basic",))
+    d = next(f for f in r.facts if f.fact_key == "deadline")
+    assert d.page == 2
+    assert d.value == "2023-11-14 13:30:00"
+    assert d.state == "ok"
+    assert "2023-11-14" in (d.source_quote or "")
+
+
+def test_deadline_sentence_is_dropped_when_no_dated_deadline_exists():
+    parsed = ParsedTender(
+        source="fake",
+        page_count=1,
+        pages=[ParsedPage(page_no=1, text="（1）投标截止时间止，投标人少于3个的，招标人将重新招标。")],
+        sections=[ParsedSection(seq=1, title="投标人须知", start_page=1, end_page=1)],
+    )
+    payload = {
+        "facts": [
+            {
+                "fact_key": "deadline",
+                "value": "投标截止时间止，投标人少于3个的，招标人将重新招标",
+                "page": 1,
+                "source_quote": "投标截止时间止，投标人少于3个的，招标人将重新招标",
+            }
+        ]
+    }
+    r = extract_all(parsed, FakeLLM(payload), CFG, modules=("basic",))
+    assert all(f.fact_key != "deadline" for f in r.facts)
+
+
 def test_rejects_are_deduped():
     payload = {
         "rejects": [

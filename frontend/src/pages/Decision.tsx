@@ -43,6 +43,11 @@ export default function Decision() {
   const [wf, setWf] = useState<WorkflowOverview | null>(null);
   const [wfBusy, setWfBusy] = useState<string | null>(null);
   const [wfError, setWfError] = useState<string | null>(null);
+  const [deadlineOpen, setDeadlineOpen] = useState(false);
+  const [deadlineText, setDeadlineText] = useState("");
+  const [deadlinePage, setDeadlinePage] = useState("");
+  const [deadlineBusy, setDeadlineBusy] = useState(false);
+  const [deadlineError, setDeadlineError] = useState<string | null>(null);
 
   async function load() {
     if (!id) return;
@@ -111,6 +116,46 @@ export default function Decision() {
   const tenderer = fact("tenderer")?.value;
   const cd = sheet?.countdown;
   const ms = sheet?.score_matrix.stats;
+
+  function openDeadlineEdit() {
+    const row = fact("deadline");
+    const parsed = cd?.parsed ? cd.deadline : "";
+    setDeadlineText(parsed || row?.value || "");
+    setDeadlinePage(row?.page ? String(row.page) : "");
+    setDeadlineError(null);
+    setDeadlineOpen(true);
+  }
+
+  async function saveDeadline(e: React.FormEvent) {
+    e.preventDefault();
+    if (!id) return;
+    const value = deadlineText.trim();
+    if (!value) {
+      setDeadlineError("请填写投标截止时间，例如 2023-11-14 13:30:00");
+      return;
+    }
+    let page: number | null = null;
+    if (deadlinePage.trim()) {
+      const n = Number(deadlinePage.trim());
+      if (!Number.isInteger(n) || n < 1) {
+        setDeadlineError("原文页码需为正整数，或留空");
+        return;
+      }
+      page = n;
+    }
+    setDeadlineBusy(true);
+    setDeadlineError(null);
+    try {
+      await api.saveFact(id, "deadline", { value, page, source_quote: "" });
+      setDeadlineOpen(false);
+      await load();
+      void reloadTender();
+    } catch (err) {
+      setDeadlineError((err as Error).message);
+    } finally {
+      setDeadlineBusy(false);
+    }
+  }
 
   return (
     <div className="page decision-page">
@@ -243,16 +288,19 @@ export default function Decision() {
               )}
               <span>{cd?.deadline}</span>
               {cd?.note && <em className="countdown-note">{cd.note}</em>}
-              {fact("deadline")?.page ? (
-                <span className="no-print-inline">
+              <div className="countdown-actions no-print-inline">
+                {fact("deadline")?.page ? (
                   <SourcePageLink
                     tenderId={sheet.tender.id}
                     page={fact("deadline")?.page}
                     quote={fact("deadline")?.source_quote || cd?.deadline}
                     label="原文"
                   />
-                </span>
-              ) : null}
+                ) : null}
+                <button type="button" className="countdown-edit-btn" onClick={openDeadlineEdit}>
+                  {fact("deadline") ? "修改截止时间" : "补充截止时间"}
+                </button>
+              </div>
             </div>
           </section>
 
@@ -596,6 +644,74 @@ export default function Decision() {
           </div>
         </>
       ) : null}
+
+      {deadlineOpen && (
+        <div
+          className="fact-edit-backdrop no-print"
+          onMouseDown={() => !deadlineBusy && setDeadlineOpen(false)}
+        >
+          <form
+            className="fact-edit-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="修改投标截止时间"
+            onSubmit={(e) => void saveDeadline(e)}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <header className="fact-edit-head">
+              <div>
+                <p className="eyebrow">项目台账 · 人工修正</p>
+                <h3>修改 / 补充投标截止时间</h3>
+              </div>
+              <button
+                type="button"
+                className="ghost small"
+                disabled={deadlineBusy}
+                onClick={() => setDeadlineOpen(false)}
+              >
+                关闭
+              </button>
+            </header>
+            <div className="fact-edit-body">
+              <label className="fact-edit-field">
+                <span>投标截止时间</span>
+                <input
+                  autoFocus
+                  value={deadlineText}
+                  onChange={(e) => setDeadlineText(e.target.value)}
+                  placeholder="例如：2023-11-14 13:30:00"
+                  disabled={deadlineBusy}
+                />
+                <small className="muted">支持 2023-11-14 13:30:00、2026年12月25日 09:30 等格式。</small>
+              </label>
+              <label className="fact-edit-field">
+                <span>原文页码（可选）</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={tender?.counts.pages || undefined}
+                  value={deadlinePage}
+                  onChange={(e) => setDeadlinePage(e.target.value)}
+                  placeholder="例如：20"
+                  disabled={deadlineBusy}
+                />
+              </label>
+              <p className="muted small fact-edit-hint">
+                保存后立即更新项目总览倒计时，并作为后续检查与写作的台账依据；原来源摘录会被清空，避免继续引用错误句子。
+              </p>
+              {deadlineError && <div className="alert bad">{deadlineError}</div>}
+            </div>
+            <footer className="fact-edit-foot">
+              <button type="button" className="ghost" disabled={deadlineBusy} onClick={() => setDeadlineOpen(false)}>
+                取消
+              </button>
+              <button type="submit" className="primary" disabled={deadlineBusy}>
+                {deadlineBusy ? "保存中…" : "保存修改"}
+              </button>
+            </footer>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

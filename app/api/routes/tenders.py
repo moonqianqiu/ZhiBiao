@@ -17,6 +17,7 @@ from app.api.schemas import (
     AnonymityModeIn,
     AssistFixProposalIn,
     FactOut,
+    FactUpdateIn,
     FillIn,
     FillOut,
     IssueOut,
@@ -60,6 +61,7 @@ from app.export.template_store import (
     save_template,
 )
 from app.core import repo
+from app.extraction.dto import FACT_KEYS
 from app.extraction.runner import MODULES
 from app.core.db import get_session
 from app.core.models import (
@@ -472,6 +474,63 @@ def list_facts(tender_id: UUID, session: Session = Depends(get_session)) -> list
         select(TenderFact).where(TenderFact.tender_id == tender_id).order_by(TenderFact.id)
     ).all()
     return [FactOut.model_validate(r) for r in rows]
+
+
+@router.put("/{tender_id}/facts/{fact_key}", response_model=FactOut)
+def update_fact(
+    tender_id: UUID,
+    fact_key: str,
+    body: FactUpdateIn,
+    session: Session = Depends(get_session),
+) -> FactOut:
+    """人工修改或补充台账事实（如投标截止时间），保存后立即用于倒计时与后续检查/写作。"""
+    tender = _get_tender(session, tender_id)
+    if fact_key not in FACT_KEYS:
+        raise HTTPException(status_code=400, detail="不支持的台账字段")
+    active = session.scalar(
+        select(Job).where(
+            Job.tender_id == tender_id, Job.status.in_(("pending", "running"))
+        )
+    )
+    if active is not None:
+        raise HTTPException(status_code=409, detail="有任务在跑，等它结束再改台账")
+    if body.page is not None and not (1 <= body.page <= int(tender.page_count or 0)):
+        raise HTTPException(status_code=400, detail="页码超出招标文件页数范围")
+
+    row = session.scalar(
+        select(TenderFact).where(
+            TenderFact.tender_id == tender_id, TenderFact.fact_key == fact_key
+        )
+    )
+    before = row.value if row is not None else None
+    created = row is None
+    if row is None:
+        row = TenderFact(tender_id=tender_id, fact_key=fact_key)
+        session.add(row)
+    row.value = body.value.strip()
+    row.unit = (body.unit or "").strip() or None
+    row.page = body.page
+    if body.source_quote is not None:
+        row.source_quote = body.source_quote.strip() or None
+    elif created:
+        row.source_quote = None
+    row.state = "ok"
+    session.commit()
+    session.refresh(row)
+    audit.log_action(
+        "fact.update",
+        object_type="tender_fact",
+        object_id=f"{tender_id}:{fact_key}",
+        tender_id=tender_id,
+        detail={
+            "fact_key": fact_key,
+            "before": before,
+            "value": row.value,
+            "page": row.page,
+            "created": created,
+        },
+    )
+    return FactOut.model_validate(row)
 
 
 @router.get("/{tender_id}/scores", response_model=list[ScoreOut])

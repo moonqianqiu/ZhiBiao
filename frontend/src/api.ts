@@ -1291,6 +1291,11 @@ export const api = {
   ocrDocument: (id: string, docId: string) =>
     post<TenderDocument>(`/tenders/${id}/documents/${docId}/ocr`, { allow_ai_egress: true }),
   facts: (id: string) => get<Fact[]>(`/tenders/${id}/facts`),
+  saveFact: (
+    id: string,
+    factKey: string,
+    payload: { value: string; unit?: string | null; page?: number | null; source_quote?: string | null },
+  ) => put<Fact>(`/tenders/${id}/facts/${factKey}`, payload),
   selfcheck: (id: string) => get<SelfCheckReport>(`/tenders/${id}/selfcheck`),
   scores: (id: string) => get<Score[]>(`/tenders/${id}/scores`),
   rejects: (id: string) => get<Reject[]>(`/tenders/${id}/rejects`),

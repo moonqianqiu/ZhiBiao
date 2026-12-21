@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class JobOut(BaseModel):
@@ -99,6 +99,14 @@ class FactOut(BaseModel):
     unit: str | None
     page: int | None
     state: str
+    source_quote: str | None = None
+
+
+class FactUpdateIn(BaseModel):
+    value: str = Field(min_length=1, max_length=500)
+    unit: str | None = None
+    page: int | None = None
+    source_quote: str | None = None
 
 
 class ScoreOut(BaseModel):

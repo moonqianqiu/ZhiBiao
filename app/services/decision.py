@@ -101,7 +101,7 @@ def countdown(deadline_text: str | None, now: datetime | None = None) -> dict[st
             "minutes": None,
             "total_hours": None,
             "urgent": False,
-            "note": "截止时间格式未能解析，请人工确认",
+            "note": "投标截止时间格式未能解析，请人工确认或修改",
         }
     seconds = (target - current).total_seconds()
     expired = seconds <= 0

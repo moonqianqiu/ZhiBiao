@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 from app.config import Settings
@@ -80,6 +82,7 @@ def extract_all(
             result.warnings.append(f"{name}: 本次未抽到条目")
 
     _merge(result)
+    _repair_deadline(result, texts)
     return result
 
 
@@ -237,8 +240,97 @@ def _is_placeholder(value: str) -> bool:
     return any(h in value for h in PLACEHOLDER_HINTS)
 
 
-def _fact_rank(f: FactItem) -> tuple[int, int]:
-    return (1 if f.state == "ok" else 0, len(f.value))
+def _fact_rank(f: FactItem) -> tuple[int, int, int]:
+    # 投标截止时间优先选带具体日期的取值，避免“投标截止时间止，投标人少于3个的”
+    # 这种条件句因为更长而压过真正的日期。
+    date_rank = 1 if (f.fact_key == "deadline" and _has_deadline_date(f.value)) else 0
+    return (1 if f.state == "ok" else 0, date_rank, len(f.value))
+
+
+_DEADLINE_LABELS = (
+    "投标文件递交截止时间",
+    "递交投标文件的截止时间",
+    "投标截止时间",
+    "递交截止时间",
+    "投标截止日期",
+)
+_DEADLINE_DATE_RE = re.compile(
+    r"(?P<year>\d{4})\s*[年\-/.]\s*(?P<month>\d{1,2})\s*[月\-/.]\s*(?P<day>\d{1,2})\s*日?"
+    r"(?:[^\n]{0,12}?(?P<ampm>上午|下午|中午|晚上)?\s*(?P<hour>\d{1,2})\s*[:：时点]\s*"
+    r"(?P<minute>\d{1,2})?(?:\s*[:：]\s*(?P<second>\d{1,2}))?\s*分?)?"
+)
+_DEADLINE_TAILS = ("止", "前", "不足", "少于", "重新招标", "不予受理")
+
+
+def _valid_deadline_match(match: re.Match[str]) -> bool:
+    year, month, day = int(match.group("year")), int(match.group("month")), int(match.group("day"))
+    try:
+        date(year, month, day)
+    except ValueError:
+        return False
+    hour = match.group("hour")
+    minute = match.group("minute")
+    if hour is not None and not 0 <= int(hour) <= 23:
+        return False
+    if minute is not None and not 0 <= int(minute) <= 59:
+        return False
+    return True
+
+
+def _has_deadline_date(value: str | None) -> bool:
+    m = _DEADLINE_DATE_RE.search(value or "")
+    return bool(m and _valid_deadline_match(m))
+
+
+def _scan_deadline(texts: dict[int, str]) -> FactItem | None:
+    """从原文里确定性地找“投标截止时间 + 具体日期”，兜底纠正模型抽错。"""
+    for page_no in sorted(texts):
+        text = texts.get(page_no) or ""
+        for label in _DEADLINE_LABELS:
+            start = 0
+            while True:
+                idx = text.find(label, start)
+                if idx < 0:
+                    break
+                window = text[idx : idx + 140]
+                line_end = window.find("\n")
+                same_line = window[: line_end if line_end != -1 else len(window)]
+                m = _DEADLINE_DATE_RE.search(same_line)
+                if m is None and line_end != -1:
+                    # 表格/前附表里标签与日期偶尔换行，再看下一行，但排除条件句。
+                    next_line = window[line_end + 1 :].split("\n", 1)[0]
+                    if not any(tok in next_line[:12] for tok in _DEADLINE_TAILS):
+                        m = _DEADLINE_DATE_RE.search(next_line)
+                        if m is not None:
+                            window = window[: line_end + 1] + next_line[: m.end()]
+                if m is not None and _valid_deadline_match(m):
+                    between = window[len(label) : m.start()]
+                    if not any(tok in between for tok in _DEADLINE_TAILS):
+                        value = " ".join(m.group(0).split())
+                        quote = window.strip()
+                        return FactItem(
+                            fact_key="deadline",
+                            value=value,
+                            page=page_no,
+                            source_quote=quote,
+                            state="ok",
+                        )
+                start = idx + len(label)
+    return None
+
+
+def _repair_deadline(result: FactSet, texts: dict[int, str]) -> None:
+    existing = next((f for f in result.facts if f.fact_key == "deadline"), None)
+    found = _scan_deadline(texts)
+    if found is not None:
+        if existing is None or not _has_deadline_date(existing.value):
+            result.facts = [f for f in result.facts if f.fact_key != "deadline"] + [found]
+        return
+    if existing is not None and not _has_deadline_date(existing.value):
+        suspicious = any(tok in existing.value for tok in ("投标人少于", "重新招标", "不足 3", "不足3"))
+        if suspicious or len(existing.value) > 60:
+            # 条件句不是截止时间；宁可不展示，也不是把一整句废标条件当成日期。
+            result.facts = [f for f in result.facts if f.fact_key != "deadline"]
 
 
 def _int(v: object) -> int | None:
