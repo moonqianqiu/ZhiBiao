@@ -14,6 +14,7 @@ import {
   type TechParamItem,
 } from "../api";
 import AnonymityPanel from "../components/AnonymityPanel";
+import DuplicatePanel from "../components/DuplicatePanel";
 import FillPreviewModal from "../components/FillPreviewModal";
 import PlaceholderWorkbench from "../components/PlaceholderWorkbench";
 import SourcePageLink from "../components/SourcePageLink";
@@ -356,8 +357,8 @@ export default function Check() {
     const loc = group.locations?.[0];
     const category = group.category || "content";
     const categoryLabel =
-      group.category_label || (category === "format" ? "格式章重复" : category === "template" ? "模板说明重复" : "正文实质重复");
-    const kindLabel = group.kind === "exact" ? "完全重复" : "高相似";
+      category === "format" ? "格式章" : category === "template" ? "模板说明" : "正文实质";
+    const kindLabel = group.kind === "exact" ? "完全一致" : "高相似";
     const similar = group.kind === "similar" ? ` · 相似度 ${Math.round((group.similarity || 0) * 100)}%` : "";
     overviewEntries.push({
       key: `dup-${group.id || idx}`,
@@ -369,7 +370,7 @@ export default function Check() {
       tone: category === "content" ? "warn" : category === "format" ? "info" : "muted",
       rank: category === "content" ? 1 : 2,
       href: id && loc?.section_id ? `/tenders/${id}/outline?section=${loc.section_id}` : undefined,
-      scrollTarget: "anonymity-detail",
+      scrollTarget: "duplicates-detail",
     });
   });
   overviewEntries.sort((a, b) => a.rank - b.rank);
@@ -523,7 +524,7 @@ export default function Check() {
       : !anonReady
         ? "内部重复未扫描"
         : duplicates.length
-          ? `正文 ${duplicateStats.content} · 格式章 ${duplicateStats.format} · 模板说明 ${duplicateStats.template}；完全 ${duplicateStats.exact} · 高相似 ${duplicateStats.similar}`
+          ? `位置分类：正文实质 ${duplicateStats.content} · 格式章 ${duplicateStats.format} · 模板说明 ${duplicateStats.template}；匹配程度：完全一致 ${duplicateStats.exact} · 高相似 ${duplicateStats.similar}`
           : "未发现重复或高相似段落";
 
   return (
@@ -611,7 +612,7 @@ export default function Check() {
             <strong>{anonReady ? anonActive.length : "—"}</strong>
             <em>{anonSummary}</em>
           </button>
-          <button type="button" className={`overview-card ${dupCardTone}`} onClick={() => scrollToId("anonymity-detail")}>
+          <button type="button" className={`overview-card ${dupCardTone}`} onClick={() => scrollToId("duplicates-detail")}>
             <small>内部重复段落</small>
             <strong>{anonReady ? duplicates.length : "—"}</strong>
             <em>{dupSummary}</em>
@@ -688,7 +689,15 @@ export default function Check() {
           tenderId={id}
           onReportChange={setAnon}
           showStats={false}
-          showDuplicateSummary={false}
+        />
+      </div>
+
+      <div id="duplicates-detail">
+        <DuplicatePanel
+          report={anon}
+          loading={anonLoading}
+          tenderId={id}
+          onReportChange={setAnon}
         />
       </div>
 

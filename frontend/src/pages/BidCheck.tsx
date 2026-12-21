@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type AnonymityReport, type BidDoc, type BidDocIssue, type Tender } from "../api";
 import AnonymityPanel from "../components/AnonymityPanel";
+import DuplicatePanel from "../components/DuplicatePanel";
 import Donut from "../components/Donut";
 import { STATE_TEXT, fmtTime } from "../format";
 
@@ -20,6 +21,7 @@ export default function BidCheck({ embedded = false }: { embedded?: boolean } = 
   const [semanticReady, setSemanticReady] = useState(false);
   const [semanticReason, setSemanticReason] = useState("");
   const [allowAi, setAllowAi] = useState(false);
+  const [anonOverride, setAnonOverride] = useState<{ docId: string; report: AnonymityReport } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   async function load() {
@@ -80,6 +82,11 @@ export default function BidCheck({ embedded = false }: { embedded?: boolean } = 
   }
 
   const current = docs.find((d) => d.id === active) ?? null;
+  const baseAnon = current && current.stats.anonymity ? (current.stats.anonymity as AnonymityReport) : null;
+  const anonReport = baseAnon && anonOverride && anonOverride.docId === current?.id ? anonOverride.report : baseAnon;
+  const updateAnonReport = (next: AnonymityReport) => {
+    if (current) setAnonOverride({ docId: current.id, report: next });
+  };
   const issues = current ? filterIssues(current.issues, filter) : [];
 
   return (
@@ -317,11 +324,21 @@ export default function BidCheck({ embedded = false }: { embedded?: boolean } = 
             </section>
           )}
 
-          {current && current.stats.anonymity ? (
-            <AnonymityPanel
-              title="暗标元数据与内部重复自检（上传时已扫描）"
-              report={current.stats.anonymity as AnonymityReport}
-            />
+          {current && anonReport ? (
+            <>
+              <AnonymityPanel
+                title="暗标元数据自检（上传时已扫描）"
+                report={anonReport}
+                tenderId={current.tender_id ?? undefined}
+                onReportChange={updateAnonReport}
+              />
+              <DuplicatePanel
+                title="内部重复段落（上传时已扫描）"
+                report={anonReport}
+                tenderId={current.tender_id ?? undefined}
+                onReportChange={updateAnonReport}
+              />
+            </>
           ) : null}
         </>
       )}
