@@ -440,6 +440,20 @@ def test_runner_improve_review_fix_verify_and_rollback_with_fake_llm(monkeypatch
     _FakeLLM.fix_calls = 0
     for mod in (runner, review, fix):
         monkeypatch.setattr(mod, "LLMClient", _FakeLLM)
+    # 全新 CI 数据库没有预置投标人资料；本测试只验证审查-修复-复核链路，
+    # 资料补充确认门控由 bidder_checklist 自己的测试覆盖。
+    monkeypatch.setattr(
+        runner.bidder_checklist,
+        "build_checklist",
+        lambda *_a, **_k: {
+            "items": [],
+            "counts": {},
+            "blocking": [],
+            "ready": True,
+            "summary": "测试资料已就绪",
+            "subject": "",
+        },
+    )
     try:
         with SessionLocal() as session, session.begin():
             assert session.get(Tender, uuid4()) is None

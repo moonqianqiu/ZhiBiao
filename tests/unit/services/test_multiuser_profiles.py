@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
 
+from docx import Document
 from fastapi.testclient import TestClient
 
 from app.api.routes import bidder
@@ -292,7 +294,25 @@ def test_template_ownership_copy_and_owner_default() -> None:
 
         items = c_a.get("/api/templates").json()["items"]
         default_item = next((x for x in items if x.get("is_default")), None)
-        assert default_item is not None, "应有系统默认模板"
+        if default_item is None:
+            # CI 使用全新数据库与 data 目录，模板库初始为空：先上传一份默认模板，
+            # 让本测试不依赖本机历史数据。
+            buf = BytesIO()
+            Document().save(buf)
+            created = c_admin.post(
+                "/api/templates",
+                files={
+                    "file": (
+                        "ci-default.docx",
+                        buf.getvalue(),
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    )
+                },
+                data={"name": f"CI默认模板_{suffix}", "bid_mode": "both", "is_default": "true"},
+            )
+            assert created.status_code == 200, created.text
+            default_item = created.json()
+            created_template_ids.append(default_item["id"])
         default_id = default_item["id"]
         assert default_item["can_edit"] is False or default_item["owner_id"] != str(actor_a_id)
 
