@@ -41,6 +41,7 @@ def _dedupe_key(title: str) -> str:
     core = _SERIAL_PREFIX.sub("", title)
     core = _LABELED_PREFIX.sub("", core).replace(" ", "").replace("　", "")
     trimmed = _TRAILING_FORMAT_SUFFIX.sub("", core)
+    trimmed = _TRAILING_NOTE.sub("", trimmed).strip()
     return trimmed if len(trimmed) >= 4 else core
 
 

@@ -217,6 +217,7 @@ def write_all(
     material_blocks = material_blocks or {}
     citations_by_section = citations_by_section or {}
     picked = [s for s in sections if only is None or s.seq in only][: limit or None]
+    section_pages = {int(s.source_page) for s in sections if s.source_page}
 
     def run_one(sec: OutlineSection) -> SectionDraft:
         started = time.perf_counter()
@@ -225,7 +226,9 @@ def write_all(
             if sec.strategy == "quoted" and pages:
                 page_no = sec.source_page or find_page_by_title(sec.title, pages)
                 if page_no:
-                    source_blocks = quoted_blocks(sec.title, page_no, pages, tables or {}) or None
+                    source_blocks = quoted_blocks(
+                        sec.title, page_no, pages, tables or {}, stop_pages=section_pages
+                    ) or None
             return write_section(
                 sec,
                 facts,

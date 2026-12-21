@@ -98,6 +98,62 @@ def test_tidy_quoted_blocks_repairs_split_placeholder_and_duplicate_item() -> No
     assert deduped[0]["text"].startswith("1.")
 
 
+def test_quoted_blocks_does_not_swallow_next_form_when_page_is_short() -> None:
+    from app.generation.blocks import quoted_blocks
+
+    pages = {
+        58: {
+            "page_no": 58,
+            "blocks": [
+                {"type": "text", "text": "格式二：法定代表人身份证明书"},
+                {"type": "text", "text": "单位名称：________"},
+            ],
+        },
+        59: {
+            "page_no": 59,
+            "blocks": [
+                {"type": "text", "text": "格式三：授权委托书"},
+                {"type": "text", "text": "本授权委托书声明：我(姓名)系(投标人名称)的法定代表人。"},
+            ],
+        },
+    }
+    blocks = quoted_blocks("格式二：法定代表人身份证明书", 58, pages, {}, stop_pages={58, 59})
+    texts = [b["text"] for b in blocks if b["type"] == "text"]
+    assert texts == ["单位名称：________"], "短页不能把下一页的新格式整段吞进来"
+    # 即使没传 stop_pages，下一页开头是「格式三：」也应视为新格式页而停止续页
+    blocks2 = quoted_blocks("格式二：法定代表人身份证明书", 58, pages, {})
+    assert [b["text"] for b in blocks2 if b["type"] == "text"] == ["单位名称：________"]
+
+
+def test_quoted_blocks_does_not_swallow_parenthetical_next_section() -> None:
+    from app.generation.blocks import quoted_blocks
+
+    pages = {
+        112: {"page_no": 112, "blocks": [{"type": "text", "text": "如果我方为本项目中标人，按约定缴纳代理服务费。"}, {"type": "text", "text": "年月日"}]},
+        113: {"page_no": 113, "blocks": [{"type": "text", "text": "（六）其他需要提供的资料"}, {"type": "text", "text": "投标人自行填报。"}]},
+    }
+    blocks = quoted_blocks("（五）及时缴纳代理费承诺函", 112, pages, {}, stop_pages={112})
+    assert [b["text"] for b in blocks if b["type"] == "text"] == [
+        "如果我方为本项目中标人，按约定缴纳代理服务费。",
+        "年月日",
+    ]
+
+
+def test_quoted_blocks_still_continues_same_form_to_next_page() -> None:
+    from app.generation.blocks import quoted_blocks
+
+    pages = {
+        1: {"page_no": 1, "blocks": [{"type": "text", "text": "格式一：投标函"}, {"type": "text", "text": "致：招标人"}]},
+        2: {"page_no": 2, "blocks": [{"type": "text", "text": "投标人：（盖章）"}, {"type": "text", "text": "日期：____年__月__日"}]},
+    }
+    blocks = quoted_blocks("格式一：投标函", 1, pages, {}, stop_pages={1})
+    assert [b["text"] for b in blocks if b["type"] == "text"] == [
+        "致：招标人",
+        "投标人：（盖章）",
+        "日期：____年__月__日",
+    ]
+
+
 def test_placeholder_mentions_scan() -> None:
     body = build_placeholder_body("营业执照", page=47)
     assert "扫描件" in body

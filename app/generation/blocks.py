@@ -125,8 +125,40 @@ def find_page_by_title(title: str, pages: dict[int, dict]) -> int | None:
     return None
 
 
-def quoted_blocks(sec_title: str, page_no: int, pages: dict[int, dict], tables: dict[int, dict]) -> list[dict]:
-    """取该页内容；太短且没有跨页表时，续上下一页。"""
+# 下一页开头若是这些标题，说明已经是另一份格式/章节，不能再把整页续进当前照录章。
+_NEW_FORM_TITLE = re.compile(
+    r"^\s*(?:(?:格式|附件)\s*[一二三四五六七八九十百零〇\d]+(?:[-－—_]\d+)?[：:、.．\s]|"
+    r"第\s*[一二三四五六七八九十百零〇\d]+\s*[章节]|"
+    r"[（(]\s*[一二三四五六七八九十百]+\s*[）)]\s*\S)"
+)
+
+
+def _page_starts_new_form(page: dict, current_title: str) -> bool:
+    """下一页前几行是否出现了另一个格式/章节标题（如「格式三：授权委托书」）。"""
+    current = _norm(current_title)
+    for block in (page.get("blocks") or [])[:3]:
+        if block.get("type") != "text":
+            continue
+        text = str(block.get("text") or "").strip()
+        if not text:
+            continue
+        norm = _norm(text)
+        if current and (norm == current or current in norm or norm in current):
+            continue
+        if _NEW_FORM_TITLE.match(text):
+            return True
+    return False
+
+
+def quoted_blocks(
+    sec_title: str,
+    page_no: int,
+    pages: dict[int, dict],
+    tables: dict[int, dict],
+    *,
+    stop_pages: set[int] | None = None,
+) -> list[dict]:
+    """取该页内容；单页过短时才续下一页，且下一页不能是另一份格式/章节的起始页。"""
     page = pages.get(page_no)
     if not page:
         return []
@@ -135,10 +167,16 @@ def quoted_blocks(sec_title: str, page_no: int, pages: dict[int, dict], tables: 
         b.get("type") == "table" and (tables.get(b.get("table_index")) or {}).get("end_page", 0) > page_no
         for b in page.get("blocks", [])
     )
-    if len(blocks_to_text(blocks)) < 200 and not has_continuing_table:
-        nxt = pages.get(page_no + 1)
-        if nxt:
-            blocks += page_to_blocks(nxt, tables, sec_title)
+    next_no = page_no + 1
+    next_page = pages.get(next_no)
+    if (
+        len(blocks_to_text(blocks)) < 200
+        and not has_continuing_table
+        and next_page is not None
+        and next_no not in (stop_pages or set())
+        and not _page_starts_new_form(next_page, sec_title)
+    ):
+        blocks += page_to_blocks(next_page, tables, sec_title)
     return tidy_quoted_blocks(blocks)
 
 

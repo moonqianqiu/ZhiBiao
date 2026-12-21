@@ -126,7 +126,14 @@ def write_section(
         if page_no and not source_page:
             source_page = int(page_no)
         if page_no and int(page_no) in pages:
-            source_blocks = quoted_blocks(title, int(page_no), pages, tables) or None
+            stop_pages = {
+                int(s["source_page"])
+                for s in (outline or {}).get("sections", [])
+                if s.get("source_page")
+            }
+            source_blocks = quoted_blocks(
+                title, int(page_no), pages, tables, stop_pages=stop_pages
+            ) or None
         if source_blocks:
             blocks = source_blocks
         else:

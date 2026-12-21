@@ -66,6 +66,17 @@ def test_dedupes_multi_lot_labeled_and_cover_format_titles() -> None:
     ]
 
 
+def test_dedupes_same_form_with_and_without_trailing_note() -> None:
+    picked = derive_required_forms(
+        [
+            FormItem(title="格式四：中小企业声明函（货物）", page=60),
+            FormItem(title="格式四：中小企业声明函", page=163),
+        ]
+    )
+    assert len(picked) == 1
+    assert picked[0].page == 60
+
+
 def test_empty_input_returns_empty() -> None:
     assert derive_required_forms([]) == []
 

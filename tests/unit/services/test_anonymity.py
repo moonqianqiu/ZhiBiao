@@ -211,11 +211,36 @@ def test_duplicates_are_classified_and_have_stable_ids() -> None:
     ]
     groups, _ = find_duplicates(entries)
     by_cat = {g["category"] for g in groups}
-    assert {"template", "format", "content"} <= by_cat
+    assert "template" not in by_cat, "模板说明保留正文，但不再计入内部重复问题"
+    assert {"format", "content"} <= by_cat
+    assert all(template_note not in g["preview"] for g in groups)
     assert all(g["id"] and g["fingerprint"] for g in groups)
 
     again, _ = find_duplicates(entries)
     assert [g["id"] for g in groups] == [g["id"] for g in again]
+
+
+def test_scan_does_not_count_merged_table_cell_as_duplicate() -> None:
+    doc = Document()
+    doc.add_heading("技术方案", level=1)
+    table = doc.add_table(rows=1, cols=3)
+    merged = table.cell(0, 0).merge(table.cell(0, 1))
+    merged.text = DUP
+    table.cell(0, 2).text = "另一格独立内容，不与合并格重复。"
+    buf = BytesIO()
+    doc.save(buf)
+    report = scan_docx(buf.getvalue(), company_names=[])
+    assert report["stats"]["duplicate_groups"] == 0, "同一个合并单元格被 row.cells 重复返回，不是内部重复"
+
+
+def test_same_chapter_duplicate_is_not_classified_as_format_chapter() -> None:
+    entries = [
+        {"where": "第 1 章《第一章　服务方案》", "text": DUP},
+        {"where": "第 1 章《第一章　服务方案》· 表格第 2 行", "text": DUP},
+    ]
+    groups, _ = find_duplicates(entries)
+    assert len(groups) == 1
+    assert groups[0]["category"] == "content"
 
 
 def test_apply_ignores_hides_matching_items_and_duplicates() -> None:
@@ -249,7 +274,7 @@ def test_apply_ignores_hides_matching_items_and_duplicates() -> None:
 
 def test_accepting_all_duplicates_updates_summary_and_ignores_legacy_summary() -> None:
     report = scan_docx(_make_docx(), company_names=[])
-    assert _by_key(report)["duplicates"]["risk"] == "low"
+    assert _by_key(report)["duplicates"]["risk"] == "medium"
     assert len(report["duplicates"]) >= 1
     legacy = {
         "anonymity_ignores": {
@@ -258,7 +283,7 @@ def test_accepting_all_duplicates_updates_summary_and_ignores_legacy_summary() -
         }
     }
     _apply_ignores(report, legacy)
-    assert _by_key(report)["duplicates"]["risk"] == "low"
+    assert _by_key(report)["duplicates"]["risk"] == "medium"
     assert len(report["duplicates"]) >= 1
     assert report["ignored"]["total"] == 0
 

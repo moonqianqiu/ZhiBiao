@@ -282,8 +282,15 @@ def _scan_document_body(
             scan_element(element, where)
         elif tag == "tbl":
             table = Table(element, doc)
+            # 合并单元格在 python-docx 的 row.cells 里会按网格列/行重复返回同一个 <w:tc>，
+            # 不按底层 tc 去重的话，一格长文本会被当成“自己和自己完全重复”。
+            seen_tc: set[int] = set()
             for row_idx, row in enumerate(table.rows, start=1):
                 for cell in row.cells:
+                    tc_id = id(cell._tc)
+                    if tc_id in seen_tc:
+                        continue
+                    seen_tc.add(tc_id)
                     cell_text = (cell.text or "").strip().replace("\n", " ")
                     if not cell_text:
                         continue
@@ -328,18 +335,25 @@ def _classify_duplicate(group: dict[str, Any]) -> dict[str, str]:
         return {"category": "template", "category_label": "模板说明"}
     raw_titles: list[str] = []
     norm_titles: list[str] = []
+    chapter_keys: list[str] = []
     for loc in group.get("locations") or []:
         raw, norm = _where_chapter_title(str(loc.get("where") or ""))
         if raw:
             raw_titles.append(raw)
+            chapter_keys.append(f"chapter:{raw}")
+        elif norm:
+            chapter_keys.append(f"title:{norm}")
         if norm:
             norm_titles.append(norm)
-    if any("格式" in title or "模板" in title for title in raw_titles):
+    # 「格式章重复」必须是跨章重复；同一章里的两段/两格重复应归正文实质重复
+    across_chapters = len(set(chapter_keys)) >= 2
+    if across_chapters and any("格式" in title or "模板" in title for title in raw_titles):
         return {"category": "format", "category_label": "格式章重复"}
-    for i, first in enumerate(norm_titles):
-        for second in norm_titles[i + 1 :]:
-            if first and second and (first in second or second in first):
-                return {"category": "format", "category_label": "格式章重复"}
+    if across_chapters:
+        for i, first in enumerate(norm_titles):
+            for second in norm_titles[i + 1 :]:
+                if first and second and (first in second or second in first):
+                    return {"category": "format", "category_label": "格式章重复"}
     if any(hint in preview for hint in _STATUTORY_HINTS):
         return {"category": "template", "category_label": "模板说明"}
     return {"category": "content", "category_label": "正文实质重复"}
@@ -359,8 +373,18 @@ def _decorate_duplicates(groups: list[dict[str, Any]]) -> None:
         group["fingerprint"] = _digest(canonical, salt="dup:fp:")
 
 
+def _is_template_hint(text: str) -> bool:
+    """探测/生成用的固定模板提示：保留在正文，但不参与内部重复问题。"""
+    return any(hint in (text or "") for hint in _TEMPLATE_HINTS)
+
+
 def find_duplicates(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
-    """同文档完全重复 + 高相似段落，返回 (分组, 是否因数量截断)。"""
+    """同文档完全重复 + 高相似段落，返回 (分组, 是否因数量截断)。
+
+    模板说明类提示（如每章重复的“请插入真实有效的扫描件”）只作为正文提示保留，
+    不计入重复问题；分类后仍属于模板说明的法定套话也一并过滤，避免刷屏。
+    """
+    entries = [e for e in entries if not _is_template_hint(str(e.get("text") or ""))]
     candidate = []
     seen_norm: set[str] = set()
     for entry in entries:
@@ -439,6 +463,7 @@ def find_duplicates(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]]
             if len(groups) >= _DUP_MAX_GROUPS:
                 break
     _decorate_duplicates(groups)
+    groups = [g for g in groups if g.get("category") != "template"]
     return groups, truncated
 
 
