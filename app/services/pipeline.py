@@ -1852,6 +1852,10 @@ def export_tender(
     final = export_docx(
         gen, meta, out_path, toc_pages, template=tpl, include_pending=with_checklist
     )
+    _report(86, "更新目录域")
+    from app.export.render import refresh_toc_fields
+
+    refresh_toc_fields(final)
 
     if verify:
         _report(92, "核验导出文件")

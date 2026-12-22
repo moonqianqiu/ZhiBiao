@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import zipfile
 from pathlib import Path
 
 from app.config import get_settings
@@ -26,6 +27,7 @@ LIBREOFFICE = "libreoffice"
 
 _PS1 = Path(__file__).with_name("word_to_pdf.ps1")
 _WPS_PS1 = Path(__file__).with_name("wps_to_pdf.ps1")
+_WPS_TOC_PS1 = Path(__file__).with_name("wps_update_toc.ps1")
 # WPS Writer Application Class（便携版/安装版 WPS 注册的 CLSID）
 _WPS_CLSID = r"CLSID\{000209FF-0000-4B30-A977-D214852036FE}"
 # LibreOffice 的 UserInstallation 不能并发共用；进程内串行化，避免锁死与缓存互相覆盖
@@ -242,6 +244,65 @@ def _convert_with_wps(docx_path: Path, pdf_path: Path) -> None:
     if proc.returncode != 0 or not pdf_path.exists():
         detail = _decode(proc.stderr or b"").strip() or _decode(proc.stdout or b"").strip()
         raise RuntimeError(f"WPS 转 PDF 失败：{detail[:500] or '未产出 PDF'}")
+
+
+def refresh_toc_fields(docx_path: str | Path) -> bool:
+    """用 WPS COM 展开目录域并把结果写回 docx。
+
+    导出的裸 TOC 域只有 `updateFields` 提示，WPS COM 渲染 PDF 时不会自动展开；
+    这里在导出末尾主动刷新并保存，成品用任意查看器打开都有目录条目。
+    无 WPS、目录刷新失败或产物损坏时不改动原文件，仍然回退到打开时更新域。
+    """
+    docx_path = Path(docx_path)
+    if sys.platform != "win32":
+        return False
+    ps = _powershell_exe()
+    if ps is None or not _WPS_TOC_PS1.exists() or not wps_available():
+        return False
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=docx_path.parent,
+            prefix=docx_path.stem + ".toc-",
+            suffix=".docx",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+        shutil.copy2(docx_path, tmp_path)
+        timeout = get_settings().word_timeout_seconds
+        with _WPS_LOCK:
+            proc = subprocess.run(
+                [
+                    ps,
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(_WPS_TOC_PS1),
+                    "-Docx",
+                    str(tmp_path.resolve()),
+                ],
+                capture_output=True,
+                timeout=timeout,
+            )
+        if proc.returncode != 0 or not tmp_path.exists():
+            return False
+        with zipfile.ZipFile(tmp_path) as zf:
+            if zf.testzip() is not None:
+                return False
+        os.replace(tmp_path, docx_path)
+        tmp_path = None
+        return True
+    except (OSError, subprocess.SubprocessError, zipfile.BadZipFile):
+        return False
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def _convert_with_libreoffice(docx_path: Path, out_dir: Path) -> None:

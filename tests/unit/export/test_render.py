@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -92,6 +94,61 @@ def test_no_backend_raises_clear_error(monkeypatch) -> None:
     assert render.backend_tag() == "none"
     with pytest.raises(RuntimeError, match="没有可用的 docx 转 PDF 后端"):
         render.convert_to_pdf("dummy.docx")
+
+
+def test_refresh_toc_fields_replaces_docx_after_wps_update(monkeypatch, tmp_path) -> None:
+    docx = tmp_path / "final.docx"
+    docx.write_bytes(b"original")
+    monkeypatch.setattr(render.sys, "platform", "win32")
+    monkeypatch.setattr(render, "_powershell_exe", lambda: "powershell.exe")
+    monkeypatch.setattr(render, "wps_available", lambda: True)
+    seen: dict[str, Path] = {}
+
+    def fake_run(cmd, capture_output, timeout):
+        target = Path(cmd[cmd.index("-Docx") + 1])
+        seen["target"] = target
+        assert target != docx and target.parent == tmp_path
+        assert target.read_bytes() == b"original"
+        with zipfile.ZipFile(target, "w") as zf:
+            zf.writestr("word/document.xml", "<w:document/>")
+        return SimpleNamespace(returncode=0, stdout=b"TOC_UPDATED=1\n", stderr=b"")
+
+    monkeypatch.setattr(render.subprocess, "run", fake_run)
+    assert render.refresh_toc_fields(docx) is True
+    assert not seen["target"].exists()
+    with zipfile.ZipFile(docx) as zf:
+        assert "word/document.xml" in zf.namelist()
+    assert list(tmp_path.glob("*.toc-*.docx")) == []
+
+
+def test_refresh_toc_fields_keeps_original_when_wps_fails(monkeypatch, tmp_path) -> None:
+    docx = tmp_path / "final.docx"
+    docx.write_bytes(b"original")
+    monkeypatch.setattr(render.sys, "platform", "win32")
+    monkeypatch.setattr(render, "_powershell_exe", lambda: "powershell.exe")
+    monkeypatch.setattr(render, "wps_available", lambda: True)
+
+    def fake_fail(cmd, capture_output, timeout):
+        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"TOC error")
+
+    monkeypatch.setattr(render.subprocess, "run", fake_fail)
+    assert render.refresh_toc_fields(docx) is False
+    assert docx.read_bytes() == b"original"
+    assert list(tmp_path.glob("*.toc-*.docx")) == []
+
+
+def test_refresh_toc_fields_skips_when_wps_unavailable(monkeypatch, tmp_path) -> None:
+    docx = tmp_path / "final.docx"
+    docx.write_bytes(b"original")
+    monkeypatch.setattr(render.sys, "platform", "win32")
+    monkeypatch.setattr(render, "wps_available", lambda: False)
+
+    def should_not_run(*args, **kwargs):
+        raise AssertionError("WPS 不可用时不应启动 PowerShell")
+
+    monkeypatch.setattr(render.subprocess, "run", should_not_run)
+    assert render.refresh_toc_fields(docx) is False
+    assert docx.read_bytes() == b"original"
 
 
 def test_render_cache_key_differs_by_backend(monkeypatch, tmp_path) -> None:

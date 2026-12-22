@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Pdf
 )
 
-# WPS Writer COM: export a docx to PDF and refresh PAGE/NUMPAGES footer fields.
+# WPS Writer COM: export a docx to PDF, refresh TOC fields, and refresh PAGE/NUMPAGES footer fields.
 # Paths come from env/arguments to avoid quoting/encoding issues with non-ASCII names.
 $ErrorActionPreference = 'Stop'
 $docxPath = (Resolve-Path -LiteralPath $Docx).Path
@@ -20,8 +20,17 @@ try {
     $doc = $app.Documents.Open($docxPath)
     try {
         $doc.Repaginate()
-        # Refresh PAGE/NUMPAGES fields only in headers/footers. Do NOT call
-        # $doc.Fields.Update(): it rebuilds the preset TOC field and changes TOC layout.
+        # Refresh TOC fields through the TablesOfContents collection (not
+        # $doc.Fields.Update(), which touches unrelated body fields). This
+        # expands a bare TOC field and recalculates its page numbers before
+        # the header/footer page-count fields are refreshed.
+        $tocCount = 0
+        try { $tocCount = $doc.TablesOfContents.Count } catch {}
+        for ($t = 1; $t -le $tocCount; $t++) {
+            try { $doc.TablesOfContents.Item($t).Update() | Out-Null } catch {}
+        }
+        if ($tocCount -gt 0) { $doc.Repaginate() }
+        # Refresh PAGE/NUMPAGES fields in headers/footers after TOC repagination.
         for ($round = 0; $round -lt 2; $round++) {
             for ($i = 1; $i -le $doc.Sections.Count; $i++) {
                 $section = $doc.Sections.Item($i)
