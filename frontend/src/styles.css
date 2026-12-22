@@ -2576,17 +2576,17 @@ button.ghost:hover {
 
 .bidder-tabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
   margin-bottom: 14px;
 }
 
 .bidder-tab {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   text-align: left;
-  padding: 11px 14px;
+  padding: 10px 12px;
   border-radius: 12px;
   border: 1px solid var(--line);
   background: #fff;
@@ -2610,8 +2610,8 @@ button.ghost:hover {
 }
 
 .bidder-tab-icon {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 9px;
   display: grid;
   place-items: center;
@@ -3242,6 +3242,10 @@ button.ghost:hover {
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
+}
+
+@media (max-width: 1080px) {
+  .bidder-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 960px) {
