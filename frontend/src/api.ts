@@ -410,6 +410,7 @@ export interface Stamp {
 export interface BidderProfileSummary {
   id: number;
   name: string;
+  is_default?: boolean;
   company_name: string;
   owner_id?: string | null;
   owner_name: string;
@@ -421,6 +422,7 @@ export interface BidderProfileSummary {
 export interface BidderProfile {
   id?: number;
   name?: string;
+  is_default?: boolean;
   owner_id?: string | null;
   owner_name?: string;
   can_edit?: boolean;

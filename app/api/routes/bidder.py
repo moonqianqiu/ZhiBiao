@@ -50,7 +50,9 @@ def _can_edit(actor, row: BidderProfile) -> bool:
 
 def _profile_out(session: Session, row: BidderProfile, actor) -> BidderProfileOut:
     out = BidderProfileOut.model_validate(row)
-    out.name = row.name or row.company_name or bidder_profiles.DEFAULT_NAME
+    is_default = bidder_profiles.is_default_profile(row)
+    out.name = bidder_profiles.DEFAULT_NAME if is_default else (row.name or row.company_name or bidder_profiles.DEFAULT_NAME)
+    out.is_default = is_default
     out.owner_id = row.owner_id
     out.owner_name = bidder_profiles.owner_display(session, row.owner_id)
     out.can_edit = _can_edit(actor, row)
@@ -65,7 +67,11 @@ def _get_or_404(session: Session, profile_id: int) -> BidderProfile:
 
 
 def _pick_default(session: Session, actor) -> BidderProfile | None:
-    """默认资料：优先当前用户自己的第一份，其次全部里的第一份。"""
+    """默认资料：管理员优先固定选 id=1；其他人优先自己名下的第一份，其次全局第一份。"""
+    if actor.is_admin and hasattr(session, "get"):
+        builtin = session.get(BidderProfile, bidder_profiles.DEFAULT_PROFILE_ID)
+        if builtin is not None:
+            return builtin
     own = session.scalar(
         select(BidderProfile).where(BidderProfile.owner_id == actor.id).order_by(BidderProfile.id).limit(1)
     )
@@ -97,10 +103,12 @@ def list_profiles(session: Session = Depends(get_session)) -> list[BidderProfile
     )
     items: list[BidderProfileSummary] = []
     for row in rows:
+        is_default = bidder_profiles.is_default_profile(row)
         items.append(
             BidderProfileSummary(
                 id=row.id,
-                name=row.name or row.company_name or bidder_profiles.DEFAULT_NAME,
+                name=bidder_profiles.DEFAULT_NAME if is_default else (row.name or row.company_name or bidder_profiles.DEFAULT_NAME),
+                is_default=is_default,
                 company_name=row.company_name or "",
                 owner_id=row.owner_id,
                 owner_name=bidder_profiles.owner_display(session, row.owner_id),
@@ -109,8 +117,8 @@ def list_profiles(session: Session = Depends(get_session)) -> list[BidderProfile
                 updated_at=row.updated_at,
             )
         )
-    # 自己的排在前，其次按 id，方便前端默认选中自己的资料
-    items.sort(key=lambda x: (not x.can_edit, x.id))
+    # 默认资料永远排第一；其余自己的排在前，其次按 id
+    items.sort(key=lambda x: (0 if x.is_default else 1, not x.can_edit, x.id))
     return items
 
 
@@ -157,6 +165,9 @@ def rename_profile(
 ) -> BidderProfileOut:
     actor = _actor()
     row = _resolve(session, profile_id, actor, write=True)
+    assert row is not None
+    if bidder_profiles.is_default_profile(row):
+        raise HTTPException(status_code=400, detail="默认投标人资料不能改名")
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="资料名称不能为空")
@@ -172,6 +183,8 @@ def delete_profile(profile_id: int, session: Session = Depends(get_session)) -> 
     actor = _actor()
     row = _resolve(session, profile_id, actor, write=True)
     assert row is not None
+    if bidder_profiles.is_default_profile(row):
+        raise HTTPException(status_code=400, detail="默认投标人资料不能删除")
     bound = int(session.scalar(select(func.count()).select_from(Tender).where(Tender.bidder_profile_id == row.id)) or 0)
     if bound > 0:
         raise HTTPException(status_code=409, detail=f"该资料已被 {bound} 个项目引用，请先把这些项目改绑到其它资料再删除")
@@ -203,7 +216,7 @@ def save_profile(
     actor = _actor()
     row = _resolve(session, profile_id, actor, write=True)
     if row is None:
-        row = BidderProfile(id=1, name="默认投标人资料", owner_id=actor.id)
+        row = BidderProfile(id=bidder_profiles.DEFAULT_PROFILE_ID, name=bidder_profiles.DEFAULT_NAME, owner_id=actor.id)
         session.add(row)
     for key, value in body.model_dump().items():
         if key == "extra":
@@ -214,7 +227,9 @@ def save_profile(
                 )
             value = extra
         setattr(row, key, value)
-    if not (row.name or "").strip():
+    if bidder_profiles.is_default_profile(row):
+        row.name = bidder_profiles.DEFAULT_NAME
+    elif not (row.name or "").strip():
         row.name = row.company_name or bidder_profiles.DEFAULT_NAME
     session.flush()
     audit.record(

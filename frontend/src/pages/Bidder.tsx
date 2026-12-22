@@ -339,6 +339,7 @@ export default function Bidder() {
 
   const activeProfile = profiles.find((p) => p.id === activeId) ?? null;
   const canEdit = activeProfile ? activeProfile.can_edit : false;
+  const activeIsDefault = activeProfile ? activeProfile.is_default === true || activeProfile.id === 1 : false;
 
   async function refreshProfiles(preferId?: number | null): Promise<BidderProfileSummary[]> {
     const list = await api.bidderProfiles();
@@ -666,6 +667,7 @@ export default function Bidder() {
               >
                 <span className="profile-item-top">
                   <strong>{p.name}</strong>
+                  {p.is_default && <span className="mini-tag default">默认</span>}
                   <span className={`mini-tag${p.can_edit ? " mine" : ""}`}>
                     {p.can_edit ? (p.owner_name ? `我的 · ${p.owner_name}` : "我的") : p.owner_name || "他人"}
                   </span>
@@ -687,7 +689,7 @@ export default function Bidder() {
               <button type="button" className="ghost small" disabled={profileBusy} onClick={() => void copyCurrent()}>
                 {canEdit ? "复制一份" : "复制为我的资料"}
               </button>
-              {canEdit && (
+              {canEdit && !activeIsDefault && (
                 <>
                   <button type="button" className="ghost small" disabled={profileBusy} onClick={() => void renameCurrent()}>
                     重命名
@@ -701,7 +703,7 @@ export default function Bidder() {
           </div>
         )}
         <p className="profile-tip muted small">
-          所有编辑者可查看并复制他人的投标人资料，但只有创建者本人或管理员能修改/删除；上传项目时编辑者只能绑定自己名下的资料，要用他人的请先复制一份。
+          默认投标人资料为系统内置模板，固定排第一，不能改名或删除，只可修改内容；其他资料所有编辑者可查看并复制，只有创建者本人或管理员能修改/删除，上传项目时编辑者只能绑定自己名下的资料。
         </p>
       </section>
 

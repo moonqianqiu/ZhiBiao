@@ -268,6 +268,84 @@ def test_bidder_profiles_multi_owner_copy_bind_and_delete_guard(tmp_path, monkey
         _cleanup(user_ids, tender_ids, profile_ids)
 
 
+def test_builtin_default_profile_is_fixed_first_but_content_editable() -> None:
+    suffix = uuid4().hex[:8]
+    user_ids: list = []
+    profile_ids: list = []
+    created_default = False
+    try:
+        with SessionLocal() as session, session.begin():
+            admin = auth_service.create_user(
+                session, username=f"def_admin_{suffix}", password="Password123", role="admin", display_name="默认资料管理员"
+            )
+            editor = auth_service.create_user(
+                session, username=f"def_editor_{suffix}", password="Password123", role="editor", display_name="默认资料编辑"
+            )
+            user_ids = [admin.id, editor.id]
+            default_row = session.get(BidderProfile, bidder_profiles.DEFAULT_PROFILE_ID)
+            if default_row is None:
+                session.add(
+                    BidderProfile(
+                        id=bidder_profiles.DEFAULT_PROFILE_ID,
+                        name=bidder_profiles.DEFAULT_NAME,
+                        company_name="内置默认公司",
+                        owner_id=admin.id,
+                    )
+                )
+                created_default = True
+
+        app = create_app()
+        c_admin = _login(app, f"def_admin_{suffix}")
+        c_editor = _login(app, f"def_editor_{suffix}")
+
+        listed = c_admin.get("/api/bidder/profiles").json()
+        first = listed[0]
+        assert first["id"] == bidder_profiles.DEFAULT_PROFILE_ID
+        assert first["name"] == "默认投标人资料"
+        assert first["is_default"] is True
+        assert first["can_edit"] is True
+
+        # 新建的普通资料 id 更大，也排在默认资料后面
+        created = c_admin.post("/api/bidder/profiles", json={"name": f"普通资料_{suffix}"})
+        assert created.status_code == 200, created.text
+        profile_ids.append(created.json()["id"])
+        listed_again = c_admin.get("/api/bidder/profiles").json()
+        assert listed_again[0]["id"] == 1
+        assert listed_again[0]["is_default"] is True
+
+        # 不能改名、不能删除；管理员和编辑者都被拒绝
+        for client, expected in ((c_admin, 400), (c_editor, 403)):
+            resp = client.patch("/api/bidder/profiles/1", json={"name": "篡改默认名称"})
+            assert resp.status_code == expected, resp.text
+            resp = client.delete("/api/bidder/profiles/1")
+            assert resp.status_code == expected, resp.text
+
+        # 内容仍可修改，且名称固定为默认投标人资料
+        detail = c_admin.get("/api/bidder?profile_id=1").json()
+        assert detail["name"] == "默认投标人资料"
+        assert detail["is_default"] is True
+        saved = c_admin.put("/api/bidder?profile_id=1", json=detail)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["name"] == "默认投标人资料"
+        assert saved.json()["is_default"] is True
+        with SessionLocal() as session:
+            row = session.get(BidderProfile, 1)
+            assert row is not None and row.name == "默认投标人资料"
+
+        # 编辑者可见默认资料（只读可复制），列表里仍排第一
+        editor_list = c_editor.get("/api/bidder/profiles").json()
+        assert editor_list[0]["id"] == 1
+        assert editor_list[0]["is_default"] is True
+        assert editor_list[0]["can_edit"] is False
+    finally:
+        with SessionLocal() as session, session.begin():
+            if profile_ids:
+                session.query(BidderProfile).filter(BidderProfile.id.in_(profile_ids)).delete()
+            if created_default:
+                session.query(BidderProfile).filter(BidderProfile.id == 1).delete()
+        _cleanup(user_ids, [], [])
+
+
 def test_template_ownership_copy_and_owner_default() -> None:
     suffix = uuid4().hex[:8]
     user_ids: list = []

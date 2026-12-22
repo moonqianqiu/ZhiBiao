@@ -334,6 +334,7 @@ class StampOut(BaseModel):
 class BidderProfileSummary(BaseModel):
     id: int
     name: str = ""
+    is_default: bool = False
     company_name: str = ""
     owner_id: UUID | None = None
     owner_name: str = ""
@@ -357,6 +358,7 @@ class BidderProfileOut(BidderProfileIn):
 
     id: int = 0
     name: str = ""
+    is_default: bool = False
     owner_id: UUID | None = None
     owner_name: str = ""
     can_edit: bool = False

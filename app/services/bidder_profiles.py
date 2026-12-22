@@ -16,6 +16,14 @@ from app.core.models import BidderProfile, Tender, User
 from app.services.auth import Actor
 
 DEFAULT_NAME = "默认投标人资料"
+DEFAULT_PROFILE_ID = 1
+
+
+def is_default_profile(row_or_id: BidderProfile | int | None) -> bool:
+    """内置默认资料固定为 id=1：不可改名、不可删除，只允许修改内容。"""
+    if isinstance(row_or_id, BidderProfile):
+        return row_or_id.id == DEFAULT_PROFILE_ID
+    return row_or_id == DEFAULT_PROFILE_ID
 
 
 def owner_display(session: Session, owner_id: UUID | None) -> str:

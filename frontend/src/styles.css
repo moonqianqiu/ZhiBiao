@@ -7793,6 +7793,7 @@ button.ghost.small.tpl-preview-btn:hover:not(:disabled) {
   white-space: nowrap;
 }
 .mini-tag.mine { color: #1d4ed8; border-color: #bfdbfe; background: #eff6ff; }
+.mini-tag.default { color: #7c3aed; border-color: #ddd6fe; background: #f5f3ff; font-weight: 600; }
 .profile-active-actions {
   display: flex;
   flex-wrap: wrap;
