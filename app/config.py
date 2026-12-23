@@ -168,7 +168,7 @@ class Settings(BaseSettings):
 
     libreoffice_bin: str = "soffice"
     libreoffice_timeout_seconds: int = 180
-    # docx → PDF 渲染后端：auto（Windows 优先 Word COM，其次 LibreOffice）/ word / libreoffice
+    # docx → PDF 渲染后端：auto（按 Word → WPS → LibreOffice 顺序尝试）/ word / wps / libreoffice
     render_backend: str = "auto"
     word_timeout_seconds: int = 180
 

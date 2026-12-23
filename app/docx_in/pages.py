@@ -1,7 +1,7 @@
 """给体检的 docx 定页码：渲染成 PDF，把每个章节标题落到页上。
 
 docx 本身没有"页"——分页由渲染器决定。所以这里先把 docx 渲一份 PDF（后端见
-`app/export/render.py`：Windows 优先 Word COM，其次 LibreOffice），再按标题把章节映射到页：
+`app/export/render.py`：auto 按 Word → WPS → LibreOffice 顺序尝试），再按标题把章节映射到页：
 
 1. 优先用 PDF 书签（Word 的 Heading 样式会被转成 outline，标题一字不差）；
 2. 书签对不上时退回全文搜索（比较前先抹掉所有空白，取文本按位置排序防乱序）；

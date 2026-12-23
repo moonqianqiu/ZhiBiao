@@ -1,6 +1,6 @@
 """模板样例预览：用真实导出流程套一份小样，渲染成逐页 PNG。
 
-预览完全在本地完成（Word COM 或 LibreOffice → PDF → PyMuPDF 图片），
+预览完全在本地完成（Word COM / WPS COM / LibreOffice → PDF → PyMuPDF 图片），
 不调用外部 AI，也不把模板或样例发送到第三方。
 """
 
