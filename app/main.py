@@ -30,7 +30,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="智标",
         description="招投标文档智能处理平台",
-        version="0.8.3",
+        version="0.8.4",
         docs_url=None,
         redoc_url=None,
     )

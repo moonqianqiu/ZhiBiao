@@ -6,7 +6,7 @@
 
 核心主张：**每条结论都能回到原文第几页、引哪条规则**。检查统一使用 `pass / must_fix / unverifiable` 三态，判不准就写“无法核验”，不猜测、不美化。
 
-当前收口版本：`v0.8.3`（2026-12-23）。变更记录见 [CHANGELOG.md](CHANGELOG.md)，文档导航见 [docs/README.md](docs/README.md)，架构说明见 [docs/架构设计.md](docs/架构设计.md)。
+当前收口版本：`v0.8.4`（2026-12-23）。变更记录见 [CHANGELOG.md](CHANGELOG.md)，文档导航见 [docs/README.md](docs/README.md)，架构说明见 [docs/架构设计.md](docs/架构设计.md)。
 
 ![检查与交付](docs/screenshots/ui-check.png)
 
