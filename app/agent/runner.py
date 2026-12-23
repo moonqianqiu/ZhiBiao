@@ -38,6 +38,7 @@ from app.outline.forms import FormItem
 from app.parsing import parse_tender
 from app.parsing.dto import ParsedTender
 from app.services import bidder_checklist, clarify, fill, jobs, knowledge, ocr, pipeline
+from app.services import tenders as tender_admin
 from app.services.placeholders import find_placeholders
 
 log = logging.getLogger("zhibiao.agent.runner")
@@ -401,7 +402,7 @@ class WorkflowRunner:
             tender = session.get(Tender, tender_id)
             if tender is None:
                 raise RuntimeError("项目不存在")
-            pdf_path = self.cfg.upload_dir / f"{tender_id}.pdf"
+            pdf_path = tender_admin.pdf_path_for(tender, self.cfg)
 
         if not LLMClient(self.cfg).available:
             raise RuntimeError("LLM 未配置：请先在 .env 中配置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL")
@@ -417,7 +418,7 @@ class WorkflowRunner:
         # 1) 解析
         self.report(6, "读取招标文件与台账")
         if not parsed:
-            if not pdf_path.exists():
+            if pdf_path is None or not pdf_path.is_file():
                 raise RuntimeError("找不到上传的 PDF 文件")
             parsed_obj = parse_tender(pdf_path, self.cfg, with_tables=True, ocr_text=None)
             parsed_dict = parsed_obj.model_dump(mode="json")

@@ -198,8 +198,13 @@ async def upload_tender(
     cfg = get_settings()
     cfg.ensure_dirs()
 
-    # 同名文件视为同一项目：复用 tender，清掉旧产物后重新排队
-    tender = session.scalar(select(Tender).where(Tender.filename == filename))
+    # 同名文件视为同一项目：复用 tender，清掉旧产物后重新排队；回收站里的旧项目不复用
+    tender = session.scalar(
+        select(Tender)
+        .where(Tender.filename == filename, Tender.deleted_at.is_(None))
+        .order_by(Tender.created_at, Tender.id)
+        .limit(1)
+    )
     if tender is not None:
         if not auth_service.can_access_tender(auth_service.current_actor(), tender):
             raise HTTPException(
@@ -225,6 +230,9 @@ async def upload_tender(
         tender.page_count = 0
         tender.status = "uploaded"
         tender.bidder_profile_id = bind_profile.id
+        # 历史无归属项目被编辑重新上传后，归到当前账号，避免仍对所有编辑可见
+        if tender.owner_id is None and actor and actor.id:
+            tender.owner_id = actor.id
         meta = {
             k: v
             for k, v in (tender.meta or {}).items()
@@ -375,10 +383,10 @@ def ocr_status(tender_id: UUID, session: Session = Depends(get_session)) -> OcrS
         select(Page.page_no, Page.text).where(Page.tender_id == tender_id).order_by(Page.page_no)
     ).all()
     meta_ocr = (tender.meta or {}).get("ocr") or None
-    pdf_path = Path(str((tender.meta or {}).get("pdf_path") or ""))
+    pdf_path = tender_admin.pdf_path_for(tender, cfg)
     scanned = (
         ocr.scanned_pages_in_pdf(pdf_path, cfg, texts=[(no, text or "") for no, text in rows])
-        if pdf_path.is_file()
+        if pdf_path is not None and pdf_path.is_file()
         else []
     )
     pending = ocr.pending_scanned(scanned, meta_ocr)
@@ -414,7 +422,8 @@ def start_ocr(
                 "message": "OCR 会把扫描页图片发到第三方，需要显式确认后再发起",
             },
         )
-    if not Path(str((tender.meta or {}).get("pdf_path") or "")).is_file():
+    pdf_path = tender_admin.pdf_path_for(tender, cfg)
+    if pdf_path is None or not pdf_path.is_file():
         raise HTTPException(status_code=409, detail="原始 PDF 已丢失，请重新上传")
     active = session.scalar(
         select(Job).where(Job.tender_id == tender_id, Job.status.in_(("pending", "running")))
@@ -429,7 +438,7 @@ def start_ocr(
     meta_ocr = (tender.meta or {}).get("ocr")
     pending = ocr.pending_scanned(
         ocr.scanned_pages_in_pdf(
-            Path(str((tender.meta or {}).get("pdf_path") or "")),
+            pdf_path,
             cfg,
             texts=[(no, text or "") for no, text in rows],
         ),
@@ -468,7 +477,8 @@ def rerun(
     tender = _get_tender(session, tender_id)
     if body.kind != "full":
         raise HTTPException(status_code=400, detail="v0.1 只支持整体重跑")
-    if not Path((tender.meta or {}).get("pdf_path", "")).exists():
+    pdf_path = tender_admin.pdf_path_for(tender, get_settings())
+    if pdf_path is None or not pdf_path.is_file():
         raise HTTPException(status_code=409, detail="原始 PDF 已丢失，请重新上传")
     active = session.scalar(
         select(Job).where(
@@ -1792,6 +1802,7 @@ def export_docx(
     out = pipeline.export_out_path(tender_id)
     try:
         pipeline.export_tender(tender_id, out, with_toc=toc, verify=verify, with_checklist=checklist)
+        pipeline.record_export(tender_id, out, toc, verify, checklist)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     audit.log_action(

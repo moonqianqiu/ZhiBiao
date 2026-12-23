@@ -10,7 +10,6 @@ import os
 import socket
 import threading
 import time
-from pathlib import Path
 from uuid import UUID
 
 from app.config import get_settings
@@ -18,9 +17,11 @@ from app.core.db import SessionLocal
 from app.core.models import Job, Tender, User
 from app.review import reviewer as review_service
 from app.services import audit, jobs, pipeline
+from app.services import tenders as tender_admin
 from app.services.auth import actor_from_user, reset_actor, set_actor
 
 log = logging.getLogger("zhibiao.worker")
+HEARTBEAT_SECONDS = 20
 
 
 def default_worker_id() -> str:
@@ -60,13 +61,13 @@ class Worker:
             kind = job.kind
             payload = job.payload or {}
             tender = session.get(Tender, tender_id) if tender_id else None
-            pdf_path = Path((tender.meta or {}).get("pdf_path", "")) if tender else Path()
+            pdf_path = tender_admin.pdf_path_for(tender, cfg)
 
         if tender_id is None:
             self._finish(job_id, None, "failed", "任务缺少 tender_id")
             return
 
-        if kind in ("full", "ocr") and not pdf_path.exists():
+        if kind in ("full", "ocr") and (pdf_path is None or not pdf_path.is_file()):
             self._finish(job_id, tender_id, "failed", "招标文件不存在或上传文件已丢失")
             return
 
@@ -83,18 +84,18 @@ class Worker:
         stop_hb = threading.Event()
 
         def heartbeat_loop() -> None:
-            # 工作流里单个模型调用可能很久，靠心跳线程避免任务被误判为僵尸
-            while not stop_hb.wait(20):
+            # 所有任务都可能卡在单个模型调用/导出渲染里，统一用后台心跳避免被误判为僵尸
+            while not stop_hb.wait(HEARTBEAT_SECONDS):
                 try:
                     with SessionLocal() as session, session.begin():
                         jobs.heartbeat(session, job_id, last_pct[0])
                 except Exception:  # noqa: BLE001
-                    log.debug("workflow heartbeat failed", exc_info=True)
+                    log.debug("job heartbeat failed", exc_info=True)
 
-        hb_thread = None
-        if kind == "workflow":
-            hb_thread = threading.Thread(target=heartbeat_loop, name=f"hb-{str(job_id)[:8]}", daemon=True)
-            hb_thread.start()
+        hb_thread = threading.Thread(
+            target=heartbeat_loop, name=f"hb-{str(job_id)[:8]}", daemon=True
+        )
+        hb_thread.start()
 
         started = time.time()
         try:

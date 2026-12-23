@@ -40,6 +40,7 @@ def tender_id():
     for path in cfg.export_dir.glob(f"{tid}-*.docx"):
         path.unlink(missing_ok=True)
     (cfg.upload_dir / f"{tid}.pdf").unlink(missing_ok=True)
+    shutil.rmtree(cfg.upload_dir / "docs" / str(tid), ignore_errors=True)
     template_path(tid).unlink(missing_ok=True)
     shutil.rmtree(pipeline.artifacts_dir(tid), ignore_errors=True)
 
@@ -60,6 +61,10 @@ def _prepare_artifacts(tender_id) -> tuple:
 
 def test_delete_removes_rows_and_files(tender_id) -> None:
     artifact, export, template, pdf = _prepare_artifacts(tender_id)
+    cfg = get_settings()
+    docs = cfg.upload_dir / "docs" / str(tender_id)
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "附件.pdf").write_bytes(b"attachment")
     with SessionLocal() as session, session.begin():
         job = Job(tender_id=tender_id, kind="full", status="done", payload={})
         session.add(job)
@@ -73,6 +78,7 @@ def test_delete_removes_rows_and_files(tender_id) -> None:
     assert not export.exists()
     assert not template.exists()
     assert not pdf.exists()
+    assert not docs.exists()
 
 
 def test_delete_missing_returns_false() -> None:

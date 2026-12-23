@@ -167,6 +167,55 @@ def test_fill_placeholder_rejects_missing_pattern(section) -> None:
         pipeline.fill_placeholder(tender_id, section_id, 1, 0, "没有这个占位符", "值")
 
 
+def test_fill_placeholder_rejects_negative_table_cell(section) -> None:
+    section_id, tender_id = section
+    blocks = [
+        {
+            "type": "table",
+            "rows": [["____", "B"], ["C", "____"]],
+        }
+    ]
+    pipeline.update_section(tender_id, section_id, blocks, 1)
+
+    with pytest.raises(RuntimeError, match="表格位置已变化"):
+        pipeline.fill_placeholder(
+            tender_id, section_id, 2, 0, "____", "X", row=-1, col=0
+        )
+    with pytest.raises(RuntimeError, match="表格位置已变化"):
+        pipeline.fill_placeholder(
+            tender_id, section_id, 2, 0, "____", "X", row=0, col=-1
+        )
+    with SessionLocal() as session:
+        row = session.get(Section, section_id)
+        assert row is not None and row.version == 2
+        assert row.blocks == blocks
+
+
+def test_apply_fills_ignores_negative_table_cell(section) -> None:
+    section_id, tender_id = section
+    blocks = [{"type": "table", "rows": [["A", "B"], ["____", "D"]]}]
+    pipeline.update_section(tender_id, section_id, blocks, 1)
+
+    out = pipeline.apply_fills(
+        tender_id,
+        [
+            {
+                "section_id": section_id,
+                "block_index": 0,
+                "row": -1,
+                "col": 0,
+                "pattern": "____",
+                "value": "误填",
+            }
+        ],
+    )
+
+    assert out["replaced"] == 0
+    with SessionLocal() as session:
+        row = session.get(Section, section_id)
+        assert row is not None and row.blocks == blocks
+
+
 def test_revisions_are_capped(section) -> None:
     section_id, tender_id = section
     version = 1

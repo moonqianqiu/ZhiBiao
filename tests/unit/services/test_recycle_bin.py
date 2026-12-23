@@ -40,6 +40,7 @@ def tender_id():
     for path in cfg.export_dir.glob(f"{tid}-*.docx"):
         path.unlink(missing_ok=True)
     (cfg.upload_dir / f"{tid}.pdf").unlink(missing_ok=True)
+    shutil.rmtree(cfg.upload_dir / "docs" / str(tid), ignore_errors=True)
     template_path(tid).unlink(missing_ok=True)
     shutil.rmtree(pipeline.artifacts_dir(tid), ignore_errors=True)
 
@@ -66,6 +67,10 @@ def _deleted_at(tender_id):
 
 def test_soft_delete_keeps_files_and_hides_from_list(tender_id) -> None:
     artifact, export, template, pdf = _prepare(tender_id)
+    cfg = get_settings()
+    docs = cfg.upload_dir / "docs" / str(tender_id)
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "澄清答疑.pdf").write_bytes(b"attachment")
 
     assert admin.soft_delete_tender(tender_id) is True
     assert _deleted_at(tender_id) is not None
@@ -76,6 +81,7 @@ def test_soft_delete_keeps_files_and_hides_from_list(tender_id) -> None:
         ).all()
         assert visible == []
     assert artifact.exists() and export.exists() and template.exists() and pdf.exists()
+    assert docs.exists()
     assert admin.tender_disk_bytes(tender_id) > 0
 
     # 再删一次是幂等的 False，不会覆盖删除时间
@@ -101,6 +107,10 @@ def test_soft_delete_refuses_when_job_running(tender_id) -> None:
 
 def test_purge_from_recycle_bin_clears_rows_and_files(tender_id) -> None:
     artifact, export, template, pdf = _prepare(tender_id)
+    cfg = get_settings()
+    docs = cfg.upload_dir / "docs" / str(tender_id)
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "澄清答疑.pdf").write_bytes(b"attachment")
     admin.soft_delete_tender(tender_id)
     with SessionLocal() as session, session.begin():
         session.add(Job(tender_id=tender_id, kind="full", status="done", payload={}))
@@ -112,3 +122,4 @@ def test_purge_from_recycle_bin_clears_rows_and_files(tender_id) -> None:
         assert session.query(Job).filter(Job.tender_id == tender_id).count() == 0
     assert not artifact.exists() and not artifact.parent.exists()
     assert not export.exists() and not template.exists() and not pdf.exists()
+    assert not docs.exists(), "彻底删除要连项目附件目录一起清掉"

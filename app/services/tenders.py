@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.core.db import SessionLocal
 from app.core.models import Job, Tender
 from app.core.repo import reset_pipeline
@@ -33,6 +33,19 @@ def _drop(path: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
     elif path.exists():
         path.unlink(missing_ok=True)
+
+
+def pdf_path_for(tender: Tender | None, cfg: Settings | None = None) -> Path | None:
+    """解析项目原始 PDF 路径：优先 meta.pdf_path，旧项目回退到 upload_dir/{id}.pdf。
+
+    空字符串会变成 ``Path(".")``（当前目录），既绕开存在性校验也可能把目录当文件传下去；
+    这里统一返回 None 表示没有可用路径，由调用方用 ``is_file()`` 判定。
+    """
+    if tender is None:
+        return None
+    settings = cfg or get_settings()
+    raw = str((tender.meta or {}).get("pdf_path") or "").strip()
+    return Path(raw) if raw else settings.upload_dir / f"{tender.id}.pdf"
 
 
 def _assert_idle(session: Session, tender_id: UUID) -> None:
@@ -65,15 +78,15 @@ def restore_tender(tender_id: UUID) -> bool:
 
 
 def tender_disk_bytes(tender_id: UUID) -> int:
-    """项目当前占用的磁盘字节：上传 PDF、成品、artifacts、公司模板。"""
+    """项目当前占用的磁盘字节：上传 PDF、附件、成品、artifacts、公司模板。"""
     cfg = get_settings()
     total = 0
-    meta_pdf = Path("")
+    meta_pdf: Path | None = None
     with SessionLocal() as session:
         tender = session.get(Tender, tender_id)
         if tender is not None:
-            meta_pdf = Path(str((tender.meta or {}).get("pdf_path") or ""))
-    paths = [
+            meta_pdf = pdf_path_for(tender, cfg)
+    paths: list[Path | None] = [
         meta_pdf,
         cfg.upload_dir / f"{tender_id}.ocr.json",
         cfg.export_dir / f"{tender_id}.docx",
@@ -81,7 +94,7 @@ def tender_disk_bytes(tender_id: UUID) -> int:
         template_path(tender_id),
     ]
     for path in paths:
-        if path and path.is_file():
+        if path is not None and path.is_file():
             total += path.stat().st_size
     artifacts = artifacts_dir(tender_id)
     if artifacts.is_dir():
@@ -89,6 +102,9 @@ def tender_disk_bytes(tender_id: UUID) -> int:
     fills = cfg.fill_image_dir / str(tender_id)
     if fills.is_dir():
         total += sum(p.stat().st_size for p in fills.rglob("*") if p.is_file())
+    docs = cfg.upload_dir / "docs" / str(tender_id)
+    if docs.is_dir():
+        total += sum(p.stat().st_size for p in docs.rglob("*") if p.is_file())
     return total
 
 
@@ -104,13 +120,13 @@ def purge_tender(tender_id: UUID) -> bool:
         if tender is None:
             return False
         _assert_idle(session, tender_id)
-        pdf = Path(str((tender.meta or {}).get("pdf_path") or ""))
+        pdf = pdf_path_for(tender, cfg)
         reset_pipeline(session, tender_id)
         session.execute(delete(Job).where(Job.tender_id == tender_id))
         session.delete(tender)
 
     upload_root = cfg.upload_dir.resolve()
-    if pdf.exists() and pdf.resolve().parent == upload_root:
+    if pdf is not None and pdf.is_file() and pdf.resolve().parent == upload_root:
         pdf.unlink(missing_ok=True)
     ocr_cache = cfg.upload_dir / f"{tender_id}.ocr.json"
     if ocr_cache.is_file() and ocr_cache.resolve().parent == upload_root:
@@ -120,5 +136,6 @@ def purge_tender(tender_id: UUID) -> bool:
         path.unlink(missing_ok=True)
     _drop(artifacts_dir(tender_id))
     _drop(cfg.fill_image_dir / str(tender_id))
+    _drop(cfg.upload_dir / "docs" / str(tender_id))
     _drop(template_path(tender_id))
     return True

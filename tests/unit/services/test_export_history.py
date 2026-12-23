@@ -123,3 +123,17 @@ def test_prune_all_clears_everything(tender_id) -> None:
     assert meta["export_history"] == []
     assert meta["last_export"] is None
     assert "export_check" not in meta
+
+
+def test_record_export_does_not_delete_self_check_report(tender_id) -> None:
+    cfg = get_settings()
+    cfg.ensure_dirs()
+    report = cfg.export_dir / f"{tender_id}-check.docx"
+    report.write_bytes(b"self-check")
+    try:
+        path = cfg.export_dir / f"{tender_id}-20261214-130000.docx"
+        path.write_bytes(b"export")
+        pipeline.record_export(tender_id, path, with_toc=False, verify=False)
+        assert report.exists(), "登记导出成品时不能误删项目自查表"
+    finally:
+        report.unlink(missing_ok=True)

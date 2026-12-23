@@ -129,7 +129,8 @@ def test_merge_summary_keeps_pages_from_previous_rounds() -> None:
     new = {"pages": [2, 4], "empty": [5], "skipped": 0, "model": "new"}
     merged = ocr.merge_summary(prev, new)
     assert merged["pages"] == [1, 2, 4]
-    assert merged["empty"] == [5] and merged["skipped"] == 0 and merged["model"] == "new"
+    assert merged["empty"] == [3, 5] and merged["skipped"] == 0 and merged["model"] == "new"
+    assert ocr.pending_scanned([1, 2, 3, 4, 5], merged) == [], "多轮 OCR 后已识别为空的页不能再变回待识别"
 
 
 def test_cache_merge_accumulates_and_ignores_blank(tmp_path) -> None:
@@ -275,6 +276,19 @@ def test_page_image_ratio_respects_coverage_threshold(tmp_path) -> None:
     assert ocr.page_has_scan_image(page2) is False
     doc.close()
     doc2.close()
+
+
+def test_page_image_ratio_counts_overlapping_images_once() -> None:
+    """两个各自约 14%、但重叠约 10% 的图片：直接相加会超过 20% 误判为扫描页。"""
+    scan_png = _scan_png()
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_image(pymupdf.Rect(60, 100, 340, 350), stream=scan_png)
+    page.insert_image(pymupdf.Rect(100, 140, 380, 390), stream=scan_png)
+    ratio = ocr.page_image_ratio(page)
+    assert ratio < ocr.SCAN_IMAGE_MIN_RATIO
+    assert ocr.page_has_scan_image(page) is False
+    doc.close()
 
 
 # ---- parse 合并 -----------------------------------------------------------------

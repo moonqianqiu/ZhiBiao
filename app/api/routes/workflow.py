@@ -28,6 +28,7 @@ from app.core.models import (
 )
 from app.llm.client import LLMClient
 from app.services import audit, auth as auth_service, jobs
+from app.services import tenders as tender_admin
 
 router = APIRouter(prefix="/workflow", tags=["workflow"])
 
@@ -197,8 +198,8 @@ def start_workflow(payload: StartWorkflowIn, session: Session = Depends(get_sess
         if not sections:
             raise HTTPException(status_code=400, detail="当前项目还没有成稿，请先使用全 AI 自动写标或 AI 辅助写标")
     if mode == "full":
-        pdf_path = cfg.upload_dir / f"{tender.id}.pdf"
-        if not pdf_path.exists():
+        pdf_path = tender_admin.pdf_path_for(tender, cfg)
+        if pdf_path is None or not pdf_path.is_file():
             raise HTTPException(status_code=400, detail="找不到上传的招标文件，无法执行全 AI 自动写标")
         sections = list(session.scalars(select(Section).where(Section.tender_id == tender.id)))
         llm_sections = [s for s in sections if (s.strategy or "") == "llm" and (s.body or "").strip()]

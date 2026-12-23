@@ -918,7 +918,14 @@ def fill_placeholder(
     block = blocks[block_index]
     if block.get("type") == "table":
         rows = block.get("rows") or []
-        if row is None or col is None or row >= len(rows) or col >= len(rows[row]):
+        if (
+            row is None
+            or col is None
+            or row < 0
+            or col < 0
+            or row >= len(rows)
+            or col >= len(rows[row])
+        ):
             raise RuntimeError("表格位置已变化，请刷新待填清单")
         current = str(rows[row][col] or "")
         if clean_value == pattern:
@@ -1220,7 +1227,14 @@ def apply_fills(tender_id: UUID, items: list[dict]) -> dict:
                     elif block.get("type") == "table":
                         r, c = item.get("row"), item.get("col")
                         rows = block.get("rows") or []
-                        if r is None or c is None or r >= len(rows) or c >= len(rows[r]):
+                        if (
+                            r is None
+                            or c is None
+                            or r < 0
+                            or c < 0
+                            or r >= len(rows)
+                            or c >= len(rows[r])
+                        ):
                             continue
                         cell = str(rows[r][c] or "")
                         rows[r][c] = replace_occurrence(cell, pattern, value, occurrence, offset=offset)
@@ -1915,9 +1929,11 @@ def record_export(
     kept_names = {str(h.get("file") or "") for h in kept}
     for item in dropped:
         _drop_export_file(cfg.export_dir, str(item.get("file") or ""))
-    # 历史之外的同一项目成品（被挤出的、以及旧版无时间戳的）一并清掉，避免磁盘越攒越多
+    # 历史之外的同一项目成品（被挤出的、以及旧版无时间戳的）一并清掉，避免磁盘越攒越多。
+    # 项目自查表固定是 {id}-check.docx，不属于导出历史，不能被这里的清理误删。
+    check_report_name = f"{tender_id}-check.docx"
     for path in cfg.export_dir.glob(f"{tender_id}-*.docx"):
-        if path.name not in kept_names:
+        if path.name not in kept_names and path.name != check_report_name:
             _drop_export_file(cfg.export_dir, path.name)
     if info["file"] != f"{tender_id}.docx":
         _drop_export_file(cfg.export_dir, f"{tender_id}.docx")

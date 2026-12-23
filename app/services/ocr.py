@@ -142,14 +142,43 @@ def page_image_ratio(page: pymupdf.Page) -> float:
     area = abs(page_rect.get_area())
     if area <= 0:
         return 0.0
-    covered = 0.0
+    rects: list[tuple[float, float, float, float]] = []
     for info in page.get_image_info(xrefs=True):
         bbox = info.get("bbox")
         if not bbox:
             continue
         rect = pymupdf.Rect(bbox) & page_rect
-        if not rect.is_empty:
-            covered += abs(rect.get_area())
+        if rect.is_empty:
+            continue
+        rects.append(
+            (
+                min(rect.x0, rect.x1),
+                min(rect.y0, rect.y1),
+                max(rect.x0, rect.x1),
+                max(rect.y0, rect.y1),
+            )
+        )
+    if not rects:
+        return 0.0
+    # 扫描线求矩形并集面积：重叠的图片区域只计一次
+    xs = sorted({x for r in rects for x in (r[0], r[2])})
+    covered = 0.0
+    for x0, x1 in zip(xs, xs[1:]):
+        if x1 <= x0:
+            continue
+        intervals = sorted((y0, y1) for rx0, y0, rx1, y1 in rects if rx0 < x1 and rx1 > x0)
+        if not intervals:
+            continue
+        total_y = 0.0
+        start, end = intervals[0]
+        for y0, y1 in intervals[1:]:
+            if y0 <= end:
+                end = max(end, y1)
+            else:
+                total_y += end - start
+                start, end = y0, y1
+        total_y += end - start
+        covered += (x1 - x0) * total_y
     return min(covered, area) / area
 
 
@@ -241,10 +270,13 @@ def pending_scanned(scanned: Iterable[int], meta_ocr: dict[str, Any] | None) -> 
 
 
 def merge_summary(prev: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, Any]:
-    """多轮 OCR 的信息合并：pages 累加，其余字段（空页、失败、截断）以本轮为准。"""
+    """多轮 OCR 的信息合并：pages 与 empty 累加（已处理页不反复重试），其余字段以本轮为准。"""
     old = prev or {}
     merged = {**new}
-    merged["pages"] = sorted({int(x) for x in (old.get("pages") or [])} | {int(x) for x in (new.get("pages") or [])})
+    pages = {int(x) for x in (old.get("pages") or [])} | {int(x) for x in (new.get("pages") or [])}
+    empty = {int(x) for x in (old.get("empty") or [])} | {int(x) for x in (new.get("empty") or [])}
+    merged["pages"] = sorted(pages)
+    merged["empty"] = sorted(empty - pages)
     return merged
 
 
