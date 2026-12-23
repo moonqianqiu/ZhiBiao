@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import type { User } from "../api";
 import { api } from "../api";
 import { fmtTime } from "../format";
-import { IconUser } from "../components/Icons";
 
 const ROLE_LABELS: Record<string, string> = {
   admin: "管理员",

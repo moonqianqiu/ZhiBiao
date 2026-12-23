@@ -309,16 +309,6 @@ class Run(Base):
     )
 
 
-class Asset(Base):
-    __tablename__ = "assets"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    tender_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("tenders.id"), index=True)
-    kind: Mapped[str] = mapped_column(Text)  # license | performance | person | other
-    filename: Mapped[str] = mapped_column(Text)
-    meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
-    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
-
 class BidDoc(Base):
     """既有标书体检：上传一份别人做好的 docx，用同一套 24 条规则查一遍。
 

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 from datetime import date
 from pathlib import Path
@@ -34,7 +35,6 @@ BODY_FONT = "宋体"
 HEAD_FONT = "黑体"
 BODY_SIZE = Pt(12)
 TABLE_SIZE = Pt(10.5)
-PLACEHOLDER = "【待填写】"
 
 _CHAPTER_PREFIX = re.compile(
     r"^(?:第[一二三四五六七八九十百]+[章节]\s*|[（(][一二三四五六七八九十百]+[）)]\s*|[一二三四五六七八九十百]+[、.]\s*|\d+[、.]\s*)"
@@ -854,10 +854,8 @@ def _scrub_properties(doc: Document, meta: dict[str, object]) -> None:
     cp.language = ""
     cp.subject = ""
     cp.title = str(meta.get("project_name") or "")
-    try:
+    with contextlib.suppress(AttributeError, TypeError, ValueError):
         cp.revision = 1
-    except (AttributeError, TypeError, ValueError):
-        pass
 
 
 def _section_kind(title: str) -> str:

@@ -29,8 +29,11 @@ def _keep(obj: dict) -> bool:
 def _same_header(a: list[str], b: list[str]) -> bool:
     if len(a) != len(b):
         return False
-    norm = lambda xs: [x.replace(" ", "") for x in xs]
-    return norm(a) == norm(b)
+
+    def _norm(xs: list[str]) -> list[str]:
+        return [x.replace(" ", "") for x in xs]
+
+    return _norm(a) == _norm(b)
 
 
 def _is_mergeable(prev: TableBlock, cur_page: int, cur_cols: int, cur_rows: list[list[str]]) -> bool:

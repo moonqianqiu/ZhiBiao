@@ -163,7 +163,7 @@ def write_section(
         warnings += more
         # 命中禁用词时重写一次：把"废标/无效投标"这类词从正文里拿掉
         if processed == "failed" and any("禁用词" in w for w in more):
-            body2, warnings2, status2 = _llm_body(
+            body2, warnings2, _ = _llm_body(
                 sec,
                 facts,
                 factors,

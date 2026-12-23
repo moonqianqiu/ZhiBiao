@@ -49,13 +49,6 @@ export const IconAlert = (p: IconProps) => (
   </Base>
 );
 
-export const IconHelp = (p: IconProps) => (
-  <Base {...p}>
-    <circle cx="12" cy="12" r="9" />
-    <path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.1-1.5 2.2M12 17h.01" />
-  </Base>
-);
-
 export const IconShield = (p: IconProps) => (
   <Base {...p}>
     <path d="M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6z" />
@@ -100,12 +93,6 @@ export const IconCalendar = (p: IconProps) => (
 export const IconText = (p: IconProps) => (
   <Base {...p}>
     <path d="M5 6h14M12 6v13M9 19h6" />
-  </Base>
-);
-
-export const IconDownload = (p: IconProps) => (
-  <Base {...p}>
-    <path d="M12 4v11M7.5 11 12 15.5 16.5 11M4 20h16" />
   </Base>
 );
 

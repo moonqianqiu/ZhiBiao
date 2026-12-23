@@ -118,7 +118,7 @@ def pick_procurement_pages(parsed: dict[str, Any]) -> list[int]:
         for i, p in enumerate(parsed.get("pages") or [])
         if isinstance(p, dict)
     }
-    toc_pages = set(int(x) for x in (parsed.get("toc_pages") or []))
+    toc_pages = {int(x) for x in (parsed.get("toc_pages") or [])}
     chosen: list[int] = []
     seen_titles: set[str] = set()
     seen_pages: set[int] = set()

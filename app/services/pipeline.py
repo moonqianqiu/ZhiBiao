@@ -66,15 +66,6 @@ REWRITE_MODES = {
     "rewrite": "重写",
 }
 
-STAGE_LABELS = {
-    "parse": "解析 PDF",
-    "extract": "抽取台账",
-    "outline": "生成大纲",
-    "generate": "逐章写作",
-    "check": "规则检查",
-}
-
-
 def artifacts_dir(tender_id: UUID) -> Path:
     path = PROJECT_ROOT / "data" / "artifacts" / str(tender_id)
     path.mkdir(parents=True, exist_ok=True)

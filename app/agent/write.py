@@ -180,7 +180,7 @@ def write_section(
         body, more, processed = postprocess(body, target_words, cfg)
         warnings += more
         if processed == "failed" and any("禁用词" in w for w in more):
-            body2, warnings2, status2 = _llm_call(
+            body2, warnings2, _ = _llm_call(
                 title=title,
                 user=user,
                 llm=llm,

@@ -18,7 +18,6 @@ from app.core.models import AgentFinding, AgentFixAttempt, Issue, Section
 
 RULE_AUTO_FIXABLE = {"R02", "R04", "R05", "R06", "R07", "R08", "R13", "R14", "R22", "R23"}
 RULE_NEED_DATA = {"R09", "R10", "R11", "R12", "R15", "R16", "R17", "R24"}
-RULE_MANUAL = {"R01", "R03", "R18", "R19", "R20", "R21"}
 
 _MANUAL_HINT = {
     "R24": "请到「待填」补充资料后回填，或手动填写具体信息；AI 不代填日期、金额、证照等事实。",

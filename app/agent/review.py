@@ -126,9 +126,12 @@ def _ungrounded_claim(item: dict[str, Any]) -> bool:
     quote = str(item.get("quote") or "")
     if any(w in issue for w in _QUANT_CLAIM_WORDS) and not _QUANT_IN_QUOTE.search(quote):
         return True
-    if any(w in issue for w in _RESOURCE_CLAIM_WORDS):
-        if not any(w in quote for w in _RESOURCE_CLAIM_WORDS) and not re.search(r"\d", quote):
-            return True
+    if (
+        any(w in issue for w in _RESOURCE_CLAIM_WORDS)
+        and not any(w in quote for w in _RESOURCE_CLAIM_WORDS)
+        and not re.search(r"\d", quote)
+    ):
+        return True
     return False
 
 
@@ -249,7 +252,7 @@ def review_sections(
 
     target_rows = [r for r in rows if (r.strategy or "") == "llm" and (r.body or "").strip()]
     if seqs is not None:
-        wanted = set(int(s) for s in seqs)
+        wanted = {int(s) for s in seqs}
         target_rows = [r for r in target_rows if r.seq in wanted]
     target_rows.sort(key=lambda r: r.seq)
     if not target_rows:

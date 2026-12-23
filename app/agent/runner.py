@@ -591,7 +591,6 @@ class WorkflowRunner:
         if mode == "improve":
             self._set_phase(run_id, "checking")
         else:
-            self._plan_phase = True
             self._set_phase(run_id, "planning")
 
     # ------------------------------------------------------------------ planning
@@ -632,7 +631,7 @@ class WorkflowRunner:
                 return
             tender_id = run.tender_id
             state = dict(run.state or {})
-            write_seqs = set(int(s) for s in (state.get("write_seqs") or []))
+            write_seqs = {int(s) for s in (state.get("write_seqs") or [])}
         extract = pipeline.read_artifact(tender_id, "extract") or {}
         outline = pipeline.read_artifact(tender_id, "outline") or {}
         parse = pipeline.read_artifact(tender_id, "parse") or {}
@@ -770,11 +769,9 @@ class WorkflowRunner:
             )
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = {pool.submit(_generate_one, sec): sec for sec in llm_sections}
-                done_count = 0
-                for fut in as_completed(futures):
+                for done_count, fut in enumerate(as_completed(futures), start=1):
                     sec = futures[fut]
                     seq = int(sec["seq"])
-                    done_count += 1
                     self.report(25 + 22 * done_count / max(1, len(llm_sections)), f"正在写作第 {seq} 章")
                     self._set_summary(
                         run_id,

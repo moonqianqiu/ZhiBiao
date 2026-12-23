@@ -1,7 +1,7 @@
 """渲染后 PDF 的读取与判定：页脚页码、目录页码定位。
 
-docx → PDF 的转换已抽到 `app/export/render.py`（Windows 优先 Word COM，其次 LibreOffice）；
-这里只处理「拿到 PDF 之后」的纯读取逻辑。`convert_to_pdf` 仍从本模块 re-export，兼容旧引用。
+docx → PDF 转换在 `app/export/render.py`（推荐 WPS COM，auto 顺序 Word → WPS → LibreOffice）；
+这里只处理「拿到 PDF 之后」的纯读取逻辑。
 """
 
 from __future__ import annotations
@@ -10,9 +10,6 @@ import re
 from pathlib import Path
 
 import pymupdf
-
-from app.export.render import convert_to_pdf  # noqa: F401 - 兼容旧引用
-from app.export.render import libreoffice_exe as soffice_exe  # noqa: F401 - 兼容旧引用
 
 
 def _norm(text: str) -> str:

@@ -217,12 +217,6 @@ export interface BidDocIssue {
   bid_pages?: number[];
 }
 
-export interface BidDocSectionPage {
-  seq: number;
-  title: string;
-  page: number | null;
-}
-
 export interface BidDoc {
   id: string;
   filename: string;
@@ -652,16 +646,6 @@ export interface Runs {
     ms: number;
     error: string | null;
   }>;
-}
-
-export interface RegenerateResult {
-  id: number;
-  seq: number;
-  title: string;
-  strategy: string;
-  word_count: number;
-  status: string;
-  warnings: string[];
 }
 
 export interface RecycleItem {

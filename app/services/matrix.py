@@ -204,7 +204,7 @@ def compute_matrix(
             }
         )
 
-    counts = {key: 0 for key in STATUS_LABEL}
+    counts = dict.fromkeys(STATUS_LABEL, 0)
     for item in items:
         counts[item["status"]] += 1
     required = len(items) - counts["not_required"]

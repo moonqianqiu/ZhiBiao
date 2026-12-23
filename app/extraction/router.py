@@ -71,7 +71,7 @@ def route(parsed: ParsedTender) -> dict[str, list[int]]:
     routes["basic"].extend(range(1, min(4, parsed.page_count + 1)))
 
     for name, pages in routes.items():
-        routes[name] = sorted(set(p for p in pages if 1 <= p <= parsed.page_count))[
+        routes[name] = sorted({p for p in pages if 1 <= p <= parsed.page_count})[
             :MAX_PAGES_PER_MODULE
         ]
     return routes

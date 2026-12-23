@@ -289,13 +289,19 @@ def add_memory(
 def finding_fingerprint(
     section_seq: int, category: str, quote: str, issue: str
 ) -> str:
-    norm = lambda s: "".join(str(s or "").split()).lower()[:80]
-    raw = f"{section_seq}|{category}|{norm(quote)}|{norm(issue)}"
+    def _norm(value: object) -> str:
+        return "".join(str(value or "").split()).lower()[:80]
+
+    raw = f"{section_seq}|{category}|{_norm(quote)}|{_norm(issue)}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
 def finding_counts(session: Session, run_id: UUID) -> dict[str, int]:
-    out = {"open": 0, "fixing": 0, "fixed_candidate": 0, "verified": 0, "fixed": 0, "needs_user": 0, "accepted": 0, "wont_fix": 0, "other": 0, "high_open": 0, "medium_open": 0, "low_open": 0}
+    out = {
+        "open": 0, "fixing": 0, "fixed_candidate": 0, "verified": 0, "fixed": 0,
+        "needs_user": 0, "accepted": 0, "wont_fix": 0, "other": 0,
+        "high_open": 0, "medium_open": 0, "low_open": 0,
+    }
     rows = session.execute(
         select(AgentFinding.status, AgentFinding.severity, func.count(AgentFinding.id))
         .where(AgentFinding.run_id == run_id)
@@ -467,16 +473,15 @@ class RunUsage:
         error: str | None,
     ) -> None:
         self.recorder(stage, model, prompt_tokens, completion_tokens, ms, error)
-        with self._lock:
-            with SessionLocal() as session, session.begin():
-                run = session.get(WorkflowRun, self.run_id)
-                if run is not None:
-                    run.usage = {
-                        "calls": int(self.recorder.calls),
-                        "prompt_tokens": int(self.recorder.prompt_tokens),
-                        "completion_tokens": int(self.recorder.completion_tokens),
-                        "ms": int(self.recorder.ms),
-                    }
+        with self._lock, SessionLocal() as session, session.begin():
+            run = session.get(WorkflowRun, self.run_id)
+            if run is not None:
+                run.usage = {
+                    "calls": int(self.recorder.calls),
+                    "prompt_tokens": int(self.recorder.prompt_tokens),
+                    "completion_tokens": int(self.recorder.completion_tokens),
+                    "ms": int(self.recorder.ms),
+                }
 
     @property
     def calls(self) -> int:

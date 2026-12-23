@@ -27,10 +27,6 @@ export function fillImageFiles(text: string): string[] {
     .map((p) => p.file);
 }
 
-export function hasFillImage(text: string): boolean {
-  return fillImageFiles(text).length > 0;
-}
-
 export function stripFillImages(text: string, replacement = "[签章图片]"): string {
   return (text || "").replace(/\[\[ZB_IMG:[A-Za-z0-9][A-Za-z0-9_.-]{0,120}\]\]/g, replacement);
 }
