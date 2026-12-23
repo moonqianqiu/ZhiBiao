@@ -41,7 +41,7 @@
 | `fixtures/B_无样式_投标文件.docx` | 同一套文字，标题只是加粗居中段落、正文大量「1.」「一、」编号行——模拟手排版，用来测体检的切章退化 |
 | `fixtures/C_图片章_投标文件.docx` | 同 A 的排版，第 1、16、17 章贴了红色印章图片，第 2 章留空盖章位——用来验 R21 的红章抵扣 |
 
-三份 fixture 由 `eval/make_sample_bids.py` 生成，结论见 `docs/reviews/2026-12-15-T43_仿真标书压测.md`。
+三份 fixture 由 `eval/make_sample_bids.py` 生成。
 
 ## 网页演示
 
