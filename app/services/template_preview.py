@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -115,14 +116,10 @@ def _prune_cache(keep: int = _CACHE_LIMIT) -> None:
         return
     for old in dirs[keep:]:
         for f in sorted(old.glob("*")):
-            try:
+            with contextlib.suppress(OSError):
                 f.unlink()
-            except OSError:
-                pass
-        try:
+        with contextlib.suppress(OSError):
             old.rmdir()
-        except OSError:
-            pass
 
 
 def _read_cached(cache_dir: Path, template_id: str, template_name: str) -> dict[str, Any] | None:

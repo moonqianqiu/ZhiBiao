@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import threading
@@ -69,7 +70,7 @@ class LLMClient:
         if self.on_usage is None:
             return
         usage = getattr(resp, "usage", None)
-        try:
+        with contextlib.suppress(Exception):  # 计量失败不能拖垮业务调用
             self.on_usage(
                 self.stage,
                 getattr(resp, "model", None) or self.cfg.llm_model,
@@ -78,8 +79,6 @@ class LLMClient:
                 int((time.monotonic() - started) * 1000),
                 f"{type(error).__name__}: {error}" if error else None,
             )
-        except Exception:  # noqa: BLE001 - 计量失败不能拖垮业务调用
-            pass
 
     def _chat(
         self, system: str, user: str, json_mode: bool, no_think: bool, max_tokens: int | None = None

@@ -93,7 +93,3 @@ def marker_files(text: str) -> list[str]:
 
 def has_marker(text: str) -> bool:
     return bool(MARKER_RE.search(text or ""))
-
-
-def strip_markers(text: str, replacement: str = "[签章图片]") -> str:
-    return MARKER_RE.sub(replacement, text or "")

@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -299,10 +300,8 @@ def refresh_toc_fields(docx_path: str | Path) -> bool:
         return False
     finally:
         if tmp_path is not None and tmp_path.exists():
-            try:
+            with contextlib.suppress(OSError):
                 tmp_path.unlink()
-            except OSError:
-                pass
 
 
 def _convert_with_libreoffice(docx_path: Path, out_dir: Path) -> None:

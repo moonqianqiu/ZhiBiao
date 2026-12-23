@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -338,10 +339,8 @@ async def upload_stamp(
     for old in replaced:
         old_file = Path(str(old.get("file") or ""))
         if old_file.name:
-            try:
+            with contextlib.suppress(OSError):
                 (stamp_dir / old_file.name).unlink(missing_ok=True)
-            except OSError:
-                pass
     stamps = [s for s in stamps if s.get("kind") != kind]
     entry = {
         "id": uuid.uuid4().hex[:12],
@@ -375,10 +374,8 @@ def delete_stamp(
     rest = [s for s in stamps if s.get("id") != stamp_id]
     old_file = Path(str(target.get("file") or ""))
     if old_file.name:
-        try:
+        with contextlib.suppress(OSError):
             (get_settings().bidder_stamp_dir / old_file.name).unlink(missing_ok=True)
-        except OSError:
-            pass
     row.stamps = rest
     audit.record(session, "bidder.stamp.delete", object_type="bidder_profile", object_id=str(row.id), detail={"id": stamp_id})
     session.commit()

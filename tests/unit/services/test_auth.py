@@ -71,11 +71,10 @@ def test_create_authenticate_and_unique() -> None:
                 role="viewer",
             ).id
             user_ids.append(session.scalars(select(User).where(User.username == f"auth2_{suffix}")).one().id)
-        with SessionLocal() as session, session.begin():
-            with pytest.raises(ValueError, match="用户名已存在"):
-                auth_service.create_user(
-                    session, username=username, password="Password123", role="admin"
-                )
+        with SessionLocal() as session, session.begin(), pytest.raises(ValueError, match="用户名已存在"):
+            auth_service.create_user(
+                session, username=username, password="Password123", role="admin"
+            )
         with SessionLocal() as session:
             assert auth_service.authenticate(session, username, "Password123") is not None
             assert auth_service.authenticate(session, username, "bad-password") is None

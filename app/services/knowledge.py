@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
 from dataclasses import dataclass
@@ -423,17 +424,13 @@ def delete_document(session: Session, doc_id: UUID) -> None:
     session.delete(doc)
     session.flush()
     if path.is_file():
-        try:
+        with contextlib.suppress(OSError):
             path.unlink()
-        except OSError:
-            pass
     # OCR 页文本缓存跟着素材一起清掉
     cache = Path(str(path) + ".ocr.json")
     if cache.is_file():
-        try:
+        with contextlib.suppress(OSError):
             cache.unlink()
-        except OSError:
-            pass
 
 
 def _knowledge_ocr_cache(doc: KnowledgeDocument) -> Path:

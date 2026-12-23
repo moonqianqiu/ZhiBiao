@@ -63,9 +63,8 @@ def test_record_export_requires_tender(tender_id) -> None:
 
 
 def test_export_download_404_without_record(tender_id) -> None:
-    with SessionLocal() as session:
-        with pytest.raises(HTTPException) as excinfo:
-            export_download(tender_id, session=session)
+    with SessionLocal() as session, pytest.raises(HTTPException) as excinfo:
+        export_download(tender_id, session=session)
     assert excinfo.value.status_code == 404
 
 
@@ -78,9 +77,8 @@ def test_export_download_rejects_path_outside_dir(tender_id) -> None:
         with SessionLocal() as session, session.begin():
             tender = session.get(Tender, tender_id)
             tender.meta = {"last_export": {"file": "../secret.docx"}}
-        with SessionLocal() as session:
-            with pytest.raises(HTTPException) as excinfo:
-                export_download(tender_id, session=session)
+        with SessionLocal() as session, pytest.raises(HTTPException) as excinfo:
+            export_download(tender_id, session=session)
         assert excinfo.value.status_code == 404
     finally:
         outside.unlink(missing_ok=True)

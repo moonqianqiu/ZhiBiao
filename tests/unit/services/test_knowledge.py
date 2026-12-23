@@ -74,16 +74,15 @@ def test_save_chunk_search_and_disable(cfg) -> None:
             # 文件确实落到临时目录
             assert (cfg.knowledge_dir).exists()
 
-        with SessionLocal() as session:
-            with pytest.raises(knowledge.KnowledgeExists):
-                knowledge.save_document(
-                    session,
-                    "重复.md",
-                    SAMPLE.encode("utf-8"),
-                    title="重复标题",
-                    doc_type="technical_plan",
-                    cfg=cfg,
-                )
+        with SessionLocal() as session, pytest.raises(knowledge.KnowledgeExists):
+            knowledge.save_document(
+                session,
+                "重复.md",
+                SAMPLE.encode("utf-8"),
+                title="重复标题",
+                doc_type="technical_plan",
+                cfg=cfg,
+            )
 
         with SessionLocal() as session:
             result = knowledge.search(session, "微服务 数据中台", top_k=5, cfg=cfg)
@@ -164,13 +163,11 @@ def test_expired_document_is_excluded_from_search_and_generation(cfg) -> None:
 
 
 def test_reject_bad_documents_and_delete(cfg) -> None:
-    with SessionLocal() as session, session.begin():
-        with pytest.raises(knowledge.KnowledgeError):
-            knowledge.save_document(session, "a.exe", b"MZ", cfg=cfg)
+    with SessionLocal() as session, session.begin(), pytest.raises(knowledge.KnowledgeError):
+        knowledge.save_document(session, "a.exe", b"MZ", cfg=cfg)
 
-    with SessionLocal() as session, session.begin():
-        with pytest.raises(knowledge.KnowledgeError):
-            knowledge.save_document(session, "empty.txt", b"   \n\n", title="空文档", cfg=cfg)
+    with SessionLocal() as session, session.begin(), pytest.raises(knowledge.KnowledgeError):
+        knowledge.save_document(session, "empty.txt", b"   \n\n", title="空文档", cfg=cfg)
 
     with SessionLocal() as session, session.begin():
         doc = knowledge.save_document(

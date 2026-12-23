@@ -252,16 +252,6 @@ def document_pages(session: Session, document_id: UUID) -> list[DocumentPage]:
     )
 
 
-def document_sections(session: Session, document_id: UUID) -> list[DocumentSection]:
-    return list(
-        session.scalars(
-            select(DocumentSection)
-            .where(DocumentSection.document_id == document_id)
-            .order_by(DocumentSection.seq)
-        ).all()
-    )
-
-
 def scanned_page_nos(session: Session, document_id: UUID, cfg: Settings | None = None) -> list[int]:
     """附件里仍没有文本层、且页面确有大幅图片的页（OCR 写回后就不再算扫描页）。"""
     doc = session.get(TenderDocument, document_id)

@@ -29,12 +29,16 @@ class PriceOverCapRule:
         # 招标公告偶发排版错误：投资额写“333.370929 万元”，合同估算价却写“333.370929 元”。
         # 当限价数值与预算一致且小得离谱（<1 万）时，按预算的万元口径纠正，避免误报超限价。
         budget_fact = ctx.fact("budget")
-        if cap is not None and cap < Decimal(10000) and budget_fact is not None:
-            if "万" in (cap_fact.unit or "") or "万" in (budget_fact.unit or ""):
-                budget_amount = parse_money(budget_fact.amount_text)
-                if budget_amount is not None and abs(budget_amount - cap * Decimal(10000)) <= Decimal(1):
-                    cap = budget_amount
-                    cap_text = budget_fact.amount_text
+        if (
+            cap is not None
+            and cap < Decimal(10000)
+            and budget_fact is not None
+            and ("万" in (cap_fact.unit or "") or "万" in (budget_fact.unit or ""))
+        ):
+            budget_amount = parse_money(budget_fact.amount_text)
+            if budget_amount is not None and abs(budget_amount - cap * Decimal(10000)) <= Decimal(1):
+                cap = budget_amount
+                cap_text = budget_fact.amount_text
         if cap is None:
             return [unknown(self.id, f"最高投标限价无法解析为金额：{cap_fact.amount_text!r}")]
 

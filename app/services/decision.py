@@ -62,9 +62,7 @@ def parse_deadline(text: str | None) -> datetime | None:
         hour = int(tm.group(2))
         minute = int(tm.group(3) or 0)
         ampm = tm.group(1) or ""
-        if ampm in {"下午", "晚上"} and hour < 12:
-            hour += 12
-        elif ampm == "中午" and hour < 11:
+        if (ampm in {"下午", "晚上"} and hour < 12) or (ampm == "中午" and hour < 11):
             hour += 12
     try:
         return datetime(year, month, day, hour, minute, tzinfo=TZ)

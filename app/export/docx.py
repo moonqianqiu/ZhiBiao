@@ -554,13 +554,11 @@ def _is_standalone(line: str) -> bool:
         return True
     if line.endswith(("（盖章）", "（签字）", "（签字或签章）", "（公章）")):
         return True
-    if _SIGN_LINE.match(line) and (
+    return bool(_SIGN_LINE.match(line)) and (
         any(hint in line for hint in ("签字", "签章", "盖章", "公章", "日期"))
         or line.endswith(("：", ":"))
         or len(line) <= 30
-    ):
-        return True
-    return False
+    )
 
 
 def _join_lines(text: str, skip_titles: set[str] | None = None) -> list[str]:

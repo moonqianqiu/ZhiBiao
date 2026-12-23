@@ -13,6 +13,7 @@ docx 本身没有"页"——分页由渲染器决定。所以这里先把 docx �
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import shutil
@@ -71,10 +72,8 @@ def _prune_cache(limit: int = CACHE_LIMIT) -> None:
     except OSError:
         return
     for old in files[: max(0, len(files) - limit)]:
-        try:
+        with contextlib.suppress(OSError):
             old.unlink()
-        except OSError:
-            pass
     # 写入过程中被中断会留下 .tmp，正常路径自己会删；这里只清一小时前的，别抢别人正在写的
     cutoff = time.time() - 3600
     for leftover in _cache_dir().glob("*.tmp"):

@@ -666,13 +666,3 @@ def resolve_project_template(
         "reason": "已使用手动选择的模板",
         "effective_bid_mode": effective,
     }
-
-
-def project_template_info(session: Any, tender: Any) -> dict[str, Any]:
-    """给接口层用的可序列化摘要（去掉本地 path）。"""
-    resolved = resolve_project_template(session, tender)
-    return {k: v for k, v in resolved.items() if k != "path"}
-
-
-def has_project_template(session: Any, tender: Any, *, effective_mode: str | None = None) -> bool:
-    return resolve_project_template(session, tender, effective_mode=effective_mode)["path"] is not None

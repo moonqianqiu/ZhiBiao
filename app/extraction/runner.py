@@ -289,11 +289,7 @@ def _valid_deadline_match(match: re.Match[str]) -> bool:
         return False
     hour = match.group("hour")
     minute = match.group("minute")
-    if hour is not None and not 0 <= int(hour) <= 23:
-        return False
-    if minute is not None and not 0 <= int(minute) <= 59:
-        return False
-    return True
+    return (hour is None or 0 <= int(hour) <= 23) and (minute is None or 0 <= int(minute) <= 59)
 
 
 def _has_deadline_date(value: str | None) -> bool:
@@ -373,9 +369,7 @@ def _valid_project_code(value: str) -> bool:
         return False
     if re.fullmatch(r"[\s年月日/．.\-—_]+", v) or ("年" in v and "月" in v and "日" in v):
         return False
-    if v.startswith(("见", "详见", "无", "／", "/")):
-        return False
-    return True
+    return not v.startswith(("见", "详见", "无", "／", "/"))
 
 
 def _scan_project_code(texts: dict[int, str]) -> FactItem | None:

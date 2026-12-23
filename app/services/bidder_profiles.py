@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import uuid
 from pathlib import Path
@@ -43,12 +44,6 @@ def can_edit_profile(actor: Actor | None, row: BidderProfile) -> bool:
     return row.owner_id is not None and str(row.owner_id) == str(actor.id)
 
 
-def visible_profiles_filter(session: Session, actor: Actor | None):
-    """资料列表：管理员看全部；editor/viewer 也可见全部（editor 可复制，viewer 页面被隐藏）。"""
-    _ = (session, actor)
-    return None
-
-
 def profile_for_tender(session: Session, tender_or_id: Tender | UUID | None) -> BidderProfile | None:
     """解析项目绑定的资料；历史项目未绑定时回退到第一份（升级前唯一资料 id=1）。"""
     tender: Tender | None = None
@@ -72,16 +67,6 @@ def profile_for_tender(session: Session, tender_or_id: Tender | UUID | None) -> 
     if hasattr(session, "scalar"):
         return session.scalar(select(BidderProfile).order_by(BidderProfile.id).limit(1))
     return session.get(BidderProfile, 1)
-
-
-def profiles_for_owner(session: Session, owner_id: UUID | None) -> list[BidderProfile]:
-    if owner_id is None:
-        return []
-    return list(
-        session.scalars(
-            select(BidderProfile).where(BidderProfile.owner_id == owner_id).order_by(BidderProfile.id)
-        )
-    )
 
 
 def resolve_profile_for_bind(session: Session, actor: Actor | None, profile_id: int | None) -> BidderProfile:
@@ -155,7 +140,5 @@ def delete_profile_files(row: BidderProfile) -> None:
     for stamp in row.stamps or []:
         name = Path(str(stamp.get("file") or "")).name
         if name:
-            try:
+            with contextlib.suppress(OSError):
                 (stamp_dir / name).unlink(missing_ok=True)
-            except OSError:
-                pass

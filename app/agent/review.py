@@ -78,9 +78,7 @@ def auto_fixable_policy(section: Section, item: dict[str, Any]) -> bool:
         )
         if not correct_mismatch:
             return False
-    if _FACT_ACTION.search(text) and any(term in text for term in _FACT_TERMS):
-        return False
-    return True
+    return not (_FACT_ACTION.search(text) and any(term in text for term in _FACT_TERMS))
 
 
 _KEY_NUMBER_RE = re.compile(
@@ -126,13 +124,11 @@ def _ungrounded_claim(item: dict[str, Any]) -> bool:
     quote = str(item.get("quote") or "")
     if any(w in issue for w in _QUANT_CLAIM_WORDS) and not _QUANT_IN_QUOTE.search(quote):
         return True
-    if (
+    return (
         any(w in issue for w in _RESOURCE_CLAIM_WORDS)
         and not any(w in quote for w in _RESOURCE_CLAIM_WORDS)
         and not re.search(r"\d", quote)
-    ):
-        return True
-    return False
+    )
 
 
 def _repeat_of_resolved(
