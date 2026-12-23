@@ -6,7 +6,7 @@
 
 核心主张只有一条：**每条结论都能回到原文第几页、引哪条规则**。检查结果分 `pass / must_fix / unverifiable` 三态，判不准就写"无法判定"，不猜测、不美化。
 
-版本变更见 [CHANGELOG.md](CHANGELOG.md)，发布包与说明见 [Releases](https://github.com/moonqianqiu/ZhiBiao/releases)。
+当前收口版本：v0.8.2。版本变更见 [CHANGELOG.md](CHANGELOG.md)，发布包与说明见 [Releases](https://github.com/moonqianqiu/ZhiBiao/releases)，项目文档导航见 [docs/README.md](docs/README.md)。
 
 ![检查与交付：项目步骤导航、三态统计、子页签切换、导出 docx 与历史](docs/screenshots/ui-check.png)
 
@@ -42,14 +42,14 @@
 | 层 | 选型 |
 |---|---|
 | 后端 | Python 3.14（uv）、FastAPI、Pydantic v2、SQLAlchemy 2.0 |
-| 数据 | PostgreSQL 17.5 便携版（JSONB），端口 5433，库 `zhibiao` |
+| 数据 | 本地 PostgreSQL 17.5（JSONB），端口 5433，库 `zhibiao` |
 | 解析 | PyMuPDF（文本/坐标/书签）、pdfplumber（表格） |
-| 生成 / 导出 | openai SDK 指向兼容网关、python-docx；需要真实分页时渲染 PDF（Windows 优先 Word COM，其次 LibreOffice headless） |
+| 生成 / 导出 | openai SDK 指向兼容网关、python-docx；需要真实分页时渲染 PDF（当前使用 WPS COM；auto 顺序 Word → WPS → LibreOffice headless，微软 Office COM 不作为支持路径） |
 | 前端 | React 19 + Vite + TypeScript（首次初始化 / 登录 / 首页 / 标书生成（招标文件生成、已有标书体检） / 项目总览 / 读标要求与澄清更正 / 大纲与段落改写 / AI 流程 / 检查 / 导出 / 投标人资料与素材库 / 用量与审计 / 用户管理 / 回收站，无 UI 库） |
 | 账号与权限 | 本地账号（PBKDF2-SHA256 密码哈希）+ 服务端会话（httpOnly Cookie，库内只存 token 哈希）；`admin` / `editor` / `viewer` 三档角色，项目按 `owner_id` 归属 |
 | 知识库 | 文档入库切块（PDF/DOCX/TXT/MD）、关键词检索；可选 bge-m3 向量语义检索（默认不调用第三方） |
 | 测试 | pytest（任务队列、计量、版本、取消、导出历史、项目删除与回收站、审计、知识库、段落改写、附件与对账、多用户与权限用真实 PG，其余不打网络） |
-| 部署 | 本地进程：uv 虚拟环境 + 便携版 PostgreSQL，不使用 Docker |
+| 部署 | 本地进程：uv 虚拟环境 + 本地 PostgreSQL 17.5，不使用 Docker |
 
 ## 3. 目录结构
 
@@ -76,7 +76,7 @@ demo/                成品 docx、自查表、预览 PDF/PNG、界面截图、k
 tools/               seed_demo_knowledge.py（导入演示素材）、make_demo_clarifications.py（生成演示澄清答疑 PDF，可重复执行）
 samples/             2 份真实招标文件
 e2e/                 页面级冒烟（Playwright：只读 61 项 / --bidcheck 81 项 / --full 全链路）
-docs/                范围、模块设计、决策记录、阶段验收
+docs/                文档导航、设计基线、决策记录、规划与阶段验收
 deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 ```
 
@@ -139,7 +139,7 @@ deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 | T56 | 章节写作并行子任务 + 独立审查子 Agent：模型章节默认 3 路并行（`GENERATION_CONCURRENCY`，1 退回串行），共享只读台账、按 `seq` 顺序落库，单章异常降级为结构草稿不拖垮整本；独立审查用单独 prompt/上下文分批复核成稿，输出 `high/medium/low` 严重度、类别、章节定位、引用与建议，只给建议不改正文、不占 24 条规则编号；结果写入 `tender.meta.ai_review` 与 `data/artifacts/<id>/review.json`，正文修改后自动标过期；`POST/GET /api/tenders/{id}/review` 后台任务 + 检查页「AI 审查」子页签 | 完成 |
 | T57 | AI 自动化写标工作流与上下文工程：导入选「AI 辅助写标 / 全 AI 自动写标」；新增导航「AI 流程」与总览启动入口；`WorkflowRunner` 状态机编排读标/大纲/并行写作/检查/独立审查/自动修复/复核/定稿；finding 台账（指纹去重、状态流转）、最小补丁校验、修复快照与回滚；人工中断恢复；工作记忆压缩、历史检索与单 run 预算；7 张工作流表迁移 `a9f3c1d7e5b2`；新增 8 条本地单测（mock LLM） | 完成 |
 
-验收记录在 `docs/reviews/`，范围见 `docs/v0.1_范围与验收.md`。
+验收记录见 [docs/reviews/README.md](docs/reviews/README.md)，历史范围见 [docs/v0.1_范围与验收.md](docs/v0.1_范围与验收.md)，文档导航见 [docs/README.md](docs/README.md)。
 
 ## 5. 快速开始
 
@@ -147,7 +147,7 @@ deploy/local/        pg.ps1、start.ps1、check.ps1、preview_docx.ps1
 # 依赖（uv 会自动使用 .python-version 里的 3.14）
 uv sync
 
-# 数据库：复用同级 services 下的便携版 PostgreSQL，独立集群 + 5433 端口
+# 数据库：本地 PostgreSQL 17.5，独立集群 + 5433 端口
 pwsh deploy/local/pg.ps1 init
 pwsh deploy/local/pg.ps1 start
 pwsh deploy/local/pg.ps1 createdb
@@ -173,8 +173,8 @@ uv run python tools/seed_demo_knowledge.py
 # 前端：构建后由 API 直接托管
 cd frontend; npm install; npm run build; cd ..
 
-# 导出校验 / 体检的 docx→PDF 渲染：默认 auto（Windows 优先本机 Word，其次 LibreOffice）
-# 不想装 LibreOffice 时什么都不用配；也可用 RENDER_BACKEND=word|libreoffice 强制指定
+# 导出校验 / 体检的 docx→PDF 渲染：当前推荐 RENDER_BACKEND=wps（WPS COM）
+# auto 顺序为 Word → WPS → LibreOffice；微软 Office COM 不作为支持路径；也可用 RENDER_BACKEND=word|wps|libreoffice 强制指定
 
 # 起 API + 内置 worker，浏览器打开 http://127.0.0.1:8000
 uv run python -m app.cli serve --port 8000
@@ -199,12 +199,12 @@ pwsh deploy/local/check.ps1 -SkipFrontend
 - 24 条规则全部落为独立文件，`python -m app.cli rules` 可列出；S1、S2 均为 21 pass / 2 must_fix / 1 unverifiable / 0 blocker（已录入示例报价、素材库、S2 技术参数，并做过导出页码核对）。剩下的无法核验：S1 是 R12（服务类标书没有技术参数章节），S2 是 R05（招标文件本身以交易系统生成编号为准）。
 - 离线评测：`uv run python eval/run_eval.py`。在 S1 成稿上逐个埋 10 个缺陷，目标规则召回 10/10，额外规则命中 0；报告写到 `eval/reports/rules.md`。
 - 页面级冒烟：`cd e2e; npm install; node smoke.mjs`（只读 63 项断言，约 30 秒；`--bidcheck` 合计 83 项，上传仿真标书 → 校验红章、暗标自检、渲染缓存与 R03 无分值过滤 → 删记录，约 1 分钟；`--full` 需 `ZHIBIAO_PDF` 指向一份 PDF，走上传 → 检查 → 彻底删除的自清链路）。默认用 `admin / Zhibiao@2026` 登录，可用环境变量 `ZHIBIAO_USER` / `ZHIBIAO_PASSWORD` 覆盖；空库首次运行会自动初始化管理员。见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`。
-- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`，标书体检见 `docs/reviews/2026-12-15-T39_既有标书体检.md`，数据出境双闸门见 `docs/reviews/2026-12-15-T42_数据出境双闸门.md`，第三方能力配置化见 `docs/reviews/2026-12-15-T40_第三方能力配置化.md`，印章检测与语义降级见 `docs/reviews/2026-12-15-T41_印章检测与语义降级.md`，仿真标书压测见 `docs/reviews/2026-12-15-T43_仿真标书压测.md`，体检链路冒烟与渲染缓存见 `docs/reviews/2026-12-15-T44_体检链路冒烟与渲染缓存.md`，R03 按分值过滤见 `docs/reviews/2026-12-16-T45_R03按分值过滤.md`。
+- 三态口径：缺数据就 `unverifiable` 并写原因，不把“算不准”算成通过；规则补全见 `docs/reviews/2026-12-09-T18_规则补全与离线评测.md`，报价录入见 `docs/reviews/2026-12-09-T19_报价录入与R15R16判定.md`，素材库见 `docs/reviews/2026-12-09-T20_素材库与技术参数对照.md`，页码核对见 `docs/reviews/2026-12-13-T21_页码核对与报价补录.md`，导出任务化见 `docs/reviews/2026-12-13-T22_导出任务化.md`，任务取消见 `docs/reviews/2026-12-13-T23_任务取消.md`，R23 见 `docs/reviews/2026-12-13-T24_R23其他项目名称.md`，页码证据失效见 `docs/reviews/2026-12-13-T25_正文变更页码证据失效.md`，公司模板见 `docs/reviews/2026-12-13-T26_公司模板.md`，导出历史见 `docs/reviews/2026-12-14-T27_导出历史.md`，运行中停止见 `docs/reviews/2026-12-14-T28_运行中任务停止.md`，历史管理见 `docs/reviews/2026-12-14-T29_导出历史管理.md`，冷启动演练见 `docs/reviews/2026-12-14-T30_冷启动演练.md`，代码复审见 `docs/reviews/2026-12-14-T31_代码复审与简化.md`，页面冒烟见 `docs/reviews/2026-12-14-T32_页面级冒烟.md`，无人值守冒烟见 `docs/reviews/2026-12-14-T33_无人值守冒烟.md`，回收站见 `docs/reviews/2026-12-14-T34_回收站.md`，自查表见 `docs/reviews/2026-12-14-T35_自查表导出.md`，检查项定位见 `docs/reviews/2026-12-14-T36_检查项定位到章节.md`，云端 CI 复通见 `docs/reviews/2026-12-15-T37_云端CI复通.md`，读标自检见 `docs/reviews/2026-12-15-T38_读标自检.md`，标书体检见 `docs/reviews/2026-12-15-T39_既有标书体检.md`，数据出境双闸门见 `docs/reviews/2026-12-15-T42_数据出境双闸门.md`，第三方能力配置化见 `docs/reviews/2026-12-15-T40_第三方能力配置化.md`，印章检测与语义降级见 `docs/reviews/2026-12-15-T41_印章检测与语义降级.md`，仿真标书压测见 `docs/reviews/2026-12-15-T43_仿真标书压测.md`，体检链路冒烟与渲染缓存见 `docs/reviews/2026-12-15-T44_体检链路冒烟与渲染缓存.md`，R03 按分值过滤见 [docs/reviews/2026-12-16-T45_R03按分值过滤.md](docs/reviews/2026-12-16-T45_R03按分值过滤.md)。完整验收索引见 [docs/reviews/README.md](docs/reviews/README.md)。
 
 ## 7. 已知限制
 
 - 扫描件 OCR 是按需兜底，不是默认链路：逐页检测文本层少于 20 字的页（`OCR_PAGE_MIN_CHARS`），在项目页 / 澄清答疑 / 素材库出现“扫描件 N 页”与「OCR 识别」按钮；点按钮并二次确认后才把这几页渲染成图片发往已配置的第三方 OCR（默认硅基流动 `PaddleOCR-VL-1.5`，数据出境双闸门：部署级 `AI_ALLOW_TEXT_EGRESS` + 请求显式 `allow_ai_egress`）。实测每页约 75~90 秒（4 路并发时 3 页 ≈ 1 页耗时，单页超时给 180 秒）、正文准确率可用，复杂表格会错字（单元格被打乱）；模型不返回置信度、也不判断印章，所以页面上只标“来自 OCR”与页码/模型，不编分数、不做印章判断。主招标文件 OCR 完会自动重跑整本（抽取 → 大纲 → 生成 → 自查，手工改写过的章节会被覆盖），重跑时缓存的 OCR 文本会合并回无文本层页且不会丢；只识别原文本有字数的页一律以原文为准。未配置 `AI_API_KEY` 或 `AI_ALLOW_TEXT_EGRESS=false` 时按钮禁用并写明原因，保留“疑似扫描件、人工核对”的降级提示；识别为空的页不反复重试，失败页留在扫描页里可重试，超过单次上限（默认 40 页）的页之后可再点一次继续。
-- 目录页码靠渲染回填：渲染后端默认 auto（Windows 优先 Word COM，其次 LibreOffice）；两者都没有时目录退化为只留 TOC 域（Word 打开自动更新），页码误差 ±1 页。页脚 `NUMPAGES` 在 LibreOffice 里显示 N+1（Word 渲染与 Word 打开均正确），规则只校 N。
+- 目录页码靠渲染回填：渲染后端默认 auto（Word → WPS → LibreOffice；当前部署使用 WPS COM，微软 Office COM 不作为支持路径）；都不可用时目录退化为只留 TOC 域（Word 打开自动更新），页码误差 ±1 页。页脚 `NUMPAGES` 在 LibreOffice 里显示 N+1（Word 渲染与 Word 打开均正确），规则只校 N。
 - 迁移已接 Alembic（基线 `05c1389a0982`）；`initdb --drop` 只用于本地重置，改表一律新增 revision。
 - 仓库对象格式是 **SHA-256**，`git clone` 到这类仓库至今不被 git 支持（`actions/checkout` 会报 `mismatched algorithms: client sha1; server sha256` 或 `couldn't find remote ref <64位sha>`）。CI 因此不用 checkout，改为 `git init --object-format=sha256` + `git fetch` 手动取代码，见 `.github/workflows/ci.yml`；本地 `deploy/local/check.ps1` 仍然保留，用于提交前快跑。
 - `must_fix` 不等于 blocker：只有 blocker 拦导出，页面会提示还有多少条建议先修。
