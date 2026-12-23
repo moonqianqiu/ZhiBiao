@@ -144,8 +144,9 @@ def test_refresh_toc_fields_skips_when_wps_unavailable(monkeypatch, tmp_path) ->
     monkeypatch.setattr(render, "wps_available", lambda: False)
 
     def should_not_run(*args, **kwargs):
-        raise AssertionError("WPS 不可用时不应启动 PowerShell")
+        raise AssertionError("WPS 不可用时不应启动或查找 PowerShell")
 
+    monkeypatch.setattr(render, "_powershell_exe", should_not_run)
     monkeypatch.setattr(render.subprocess, "run", should_not_run)
     assert render.refresh_toc_fields(docx) is False
     assert docx.read_bytes() == b"original"

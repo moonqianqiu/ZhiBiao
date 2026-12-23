@@ -257,8 +257,10 @@ def refresh_toc_fields(docx_path: str | Path) -> bool:
     docx_path = Path(docx_path)
     if sys.platform != "win32":
         return False
+    if not _WPS_TOC_PS1.exists() or not wps_available():
+        return False
     ps = _powershell_exe()
-    if ps is None or not _WPS_TOC_PS1.exists() or not wps_available():
+    if ps is None:
         return False
 
     tmp_path: Path | None = None
