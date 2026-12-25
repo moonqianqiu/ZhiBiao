@@ -102,6 +102,9 @@ uv run python -m app.cli serve --port 8000
 
 - [项目文档导航](docs/README.md)
 - [架构设计](docs/架构设计.md)
+- [Agent 写标工作流](docs/Agent写标工作流.md)
+- [真实招标测试复盘](docs/真实招标测试复盘.md)
+- [决策与演进记录](docs/决策与演进记录.md)
 - [界面截图](docs/screenshots/)（本文档仅展示部分，完整页面截图见目录）
 - [样例素材](docs/assets/samples/)
 - [更新日志](CHANGELOG.md)
